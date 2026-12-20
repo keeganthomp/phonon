@@ -89,3 +89,22 @@ test("soft repeated vowels survive louder syllables in a continuous take", () =>
     });
   }
 });
+
+test("a flat entry into a held syllable preserves the attack and measures the settled pitch", () => {
+  for (const sr of rates) {
+    const samples = new Float32Array(sr * 0.5);
+    let phase = 0;
+    for (let i = 0; i < sr * 0.215; i++) {
+      const t = i / sr;
+      const midi =
+        54.66 - 0.95 * Math.exp(-24 * t) + 0.38 * Math.sin(tau * 5.3 * t);
+      phase += (tau * 440 * 2 ** ((midi - 69) / 12)) / sr;
+      samples[Math.round(sr * 0.1) + i] =
+        0.3 * Math.sin(phase) * Math.min(1, t / 0.02, (0.215 - t) / 0.03);
+    }
+    const { tones } = measure(samples, sr, 100);
+    assert.equal(tones.length, 1);
+    assert.equal(tones[0][1], 55);
+    assert.ok(Math.abs(tones[0][0] - 100) < 15);
+  }
+});

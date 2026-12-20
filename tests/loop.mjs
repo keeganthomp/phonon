@@ -85,6 +85,31 @@ test("a sustained pad survives more than 64 short hits when voices are free", ()
   assert.deepEqual(ending(), pad);
 });
 
+test("repeated attacks preserve accents without choking a chord or the pad underneath", () => {
+  // At 120 BPM, a sixteenth is 27.5 cycles of A3 and 55 cycles of A4.
+  // An overlapping oscillator cancels one attack and doubles the other.
+  function attack(lane, pitch, repeat, harmony) {
+    const score = { ...emptyScore(), bpm: 120 };
+    if (harmony === "chord") score.tracks[lane].push([0, pitch + 7, 4]);
+    if (harmony === "pad") score.tracks[1].push([0, pitch, 4]);
+    if (repeat) score.tracks[lane].push([0, pitch, 1]);
+    score.tracks[lane].push([1, pitch, 1, 0.7]);
+    const { node, queue } = worklet();
+    queue.submit(score, true, 0);
+    return render(node, 7200).subarray(6000 + 192); // 4 ms taper
+  }
+  for (const lane of [0, 2, 4]) {
+    for (const pitch of [57, 69])
+      assert.deepEqual(attack(lane, pitch, true), attack(lane, pitch, false));
+    for (const harmony of ["chord", "pad"]) {
+      const layered = attack(lane, 57, true, harmony);
+      assert.deepEqual(layered, attack(lane, 57, false, harmony));
+      assert.notDeepEqual(layered, attack(lane, 57, false));
+    }
+  }
+  assert.notDeepEqual(attack(1, 57, true), attack(1, 57, false));
+});
+
 test("a live tempo change retimes only the remaining sustain", () => {
   function held(length, bpm) {
     const score = { ...emptyScore(), bpm: 120 };

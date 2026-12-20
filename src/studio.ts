@@ -112,6 +112,7 @@ export function createStudio() {
   const apply = (
     score: Score,
     action: "edit" | "history" | "load" | "audition" = "edit",
+    lead?: number,
   ) =>
     batch(() => {
       const before = p();
@@ -124,11 +125,12 @@ export function createStudio() {
             lane.length && partChanged(before, score, i) ? [i] : [],
           );
           const last =
-            touched.length === 1
+            lead ??
+            (touched.length === 1
               ? touched[0]
               : !touched.length
                 ? focus(before)
-                : undefined;
+                : undefined);
           if (last !== undefined && score.tracks[last].length)
             recent.set(score, last);
         }
@@ -289,19 +291,9 @@ export function createStudio() {
         lanes.length || auditionEdit(p(), score, playing(), pos())
           ? "audition"
           : "edit",
+        lanes[0],
       );
-      const summary = lanes
-        .map((lane) => {
-          const count = part.tracks[lane].length;
-          return (
-            trackName(score, lane) +
-            " · " +
-            count +
-            (lane === 3 ? " hit" : " note") +
-            (count === 1 ? "" : "s")
-          );
-        })
-        .join(" + ");
+      const summary = lanes.map((i) => trackName(score, i)).join(" with ");
       message(
         summary
           ? summary + " · " + part.bars + (part.bars === 1 ? " bar" : " bars")
@@ -312,9 +304,17 @@ export function createStudio() {
     transport,
   });
   const rec = capture.mode;
+  const talkConsent = new WeakSet<Provider>();
+  function talk() {
+    const chosen = audioModel();
+    if (chosen && talkConsent.has(chosen)) start("Talk");
+    else requestAudio("Talk");
+  }
   function start(m: Take | "Talk") {
     if (sessionLocked()) return;
-    if (!audioModel()) return requestAudio(m === "Talk" ? "Talk" : "Capture");
+    const chosen = audioModel();
+    if (!chosen) return requestAudio(m === "Talk" ? "Talk" : "Capture");
+    if (m === "Talk") talkConsent.add(chosen);
     open("");
     say("");
     void capture.begin(m);
@@ -535,6 +535,7 @@ export function createStudio() {
     audioIntent,
     pendingPrompt,
     requestAudio,
+    talk,
     selectModel,
   };
 }

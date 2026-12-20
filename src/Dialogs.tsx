@@ -151,14 +151,14 @@ export function Dialogs(props: { studio: Studio }) {
                       }
                     >
                       <p>
-                        Hum, sing or beatbox, then pause. Auto picks the track.
-                        Say “make that a pluck” to change the sound. Headphones
-                        help keep playback out of your mic.
+                        Hum, sing or beatbox, then pause. Phonon shapes your
+                        idea into a loop. Say “make that a pluck” to change the
+                        sound.
                       </p>
                       <p>
-                        Each phrase sends audio and your score to{" "}
-                        {providerName(chosen)}. API charges may apply. The last
-                        recording stays in this tab for review.
+                        While the mic is on, {providerName(chosen)} receives
+                        each phrase and your score. API charges may apply. Next
+                        time, Talk opens the mic in one tap.
                       </p>
                       <button class="begin" onclick={() => start("Talk")}>
                         <I n="mic" /> Talk with {providerName(chosen)}
@@ -184,10 +184,13 @@ export function Dialogs(props: { studio: Studio }) {
               </Show>
               <Show when={popup() === "Quick start"}>
                 <p>
-                  Connect a model to create or edit music. For Talk and imports,
-                  choose an audio model. Sing a phrase and pause. Auto picks the
-                  instrument and timing. Try “make that a synth lead” to keep
-                  the notes and change the sound.
+                  Tap Talk, connect an audio model and hum a hook. Pause to hear
+                  it play. No need to get the pitch or timing perfect.
+                  Headphones keep the music out of your mic.
+                </p>
+                <p>
+                  Say “make that a synth lead” or “add a beat”. To hear a more
+                  literal version of your last recording, choose Review take.
                 </p>
                 <p>Takes start dry. Add effects later by naming the track.</p>
                 <button onclick={() => requestAudio("Check model")}>

@@ -7,6 +7,7 @@ import { audioClip } from "../src/wave.ts";
 import { interpretReply, takeInstructions } from "../src/performance.ts";
 import { protocolVersion } from "../src/patch.ts";
 import { demo } from "./fixture.js";
+import { emptyScore } from "../src/score.ts";
 
 const key = "test-only-provider-key";
 const ids = { openai: "gpt-6.3-astra", gemini: "gemini-helium" };
@@ -602,5 +603,56 @@ for (const vendor of Object.keys(ids))
       assert.ok(!("bars" in context.score));
       assert.match(parts.at(-1).text, /120 BPM at grid 8/);
       assert.deepEqual(before, emptyScore());
+    },
+  );
+
+for (const vendor of Object.keys(ids))
+  test(
+    vendor +
+      " receives the original audio and writes a shaped loop in a single generation",
+    async (t) => {
+      const reply = {
+        bpm: 97,
+        bars: 1,
+        lead: 4,
+        synth: 1,
+        tracks: {
+          4: [
+            [0, 57, 3, 0.8],
+            [4, 60, 4, 0.73],
+          ],
+          2: [[0, 33, 7, 0.47]],
+        },
+      };
+      const state = studio(t, JSON.stringify(reply));
+      const provider = await select(vendor);
+      const phrase = { ...take, shape: true, target: "Auto" };
+      const base = emptyScore();
+      const raw = await perform(base, phrase, provider, clip);
+      const { score, lanes } = interpretReply(base, phrase, raw);
+      assert.equal(state.upstream.length, 2);
+      const body = JSON.parse(state.upstream[1].options.body);
+      const parts = body.input?.[0].content ?? body.contents[0].parts;
+      const context = JSON.parse(parts[0].text);
+      assert.equal(context.score.bpm, undefined);
+      assert.deepEqual(context.take, phrase);
+      assert.ok(
+        (parts[1].inlineData?.data ?? parts[1].audio_url).endsWith(clip),
+      );
+      const instructions =
+        body.instructions ?? body.systemInstruction.parts[0].text;
+      assert.match(instructions, /musician learning/);
+      assert.doesNotMatch(instructions, /one label|one pitch per/);
+      if (vendor === "gemini") {
+        const schema = body.generationConfig.responseJsonSchema.anyOf[0];
+        assert.deepEqual(schema.required, ["bpm", "bars", "lead", "tracks"]);
+        assert.equal(
+          schema.properties.tracks.properties[4].items.prefixItems[1].minimum,
+          21,
+        );
+      }
+      assert.deepEqual(lanes, [4, 2]);
+      assert.equal(score.bpm, 97);
+      assert.deepEqual(score.tracks[4], reply.tracks[4]);
     },
   );

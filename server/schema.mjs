@@ -149,11 +149,30 @@ function transport(commands) {
   return object({ transport: { type: "string", enum: commands } }, "transport");
 }
 
-// Every label refers to a measured event, including rests (label zero).
-// A targeted recording cannot issue commands or touch another track.
-export function responseSchema({ score, take, previous }) {
-  if (!take)
-    return { anyOf: [...changes(score), transport(transportCommands)] };
+// A musical sketch can have a different note count from the measured events.
+function loopSchema(target) {
+  const choices =
+    target === "Auto" ? Object.values(destinations) : [destinations[target]];
+  return object(
+    {
+      bpm: tempo,
+      bars,
+      lead: choice(choices),
+      ...(choices.includes(4) && { synth }),
+      tracks: object(
+        Object.fromEntries(
+          choices.map((i) => [i, lane(i === 3 ? drum : midi)]),
+        ),
+      ),
+    },
+    "bpm",
+    "bars",
+    "lead",
+    "tracks",
+  );
+}
+
+function closeSchema(take) {
   const { target, hits, tones } = take;
   const auto = target === "Auto";
   // Gemini expands bounded arrays into one grammar per position. For long
@@ -204,8 +223,16 @@ export function responseSchema({ score, take, previous }) {
       maxItems: 5,
     },
   };
+  return object(music, "timing", ...(starts.length > 1 ? ["startMs"] : []));
+}
+
+export function responseSchema({ score, take, previous, correction }) {
+  if (!take)
+    return { anyOf: [...changes(score), transport(transportCommands)] };
+  const { target } = take;
+  const auto = target === "Auto";
   const anyOf = [
-    object(music, "timing", ...(starts.length > 1 ? ["startMs"] : [])),
+    take.shape ? loopSchema(target) : closeSchema(take),
     object({}),
   ];
   if (previous) {
@@ -215,7 +242,7 @@ export function responseSchema({ score, take, previous }) {
       (auto || (lanes.length === 1 && lanes[0] === destinations[target]))
     )
       anyOf.push(adjustment(previous, lanes));
-  } else if (auto)
+  } else if (auto && !correction)
     anyOf.push(
       object({ edit: { anyOf: changes(score) } }, "edit"),
       transport(spokenCommands),

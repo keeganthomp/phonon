@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWave } from "./audio";
 import { I } from "./Icon";
+import { partLanes } from "./performance.ts";
 import { colors } from "./palette";
 import { trackName, noteName } from "./score.ts";
 import type { Studio } from "./studio";
@@ -10,8 +11,7 @@ export function Review(props: { studio: Studio }) {
   const { capture, open, playing, toggle, requestAudio } = props.studio;
   const clip = capture.review()!;
   const part = clip.result;
-  const lanes =
-    part?.tracks.flatMap((notes, i) => (notes.length ? [i] : [])) ?? [];
+  const lanes = part ? partLanes(part) : [];
   const [target, choose] = createSignal(clip.take.target);
   const [result, setResult] = createSignal("");
   const [active, select] = createSignal("");
@@ -135,11 +135,20 @@ export function Review(props: { studio: Studio }) {
           <Targets selected={target()} choose={choose} />
         </div>
         <p>
-          Send the take, score, prior result and feedback to{" "}
-          {clip.provider.model}. API charges may apply.
+          Retry sends your take and score to {clip.provider.model}. Feedback may
+          include the prior result. API charges may apply.
         </p>
         <button class="begin">Try again</button>
       </form>
+      <button
+        onclick={() => {
+          open("");
+          capture.retry(feedback.value, target(), !clip.take.shape);
+        }}
+      >
+        {clip.take.shape ? "Retry closer to my take" : "Shape it into a loop"}
+        <I n="back" />
+      </button>
       <button
         onclick={() => {
           capture.feedback(feedback.value, target());

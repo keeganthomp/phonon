@@ -1,0 +1,229 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { emptyScore, dry } from "../src/score.ts";
+import {
+  interpretReply,
+  isolate,
+  partLanes,
+  validTake,
+  takeInstructions,
+  sectionCue,
+} from "../src/performance.ts";
+import { responseSchema } from "../server/schema.mjs";
+
+const take = {
+  target: "Auto",
+  durationMs: 2420,
+  shape: true,
+  hits: [],
+  tones: [
+    [50, 54, 0.9, 74],
+    [135, 55, 0.84, 182],
+    [362, 55, 0.74, 141],
+    [540, 56, 0.51, 60],
+    [645, 58, 0.93, 510],
+    [1290, 60, 0.91, 278],
+    [1870, 55, 0.89, 455],
+  ],
+};
+const hook = [
+  [0, 55, 3, 0.92],
+  [2, 55, 1.45, 0.76],
+  [4, 58, 3.8, 0.87],
+  [8, 60, 1.55, 0.91],
+  [10.25, 58, 1.3, 0.78],
+  [12, 55, 5, 0.95],
+];
+const answer = {
+  bpm: 100,
+  bars: 1,
+  lead: 4,
+  synth: 1,
+  tracks: {
+    4: hook,
+    2: [
+      [0, 31, 6, 0.9],
+      [8, 36, 6, 0.45],
+    ],
+  },
+};
+const play = (music, base = emptyScore(), target = "Auto") =>
+  interpretReply(base, { ...take, target }, JSON.stringify(music));
+
+test("a shaped take can merge a scoop and supply a missed answer while keeping the hook up front", () => {
+  assert.ok(validTake(take));
+  assert.ok(!validTake({ ...take, shape: 1 }));
+  const before = emptyScore();
+  const { score, lanes, partBars } = play(answer, before);
+  assert.deepEqual(before, emptyScore());
+  assert.deepEqual(lanes, [4, 2]);
+  assert.equal(partBars, 1);
+  assert.equal(score.bpm, 100);
+  assert.equal(score.bars, 1);
+  assert.equal(score.synth, 1);
+  assert.deepEqual(
+    score.tracks[4],
+    hook.map(([at, n, len, v], i) => [
+      at,
+      n,
+      [2, 1.45, 3.8, 1.55, 1.3, 4][i],
+      v,
+    ]),
+  );
+  assert.deepEqual(
+    score.tracks[2].map((n) => n[3]),
+    [0.38, 0.19],
+  );
+  assert.ok(
+    score.effects.every((e) => JSON.stringify(e) === JSON.stringify(dry())),
+  );
+});
+
+test("a correction keeps lead focus and adjusts only its requested note", () => {
+  const base = emptyScore();
+  const { score, lanes, partBars } = play(answer, base);
+  const part = isolate(score, lanes, partBars);
+  assert.deepEqual(partLanes(part), [4, 2]);
+  const result = interpretReply(
+    base,
+    take,
+    '{"adjust":{"lane":4,"notes":[3],"transpose":1}}',
+    part,
+  );
+  assert.deepEqual(result.lanes, [4, 2]);
+  assert.deepEqual(result.score.tracks[2], score.tracks[2]);
+  assert.equal(result.score.tracks[4][2][1], 59);
+  assert.equal(score.tracks[4][2][1], 58);
+  assert.match(takeInstructions(take, true, base), /previous.lead/);
+});
+
+test("a shaped groove can layer kit hits and place fractional ghost notes without a melody", () => {
+  const drums = [
+    [0, 1, 1, 0.95],
+    [0, 3, 1, 0.62],
+    [2.55, 3, 1, 0.36],
+    [4, 2, 1, 0.87],
+  ];
+  const beat = { bpm: 114, bars: 1, lead: 3, synth: 0, tracks: { 3: drums } };
+  const { score } = play(beat, emptyScore(), "Beatbox");
+  assert.deepEqual(score.tracks[3], drums);
+  const extra = play({ ...beat, tracks: { 3: drums, 2: answer.tracks[2] } });
+  assert.deepEqual(extra.lanes, [3]);
+  assert.deepEqual(extra.score.tracks[2], []);
+  assert.throws(() => play({ ...beat, tracks: { 3: [[0, 55, 1]] } }));
+});
+
+test("a single instrument over existing music follows the session and repeats without changing other tracks", () => {
+  const base = emptyScore();
+  base.tracks[3] = [[0, 1, 1, 0.9]];
+  base.effects[3].delay = 0.3;
+  base.effects[4].reverb = 0.2;
+  const { score, lanes, partBars } = play(
+    { ...answer, tracks: { 4: hook } },
+    base,
+    "Synth",
+  );
+  assert.equal(score.bpm, base.bpm);
+  assert.equal(score.tracks[3], base.tracks[3]);
+  assert.equal(score.effects[3].delay, 0.3);
+  assert.deepEqual(score.effects[4], dry());
+  assert.equal(score.tracks[4].length, 8 * hook.length);
+  assert.equal(isolate(score, lanes, partBars).tracks[4].length, hook.length);
+  assert.throws(() => play(answer, base));
+  assert.match(takeInstructions(take, false, base), /just the performed part/);
+});
+
+test("pinned takes and malformed replies never install an unrelated layer or a fallback", () => {
+  const base = emptyScore();
+  assert.throws(() => play(answer, base, "Synth"));
+  assert.throws(() => play({ ...answer, tracks: { 4: hook } }, base, "Pads"));
+  for (const invalid of [
+    {},
+    { ...answer, lead: 3 },
+    { ...answer, bars: 0 },
+    { ...answer, tracks: { 4: [[17, 60, 1]] } },
+    { ...answer, effects: { 4: { reverb: 0.5 } } },
+    { ...answer, tracks: { ...answer.tracks, 1: [[0, 64, 8]] } },
+    { keys: [54, 55, 55, 56, 58, 60, 55] },
+  ])
+    assert.throws(() => play(invalid, base));
+  assert.deepEqual(base, emptyScore());
+});
+
+test("voice commands remain separate from music and cannot fire on a failed take with feedback", () => {
+  const base = emptyScore();
+  assert.deepEqual(play({ transport: "play" }), { transport: "play" });
+  assert.equal(play({ edit: { bpm: 112 } }).score.bpm, 112);
+  const correction = "use pluck";
+  const choices = responseSchema({ score: base, take, correction }).anyOf;
+  assert.ok(
+    choices.every(
+      (s) =>
+        !s.properties.edit && !s.properties.transport && !s.properties.adjust,
+    ),
+  );
+  assert.throws(() =>
+    interpretReply(base, take, '{"transport":"play"}', undefined, true),
+  );
+  assert.throws(() =>
+    interpretReply(base, take, '{"edit":{"bpm":150}}', undefined, true),
+  );
+  assert.equal(base.bpm, 96);
+});
+
+test("a mistaken lead number cannot discard a valid solo, and unused bars never add silence", () => {
+  const result = play({
+    bpm: 100,
+    bars: 2,
+    lead: 0,
+    tracks: {
+      3: [
+        [0, 1, 1],
+        [4, 2, 1],
+        [14, 3, 1],
+      ],
+    },
+  });
+  assert.deepEqual(result.lanes, [3]);
+  assert.equal(result.score.bars, 1);
+  assert.equal(
+    play({ bpm: 120, bars: 2, lead: 1, tracks: { 1: [[0, 64, 24]] } }).score
+      .bars,
+    2,
+  );
+  assert.throws(() =>
+    play(
+      { bpm: 100, bars: 2, lead: 0, tracks: { 3: [[0, 1, 1]] } },
+      emptyScore(),
+      "Hum",
+    ),
+  );
+});
+
+test("the model gets comparable rhythm and pitch measurements for uneven syllables", () => {
+  const pitches = [55, 55, 58, 60, 58, 55];
+  const tones = [120, 475, 700, 1365, 1600, 1950].map((ms, i) => [
+    ms,
+    pitches[i],
+    0.9,
+    199,
+  ]);
+  const cue = sectionCue({ ...take, tones });
+  assert.match(cue, /55,55,58,60,58,55/);
+  assert.match(cue, /99 BPM/);
+  assert.match(cue, /0,2,4,8,10,12/);
+  assert.match(sectionCue({ ...take, tones }, 114), /Project pulse 114/);
+  const hits = [0.1, 0.55, 0.34, 0.55, 0.1, 0.55, 0.34, 0.55].map((b, i) => [
+    300 * i,
+    b,
+    0.8,
+  ]);
+  assert.match(
+    sectionCue({ ...take, tones: [], hits }),
+    /Middle brightness at steps .4,12/,
+  );
+  assert.match(
+    sectionCue({ ...take, tones: [], hits }),
+    /brightness ×100 in order .10,55,34,55,10,55,34,55/,
+  );
+});

@@ -140,9 +140,7 @@ function App() {
                 : pos()
                   ? "Paused"
                   : empty()
-                    ? provider()
-                      ? "Hum or beatbox"
-                      : "Choose a model to start"
+                    ? "Tap Talk to start"
                     : "Ready"}
         </div>
         <button
@@ -304,24 +302,15 @@ function App() {
               <Show
                 when={working() && !listening()}
                 fallback={
-                  <Show
-                    when={empty() && !sessionLocked() && studio.audioModel()}
-                    fallback={
-                      <span>
-                        {capture.queued()
-                          ? "Mic paused"
-                          : listening()
-                            ? "Microphone on"
-                            : empty()
-                              ? "Voice or text"
-                              : p().bars + (p().bars === 1 ? " bar" : " bars")}
-                      </span>
-                    }
-                  >
-                    <button onclick={() => studio.requestAudio("Check model")}>
-                      Check model
-                    </button>
-                  </Show>
+                  <span>
+                    {capture.queued()
+                      ? "Mic paused"
+                      : listening()
+                        ? "Microphone on"
+                        : empty()
+                          ? "Hum, sing or beatbox"
+                          : p().bars + (p().bars === 1 ? " bar" : " bars")}
+                  </span>
                 }
               >
                 <button
@@ -370,9 +359,7 @@ function App() {
               class="mic"
               title={listening() ? "Stop listening" : "Talk"}
               disabled={!listening() && locked()}
-              onclick={() =>
-                listening() ? finish() : studio.requestAudio("Talk")
-              }
+              onclick={() => (listening() ? finish() : studio.talk())}
             >
               <Show when={listening()} fallback={<I n="mic" />}>
                 <i />

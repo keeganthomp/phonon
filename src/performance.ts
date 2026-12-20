@@ -1,3 +1,4 @@
+import { shapeInstructions, shapedPart, timingReference } from "./shape.ts";
 import {
   adjustRules,
   applyPatch,
@@ -11,6 +12,7 @@ import {
   clamp,
   draft,
   dry,
+  emptyScore,
   hasMusic,
   occupiedBars,
   synthNames,
@@ -36,7 +38,11 @@ export const instruments = {
 export const takes = Object.keys(destinations) as Take[];
 export type Take = keyof typeof destinations;
 export type Target = Take | "Auto";
-export type Phrase = Measurements & { target: Target; durationMs: number };
+export type Phrase = Measurements & {
+  target: Target;
+  durationMs: number;
+  shape?: boolean;
+};
 
 export function audioCapable(vendor: string, model: string) {
   return vendor === "gemini"
@@ -49,12 +55,13 @@ export function validTake(take: Phrase): boolean {
   if (
     !take ||
     typeof take.target !== "string" ||
+    (take.shape !== undefined && typeof take.shape !== "boolean") ||
     !Number.isFinite(take.durationMs) ||
     take.durationMs < 1 ||
     take.durationMs > 52000 ||
     (take.target !== "Auto" && !Object.hasOwn(destinations, take.target)) ||
     Object.keys(take).some(
-      (k) => !["target", "durationMs", "hits", "tones"].includes(k),
+      (k) => !["target", "durationMs", "hits", "tones", "shape"].includes(k),
     )
   )
     return false;
@@ -121,13 +128,25 @@ function spacing(events: number[][]) {
     return Math.round(ms) + "ms = " + equivalents.join(" or ");
 }
 
-export function sectionCue(take: Phrase) {
+export function sectionCue(take: Phrase, bpm?: number) {
   const starts = phraseStarts(take);
   const lines: string[] = [];
+  let measuredSection = false;
   function describe(from: number, to: number) {
     const within = ([ms]: number[]) => ms >= from && ms < to;
     const tones = take.tones.filter(within);
     const hits = take.hits.filter(within);
+    if (take.shape) {
+      const ruler = timingReference(
+        take.target === "Beatbox" ? [] : tones,
+        take.target === "Auto" || take.target === "Beatbox" ? hits : [],
+        bpm,
+      );
+      if (ruler) measuredSection = true;
+      if (ruler || from || to !== Infinity)
+        lines.push(from + "ms: " + (ruler ?? "no regular spacing"));
+      return;
+    }
     const tune = take.target !== "Beatbox" && spacing(tones);
     const rhythm =
       (take.target === "Beatbox" || take.target === "Auto") && spacing(hits);
@@ -147,13 +166,24 @@ export function sectionCue(take: Phrase) {
       );
   }
   if (starts.length > 1) {
-    describe(0, Infinity);
-    if (lines.length) lines[0] = "Whole clip " + lines[0];
+    if (!take.shape) {
+      describe(0, Infinity);
+      if (lines.length) lines[0] = "Whole clip " + lines[0];
+    }
     starts.forEach((ms, i) => describe(ms, starts[i + 1] ?? Infinity));
+    // Slow attacks can each look like a separate section. In that case
+    // measure their spacing across the full phrase.
+    if (take.shape && !measuredSection) {
+      lines.length = 0;
+      describe(0, Infinity);
+    }
     lines.push(
-      "Listen through the END. If words introduce music, follow the direction, choose the music startMs and label speech with zeros.",
+      take.shape
+        ? "Check for a spoken direction BEFORE the performance. If present, omit the entire spoken section and start the music section at step 0. Use the requested instrument."
+        : "Listen through the END. If words introduce music, follow the direction, choose the music startMs and label speech with zeros.",
     );
   } else describe(0, Infinity);
+  if (take.shape) return lines.length ? lines.join("\n") : undefined;
   if (lines.length)
     return (
       lines.join("\n") +
@@ -161,7 +191,35 @@ export function sectionCue(take: Phrase) {
     );
 }
 
-export function takeInstructions(take: Phrase, correcting = false) {
+export function takeInstructions(
+  take: Phrase,
+  correcting = false,
+  score?: Score,
+  hasPrevious = correcting,
+) {
+  const { target } = take;
+  const auto = target === "Auto";
+  const music = take.shape
+    ? shapeInstructions(
+        target === "Auto" ? undefined : destinations[target],
+        !score || !hasMusic(score),
+      )
+    : closeInstructions(take);
+  return [
+    music,
+    correcting &&
+      "Follow the written correction. Return music only. Do not issue edits or transport.",
+    hasPrevious &&
+      `The user is correcting previous, their last interpretation. Use previous.lead for unnamed notes or "that" unless the user specifies a track. Each previous track contains [start,pitch,length,velocity] in sixteenths. For a local correction on the same part, return a top-level adjust only, applied to previous. ${adjustRules} For another instrument or a new interpretation, rework the recording with the requested changes. Respect the current target and preserve everything else.`,
+    auto &&
+      !correcting &&
+      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function closeInstructions(take: Phrase) {
   const { target, hits, tones } = take;
   const auto = target === "Auto";
   const starts = phraseStarts(take);
@@ -179,11 +237,6 @@ export function takeInstructions(take: Phrase, correcting = false) {
       `Pitched parts${auto ? "" : " (" + (target === "Hum" ? "keys" : target.toLowerCase()) + " only)"}: exactly ${tones.length} integers each for tones [ms,approximate MIDI,strength,durationMs]. 0 ignore or MIDI 21–108. Infer key and contour from audio and score. Correct drifting pitch and octave slips. Keep chromatic steps and repeated syllables. Vibrato is one note.`,
     "Preserve rests, doubles and accents. Zero false detections. For missed sounds or to replace zeroed events only, supply extra rows [lane,absoluteMs,pitch,durationMs,velocity 0.01–1]. Lanes 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Respect take.target.",
     "timing: infer bpm 40–220 from performed pulse (60000/beatMs), accents and onset fit. bars 1–8 = shortest complete 4/4 loop for THIS phrase. Exclude trailing silence or a repeated downbeat. First take sets tempo. Overdubs fit the project. grid per bar: 4/8/16/32 straight, 12/24 triplets, 0 free. Optional swing 0.5–0.75, strength 0–1 for snapping. Preserve groove. First event starts at zero. Use offset 0–15 sixteenths only for a pickup, never mic pre-roll.",
-    correcting &&
-      `The user is correcting previous, their last interpretation. Each previous track contains [start,pitch,length,velocity] in sixteenths. For a local correction on the same part, return a top-level adjust only, applied to previous. ${adjustRules} For another instrument or a new interpretation, transcribe the recording with the requested changes. Respect the current target and preserve everything else. Do not issue edits or transport.`,
-    auto &&
-      !correcting &&
-      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -194,9 +247,18 @@ type Outcome =
 
 // The session may have tiled a single performed bar across a longer arrangement.
 // Use only the performed part for comparison and feedback.
-export function isolate(score: Score, lanes: number[], bars: number): Score {
+export type Part = Score & { lead?: number };
+export function partLanes({ tracks, lead }: Part) {
+  const lanes = tracks.flatMap((notes, i) =>
+    notes.length && i !== lead ? [i] : [],
+  );
+  if (lead !== undefined && tracks[lead]?.length) lanes.unshift(lead);
+  return lanes;
+}
+export function isolate(score: Score, lanes: number[], bars: number): Part {
   return {
     ...score,
+    lead: lanes[0],
     bars,
     tracks: score.tracks.map((notes, i) =>
       lanes.includes(i) ? notes.filter(([at]) => at < bars * 16) : [],
@@ -311,27 +373,20 @@ export function interpretReply(
   score: Score,
   take: Phrase,
   raw: string,
-  previous?: Score,
+  previous?: Part,
+  correcting = !!previous,
 ): Outcome {
   const reply = parseReply(raw);
   if (previous && Object.hasOwn(reply, "adjust")) {
     const adjusted = applyPatch(previous, reply);
-    const result = draft(score);
-    const lanes: number[] = [];
-    if (!hasMusic(score)) result.bpm = adjusted.bpm;
-    for (const [lane, notes] of adjusted.tracks.entries()) {
-      if (!notes.length) continue;
-      if (take.target !== "Auto" && destinations[take.target] !== lane)
-        throw Error("The model chose another track. Take unchanged.");
-      lanes.push(lane);
-      result.tracks[lane] = notes;
-      result.levels[lane] = adjusted.levels[lane];
-      result.effects[lane] = dry();
-      if (lane === destinations.Synth) result.synth = adjusted.synth;
-    }
-    return finishTake(score, result, lanes, adjusted.bars, true);
+    const lanes = partLanes({ ...adjusted, lead: previous.lead });
+    return installPart(score, take, adjusted, lanes);
   }
-  if (!previous && take.target === "Auto" && Object.keys(reply).length === 1) {
+  if (
+    !correcting &&
+    take.target === "Auto" &&
+    Object.keys(reply).length === 1
+  ) {
     if (Object.hasOwn(reply, "edit"))
       return { score: applyPatch(score, reply.edit), lanes: [] };
     if (
@@ -339,6 +394,14 @@ export function interpretReply(
       spokenCommands.includes(reply.transport)
     )
       return { transport: reply.transport };
+  }
+  if (!Object.keys(reply).length)
+    throw Error("No clear idea detected. Try humming a short phrase.");
+  if (take.shape) {
+    const target =
+      take.target === "Auto" ? undefined : destinations[take.target];
+    const part = shapedPart(reply, target, score);
+    return installPart(score, take, part.score, part.lanes);
   }
   const selected = reply.startMs === undefined ? 0 : reply.startMs;
   if (
@@ -348,8 +411,9 @@ export function interpretReply(
     throw Error("The model missed the start of the phrase. Try again.");
   const from = selected;
   const plan = placement(reply.timing, score.bpm);
-  const result = draft(score);
-  if (!hasMusic(score)) result.bpm = plan.bpm;
+  const result = emptyScore();
+  result.bpm = plan.bpm;
+  result.synth = score.synth;
   const lanes: number[] = [];
   let start = Infinity;
   function add(
@@ -360,14 +424,7 @@ export function interpretReply(
     velocity: number,
   ) {
     if (ms < from) return;
-    if (take.target !== "Auto" && destinations[take.target] !== lane)
-      throw Error("The model chose another track. Take unchanged.");
-    if (result.tracks[lane] === score.tracks[lane]) {
-      lanes.push(lane);
-      result.tracks[lane] = [];
-      result.effects[lane] = dry();
-      if (!result.levels[lane]) result.levels[lane] = 0.9;
-    }
+    if (!result.tracks[lane].length) lanes.push(lane);
     start = Math.min(start, ms);
     result.tracks[lane].push([
       ms,
@@ -443,16 +500,29 @@ export function interpretReply(
     plan.place(notes, start, lane !== 3);
     bars = Math.max(bars, occupiedBars(notes, !plan.bars));
   }
-  return finishTake(score, result, lanes, bars, !!plan.bars);
+  result.bars = bars;
+  return installPart(score, take, result, lanes, !!plan.bars);
 }
 
-function finishTake(
+// Both a new performance and its later corrections enter the same arrangement.
+function installPart(
   score: Score,
-  result: Score,
+  take: Phrase,
+  part: Score,
   lanes: number[],
-  bars: number,
-  repeat: boolean,
-): Outcome {
+  repeat = true,
+) {
+  const result = draft(score);
+  if (!hasMusic(score)) result.bpm = part.bpm;
+  for (const lane of lanes) {
+    if (take.target !== "Auto" && destinations[take.target] !== lane)
+      throw Error("The model chose another track. Take unchanged.");
+    result.tracks[lane] = part.tracks[lane];
+    if (!result.levels[lane]) result.levels[lane] = 0.9;
+    result.effects[lane] = dry();
+    if (lane === destinations.Synth) result.synth = part.synth;
+  }
+  const { bars } = part;
   const layered = score.tracks.some((t, i) => t.length && !lanes.includes(i));
   result.bars = layered ? Math.max(score.bars, bars) : bars;
   return {

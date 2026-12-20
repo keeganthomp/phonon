@@ -249,7 +249,12 @@ export async function complete(
     fail(400, "Choose a supported text model.");
   // Empty project defaults used to bias the first recording toward 96 BPM
   // and eight bars. Leave those decisions to the selected audio model.
-  const cue = input?.take && sectionCue(input.take);
+  const cue =
+    input?.take &&
+    sectionCue(
+      input.take,
+      input.score && hasMusic(input.score) ? input.score.bpm : undefined,
+    );
   const context =
     input?.take && input.score && !hasMusic(input.score)
       ? { ...input, score: { ...input.score, bpm: undefined, bars: undefined } }

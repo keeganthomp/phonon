@@ -199,7 +199,10 @@ function pitched(
   function add(a: number, b: number) {
     const start = ticks[a],
       end = ticks[b - 1];
-    const segment = pitches.subarray(a, b).sort();
+    // Keep the attack for timing, but measure a long syllable past the
+    // first 30 ms of pitch scoop or unstable voicing.
+    const settled = b - a >= 12 ? a + 3 : a;
+    const segment = pitches.subarray(settled, b).sort();
     // A brief pitch sweep without a stable center is not a separate tone.
     if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
       return;

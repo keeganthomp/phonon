@@ -6,6 +6,7 @@ import { emptyScore, type Score } from "./score.ts";
 import {
   isolate,
   interpretReply,
+  type Part,
   type Take,
   type Target,
   type Phrase,
@@ -25,7 +26,7 @@ type Review = Prepared & {
   elapsed?: number;
   failure?: string;
   correction?: string;
-  result?: Score;
+  result?: Part;
   skipped?: boolean;
 };
 type Packet = { samples: Float32Array; sr: number; to: Target };
@@ -53,7 +54,7 @@ async function submit(
     provider,
     audio,
     result,
-  }: Prepared & { base: Score; provider: Provider; result?: Score },
+  }: Prepared & { base: Score; provider: Provider; result?: Part },
   signal: AbortSignal,
   onRetry: RetryNotice,
   correction?: string,
@@ -174,7 +175,7 @@ export function createCapture(actions: Actions) {
       actions.provider() !== chosen;
     let clip: Review | undefined;
     try {
-      const { take, audio } =
+      const { take: measured, audio } =
         "base" in source
           ? source
           : await prepareTake(
@@ -185,6 +186,7 @@ export function createCapture(actions: Actions) {
               signal,
             );
       if (stale()) return;
+      const take = "base" in source ? measured : { ...measured, shape: true };
       clip = {
         take,
         audio,
@@ -208,6 +210,7 @@ export function createCapture(actions: Actions) {
         take,
         raw,
         correction ? clip.result : undefined,
+        !!correction,
       );
       if ("transport" in reply) {
         remember(undefined);
@@ -390,11 +393,15 @@ export function createCapture(actions: Actions) {
         remember({ ...r, provider, elapsed: undefined, failure: undefined });
     },
     discard: () => remember(undefined),
-    retry(correction: string, target: Target) {
+    retry(correction: string, target: Target, shape?: boolean) {
       const r = review();
       if (r && !mode() && !working())
         void resolvePhrase(
-          { ...r, take: { ...r.take, target } },
+          {
+            ...r,
+            take: { ...r.take, target, shape: shape ?? r.take.shape },
+            result: shape === undefined ? r.result : undefined,
+          },
           correction.trim() || undefined,
         );
     },

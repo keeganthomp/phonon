@@ -156,7 +156,15 @@ export async function api(request, env) {
       score = validate(data.score);
       if (recording && correction && data.previous) {
         const { bars, bpm, tracks, style, synth } = validate(data.previous);
-        previous = { bars, bpm, tracks, style, synth };
+        const lead = data.previous.lead;
+        previous = {
+          bars,
+          bpm,
+          tracks,
+          style,
+          synth,
+          ...(Number.isInteger(lead) && tracks[lead]?.length && { lead }),
+        };
       }
     } catch {
       return failure("Reopen your project or undo the last edit.");
@@ -170,7 +178,7 @@ export async function api(request, env) {
           vendor,
           key,
           model,
-          takeInstructions(take, !!previous),
+          takeInstructions(take, !!correction, score, !!previous),
           { score, take, correction, previous, focus },
           audio,
         )

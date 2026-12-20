@@ -331,12 +331,20 @@ impl Engine {
     }
 
     fn trigger(&mut self, lane: usize, event: Event) {
-        if lane == DRUMS && event.pitch == 3. {
+        let closed_hat = lane == DRUMS && event.pitch == 3.;
+        // Two oscillators on the same key can cancel the next attack.
+        // Taper the old voice on re-strike. Pads keep their slow overlap.
+        if closed_hat || matches!(lane, 0 | 2 | 4) {
             let mut mask = self.active;
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                self.voices[slot].close_hat(self.dt);
+                let voice = &mut self.voices[slot];
+                if closed_hat {
+                    voice.close_hat(self.dt);
+                } else if voice.lane() == lane && voice.note.pitch == event.pitch {
+                    voice.release_early(self.dt);
+                }
             }
         }
         // A long pad can outlive hundreds of hats. Steal only at full capacity.
