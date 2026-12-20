@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
+import { measure } from "../src/listen.ts";
 import { PhraseGate } from "../src/phrase.ts";
 import { demo, worklet } from "./fixture.js";
 import { emptyScore } from "../src/score.ts";
@@ -32,6 +33,78 @@ test("gate preserves isolated hits, allows a breath, ignores clicks and caps mem
   while (!chunk(0.2)) assert.ok(count++ < 1015);
   assert.equal(gate.active, false);
 });
+
+function room(rate, automatic = true) {
+  const gate = new PhraseGate(rate, automatic);
+  let seed = 1220,
+    frame = 0;
+  const push = (noise, voice) => {
+    const block = new Float32Array(rate / 50);
+    let power = 0;
+    for (let i = 0; i < block.length; i++) {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      block[i] =
+        noise * Math.sqrt(3) * (seed / 2147483648 - 1) +
+        (voice ? voice((2 * Math.PI * frame++) / rate) : 0);
+      power += block[i] * block[i];
+    }
+    return gate.push(block, Math.sqrt(power / block.length), 120, 40);
+  };
+  return { gate, push };
+}
+
+test("Talk finishes over steady hiss at startup or after a gain change", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    for (const floor of [0, 0.012]) {
+      const { gate, push } = room(rate);
+      for (let i = 0; i < 40; i++) {
+        assert.equal(push(floor), undefined);
+        assert.ok(!gate.active);
+      }
+      const hum = (t) => 0.06 * Math.sin(267 * t);
+      for (let i = 0; i < 40; i++) assert.equal(push(floor, hum), undefined);
+      assert.ok(gate.active);
+      for (let i = 0; i < 30; i++) assert.equal(push(0.012), undefined);
+      const clip = push(0.012);
+      // Keep the pre-roll and 90 ms of decay. No extra calibration delay.
+      assert.equal(clip.length, Math.round(1.01 * rate));
+      const { hits, tones } = measure(clip, rate, 40);
+      assert.deepEqual(
+        hits.map(([ms]) => ms),
+        [120],
+      );
+      assert.deepEqual(
+        tones.map(([, note]) => note),
+        [60],
+      );
+      for (let i = 0; i < 60; i++) assert.equal(push(0.012), undefined);
+      assert.ok(!gate.active);
+    }
+  }
+});
+
+test("Talk keeps quiet held notes, whistles and short noisy hits", () => {
+  for (const voice of [
+    (t) => 0.018 * Math.sin(220 * t),
+    (t) => 0.018 * Math.sin(2100 * t),
+    // A bright, sustained vowel can have steeper edges than room hiss.
+    (t) =>
+      0.009 *
+      (Math.sin(340 * t) + Math.sin(1020 * t) + 1.5 * Math.sin(2380 * t)),
+    undefined,
+  ]) {
+    const { gate, push } = room(48000);
+    const blocks = voice ? 40 : 4;
+    for (let i = 0; i < blocks; i++) push(voice ? 0 : 0.012, voice);
+    for (let i = 0; i < 30; i++) assert.equal(push(0), undefined);
+    assert.equal(push(0).length, blocks * 960 + 4320);
+    assert.ok(!gate.active);
+  }
+  const manual = room(48000, false);
+  for (let i = 0; i < 50; i++) manual.push(0.012);
+  assert.equal(manual.gate.finish().length, 48000);
+});
+
 test("cadence respects earlier rests, including a late hit after a shorter pattern", () => {
   for (const sr of [44100, 48000, 96000]) {
     const gate = new PhraseGate(sr, true);
@@ -96,6 +169,55 @@ test("10,000 rapid updates coalesce, preserve seek and leave the last change aud
   for (const { offset, values } of mail[1].patches) data.set(values, offset);
   assert.deepEqual(data, grid(c));
 });
+
+test("a delayed meter or end notice cannot undo a newer play or seek", () => {
+  const score = demo();
+  const queue = schedule(() => {});
+  queue.submit(score, true, 127.99, false);
+  queue.acknowledge();
+  // An ordinary patch leaves the transport intact. Before its ack reaches
+  // the UI, the user restarts just as the old one-shot ends.
+  queue.submit({ ...score, bpm: 123 }, true, undefined, false);
+  assert.ok(queue.current());
+  queue.submit(score, true, 0, false);
+  assert.ok(!queue.current());
+  queue.acknowledge();
+  assert.ok(!queue.current());
+  queue.acknowledge();
+  assert.ok(queue.current());
+
+  queue.submit(score, false, undefined, false);
+  queue.submit(score, true, undefined, false);
+  queue.acknowledge();
+  assert.ok(!queue.current());
+  queue.acknowledge();
+  assert.ok(queue.current());
+});
+
+test("meters follow audio time and recover immediately after a delayed ack", () => {
+  const score = demo();
+  for (const rate of [8000, 44100, 48000, 96000, 192000]) {
+    let packets = 0;
+    const { node, port, queue } = worklet(() => packets++, undefined, rate);
+    const outputs = [[new Float32Array(128)]];
+    queue.submit(score, true, 0);
+    node.process([], outputs);
+    assert.equal(packets, 1);
+    for (let i = 1; i < rate / 128; i++) {
+      port.onmessage({ data: false });
+      node.process([], outputs);
+    }
+    assert.ok(Math.abs(packets - 60) <= 1);
+    const before = packets;
+    queue.submit(score, true, 4);
+    for (let i = 0; i < 32; i++) node.process([], outputs);
+    assert.equal(packets, before);
+    port.onmessage({ data: false });
+    node.process([], outputs);
+    assert.equal(packets, before + 1);
+  }
+});
+
 test("a live timbre change sends no notes and updates the sound and meter for Synth", () => {
   // The note starts after the edit but before the second meter packet.
   const initial = applyPatch(emptyScore(), {

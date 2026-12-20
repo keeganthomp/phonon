@@ -27,7 +27,7 @@ export async function init(cb: (meter: Float64Array | null) => void) {
             return;
           }
           if (data) node.port.postMessage(false);
-          cb(data);
+          if (output?.current()) cb(data);
         };
         node.connect(ctx.destination);
       },

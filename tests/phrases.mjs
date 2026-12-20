@@ -298,3 +298,18 @@ test("an abrupt cutoff is not another hit at arbitrary microphone frame offsets"
     assert.equal(hits.length, 1, "offset " + offset);
   }
 });
+
+test("a soft final hi-hat after a rest stays in the attack list", () => {
+  for (const rate of rates) {
+    const hiss = noise();
+    const clip = wave(rate, 0.89, (t) => {
+      if (t >= 0.8) return 0.03 * hiss();
+      return t >= 0.2 && t < 0.6 ? 0.12 * sine(220, t) : 0;
+    });
+    const { hits } = measure(clip, rate, 120);
+    assert.deepEqual(
+      hits.map(([ms]) => ms),
+      [200, 800],
+    );
+  }
+});

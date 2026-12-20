@@ -168,3 +168,30 @@ test("an opening scoop starts the phrase before the pitch settles", () => {
     assert.ok(Math.abs(tones[0][0] - 100) <= 12);
   }
 });
+
+test("vibrato on short connected notes does not move the melody by a semitone", () => {
+  const notes = [57, 59, 61, 59, 62];
+  for (const sr of rates) {
+    for (const options of [
+      { duration: 0.14, depth: 0.7 },
+      { duration: 0.17, depth: 0.9, slide: 0.04 },
+    ]) {
+      const run = sing(sr, notes, options);
+      assert.deepEqual(
+        run.map((t) => t[1]),
+        notes,
+      );
+    }
+  }
+});
+
+test("an abrupt return in a connected run keeps the two closing notes", () => {
+  const notes = [57, 59, 57, 62, 60];
+  for (const sr of rates) {
+    const run = sing(sr, notes, { duration: 0.14, depth: 0.7 });
+    assert.deepEqual(
+      run.map((t) => t[1]),
+      notes,
+    );
+  }
+});

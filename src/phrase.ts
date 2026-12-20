@@ -1,3 +1,5 @@
+import { decayMs, diffuse, preRollMs } from "./noise.ts";
+
 // The worklet sends 20 ms of PCM per message. Segment by sample count, never
 // by UI timers, so a missed animation frame cannot split or truncate a take.
 export class PhraseGate {
@@ -12,6 +14,9 @@ export class PhraseGate {
   private longest = 0;
   // Start conservatively, then let a quiet room admit much softer humming.
   private floor = 0.0025;
+  private ambient = 0;
+  private voiceBeforeNoise = 0;
+  private noiseSamples = 0;
   private voiced = 0;
   private readonly sr: number;
   private readonly automatic: boolean;
@@ -20,7 +25,45 @@ export class PhraseGate {
     this.automatic = automatic;
   }
   get active() {
-    return this.size > 0;
+    // Keep the Talk controls still while testing a possible noise floor.
+    return this.size > 0 && (!this.noiseSamples || this.voiceBeforeNoise > 0);
+  }
+  private audible(block: Float32Array, rms: number) {
+    // Use a lower threshold once singing starts. Bound the extra level
+    // needed in louder rooms so the floor doesn't mask a quiet voice.
+    const threshold = this.size
+      ? Math.max(0.0025, Math.min(1.8 * this.floor, 1.25 * this.floor + 0.004))
+      : Math.max(0.004, Math.min(3.2 * this.floor, 1.4 * this.floor + 0.006));
+    const heard = rms > threshold;
+    if (
+      !this.automatic ||
+      (!this.size && !heard) ||
+      rms <= Math.max(0.0025, this.floor * 1.2) ||
+      rms >= 0.025 ||
+      !diffuse(block, this.sr)
+    ) {
+      this.noiseSamples = 0;
+      return heard;
+    }
+    // Treat a brief burst as a possible hi-hat. Only learn a new floor
+    // after 180 ms at a consistent level, counting it toward the pause.
+    if (
+      !this.noiseSamples ||
+      Math.abs(rms - this.ambient) > this.ambient * 0.25
+    ) {
+      this.ambient = rms;
+      this.voiceBeforeNoise = this.voiced;
+      this.noiseSamples = 0;
+    }
+    this.ambient += 0.2 * (rms - this.ambient);
+    this.noiseSamples += block.length;
+    if (this.noiseSamples < 0.18 * this.sr) return heard;
+    this.floor = this.ambient;
+    this.voiced = this.voiceBeforeNoise;
+    this.quiet = this.noiseSamples - block.length;
+    this.noiseSamples = 0;
+    if (!this.voiced) this.reset();
+    return false;
   }
   push(
     block: Float32Array,
@@ -29,16 +72,11 @@ export class PhraseGate {
     windowBpm = bpm,
     focused = false,
   ) {
-    const audible =
-      rms >
-      Math.max(
-        this.active ? 0.0025 : 0.004,
-        this.floor * (this.active ? 1.8 : 3.2),
-      );
-    if (this.automatic && !this.active && !audible) {
+    const audible = this.audible(block, rms);
+    if (this.automatic && !this.size && !audible) {
       this.floor += 0.04 * (rms - this.floor);
       this.pre.push(block);
-      if (this.pre.length > 6) this.pre.shift();
+      if (this.pre.length > preRollMs / 20) this.pre.shift();
       return;
     }
     if (this.pre.length) {
@@ -94,7 +132,7 @@ export class PhraseGate {
     const length =
       this.size -
       (this.automatic
-        ? Math.max(0, this.quiet - Math.round(0.09 * this.sr))
+        ? Math.max(0, this.quiet - Math.round((decayMs * this.sr) / 1000))
         : 0);
     let samples: Float32Array | undefined;
     if (length > 0 && (!this.automatic || this.voiced >= 0.055 * this.sr)) {
@@ -102,7 +140,11 @@ export class PhraseGate {
       let cursor = 0;
       for (const block of this.blocks) {
         if (cursor >= length) break;
-        samples.set(block.subarray(0, length - cursor), cursor);
+        const left = length - cursor;
+        samples.set(
+          left < block.length ? block.subarray(0, left) : block,
+          cursor,
+        );
         cursor += block.length;
       }
     }
@@ -111,6 +153,7 @@ export class PhraseGate {
   }
   reset() {
     this.pre = [];
+    this.noiseSamples = 0;
     this.blocks = [];
     this.size = this.voiced = this.quiet = this.gaps = this.longestGap = 0;
     this.shortest = Infinity;

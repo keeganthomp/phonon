@@ -113,15 +113,16 @@ type Update = {
 // Scope this queue to one audio context. If UI edits outrun the audio thread,
 // retain only the newest state and any outstanding seek.
 export function schedule(post: (message: Update) => void) {
-  let previous: Score | undefined,
-    inFlight = false,
+  let applied: State | undefined,
+    inFlight: State | undefined,
     pending: State | undefined;
   function flush() {
     if (inFlight || !pending) return;
+    const previous = applied?.score;
     const { score, play, seek, loop } = pending;
     const { bpm, style, bars, synth } = score;
+    inFlight = pending;
     pending = undefined;
-    inFlight = true;
     post({
       p: { bpm, style, bars, synth },
       mix: mix(score, previous),
@@ -130,7 +131,16 @@ export function schedule(post: (message: Update) => void) {
       loop,
       patches: changes(score, previous),
     });
-    previous = score;
+  }
+  // Acknowledgements and playback events share one FIFO port. A meter or
+  // end notice ahead of a pending transport change belongs to the old clock.
+  function moved(next?: State) {
+    return (
+      next &&
+      (next.seek !== undefined ||
+        next.play !== applied?.play ||
+        next.loop !== applied?.loop)
+    );
   }
   return {
     submit(score: Score, play: boolean, seek?: number, loop = true) {
@@ -138,8 +148,13 @@ export function schedule(post: (message: Update) => void) {
       flush();
     },
     acknowledge() {
-      inFlight = false;
+      if (!inFlight) return;
+      applied = inFlight;
+      inFlight = undefined;
       flush();
+    },
+    current() {
+      return !moved(inFlight) && !moved(pending);
     },
   };
 }

@@ -5,14 +5,25 @@ mod voice;
 use std::f32::consts::TAU;
 use voice::{Noise, Voice};
 
-static SINE: [f32; 4097] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
+// A Q0.32 cycle uses 12 bits for the table and 20 for interpolation.
+// Precompute each slope per phase unit so every partial needs just
+// two adjacent loads, a multiply and an add in the render loop.
+const SEGMENT: u32 = 1 << 20;
+static SINE: [[f32; 2]; 4096] = {
+    let table: [f32; 4097] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
+    let mut segments = [[0.; 2]; 4096];
+    let mut i = 0;
+    while i < segments.len() {
+        segments[i] = [table[i], (table[i + 1] - table[i]) / SEGMENT as f32];
+        i += 1;
+    }
+    segments
+};
 
-// Cycles are in Q0.32. Wrapping add handles phase rollover.
 #[inline(always)]
 fn sine(phase: u32) -> f32 {
-    let i = (phase >> 20) as usize;
-    let f = (phase & 0xfffff) as f32 / 1048576.;
-    SINE[i] + (SINE[i + 1] - SINE[i]) * f
+    let [value, slope] = SINE[(phase / SEGMENT) as usize];
+    value + slope * (phase % SEGMENT) as f32
 }
 
 // Packed by schedule.ts. Zero pitch marks padding at the end of a lane.

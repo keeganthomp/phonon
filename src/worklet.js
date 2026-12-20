@@ -11,7 +11,8 @@ class Music extends AudioWorkletProcessor {
     this.quantum = this.audio.subarray(0, 128);
     this.rate = sampleRate;
     this.fadeStep = 250 / this.rate;
-    this.count = 0;
+    this.meterPeriod = this.rate / 60;
+    this.count = this.meterPeriod;
     this.sent = false;
     const lanes = this.grid.length / (128 * 4);
     this.meter = new Float64Array(lanes + 1);
@@ -31,7 +32,7 @@ class Music extends AudioWorkletProcessor {
         this.offset = this.last;
         this.fade = 0;
         this.meter.fill(0);
-        this.count = 0;
+        this.count = this.meterPeriod;
       }
       for (let i = 0; i < d.patches.length; i++) {
         const patch = d.patches[i];
@@ -87,7 +88,10 @@ class Music extends AudioWorkletProcessor {
     this.last = out[out.length - 1];
     for (let k = 0; k < this.peaks.length; k++)
       if (this.peaks[k] > this.meter[k + 1]) this.meter[k + 1] = this.peaks[k];
-    if (!(this.count++ % 6) && !this.sent) {
+    // Follow elapsed audio time, even at high rates or variable block sizes.
+    this.count += frames;
+    if (!this.sent && this.count >= this.meterPeriod) {
+      this.count %= this.meterPeriod;
       this.sent = true;
       this.meter[0] = clock;
       this.port.postMessage(this.meter);

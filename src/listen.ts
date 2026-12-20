@@ -1,3 +1,4 @@
+import { decayMs, diffuse, preRollMs } from "./noise.ts";
 import { clamp } from "./score.ts";
 
 // A reduced sample rate keeps pitch search independent of the device sample rate.
@@ -122,6 +123,31 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     peak * 0.02,
     floor < peak * 0.2 ? floor * 2.5 : 0,
   );
+  // A steady hiss can look like a drum hit. Limit this check to the
+  // mic's pre-roll and decay so quiet notes in the middle survive.
+  let start = 0,
+    end = count;
+  const decay = decayMs / 10;
+  if (count >= 2 * decay) {
+    const tail = envelope.subarray(1 - decay);
+    const room = Math.min(...tail);
+    const threshold = 1.4 * room;
+    if (
+      room > gate &&
+      room < peak * 0.65 &&
+      // A distinct attack after silence can be a final hi-hat.
+      envelope[count - decay - 1] >= room * 0.7 &&
+      Math.max(...tail) < threshold &&
+      diffuse(input.subarray(-2 * hop), sr)
+    ) {
+      while (end > count - decay && envelope[end - 1] < threshold) end--;
+      if (
+        Math.max(...envelope.subarray(0, 6)) < threshold &&
+        diffuse(input.subarray(0, 2 * hop), sr)
+      )
+        while (start < preRollMs / 10 && envelope[start] < threshold) start++;
+    }
+  }
   const attacks: {
     frame: number;
     brightness: number;
@@ -133,8 +159,8 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   let first = -1,
     baseline = 0,
     edgePeak = 0;
-  for (let i = 0; i < count; i++) {
-    if (i) {
+  for (let i = start; i < end; i++) {
+    if (i > start) {
       baseline = Math.max(baseline * 0.67, envelope[i - 1]);
       edgePeak = Math.max(edgePeak * 0.67, edges[i - 1]);
     }
@@ -208,9 +234,9 @@ function pitched(
           ? ticks[0]
           : ticks[a],
       end = ticks[b - 1];
-    // Keep the attack for timing, but measure a long syllable past the
-    // first 30 ms of pitch scoop or unstable voicing.
-    const settled = b - a >= 12 ? a + 3 : a;
+    // Allow 30 ms for a scooped entrance. Inside a phrase, use both
+    // sides of each vowel so vibrato doesn't bias short notes.
+    const settled = !spans.length && b - a >= 12 ? a + 3 : a;
     const segment = pitches.subarray(settled, b).sort();
     // A brief pitch sweep without a stable center is not a separate tone.
     if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
@@ -238,6 +264,9 @@ function pitched(
       const stable = Math.sign(slow) * Math.sqrt(Math.abs(slow));
       changes[i] = Math.max(
         Math.abs(fast),
+        // A reversal stands out when the immediate jump outruns
+        // the wider trend. A uniform glide gets no extra weight.
+        Math.abs(1.5 * fast - 0.5 * jump(i, 6)),
         support * Math.abs(0.8 * stable + 0.2 * fast),
       );
     }
