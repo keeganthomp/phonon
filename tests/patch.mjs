@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
+import { dry, emptyScore, readScore, validate } from "../src/score.ts";
 import { demo } from "./fixture.js";
 
 test("partial edits preserve untouched lanes, snapshot and mix", () => {
@@ -17,9 +18,9 @@ test("partial edits preserve untouched lanes, snapshot and mix", () => {
   });
   const next = applyPatch(score, "```json\n" + raw + "\n```");
   assert.equal(next.bpm, 110);
-  assert.deepEqual(next.levels, [0.86, 0, 0.84, 0.79]);
+  assert.deepEqual(next.levels, [0.86, 0, 0.84, 0.79, 0.73]);
   assert.deepEqual(next.tracks[2], bass);
-  for (const i of [0, 1, 3]) assert.equal(next.tracks[i], score.tracks[i]);
+  for (const i of [0, 1, 3, 4]) assert.equal(next.tracks[i], score.tracks[i]);
   assert.deepEqual(score, copy);
   assert.deepEqual(applyPatch(next, '{"tracks":{"2":[]}}').tracks[2], []);
 });
@@ -27,12 +28,114 @@ test("partial edits preserve untouched lanes, snapshot and mix", () => {
 test("full lane arrays and empty edits remain compatible", () => {
   const score = demo();
   const edit = {
-    levels: [1, 0.1, 0.9, 0.8],
-    tracks: [[], [], [], [[10, 2, 1]]],
+    levels: [1, 0.1, 0.9, 0.8, 0.6],
+    tracks: [[], [], [], [[10, 2, 1]], [[5, 72, 2]]],
   };
   const next = applyPatch(score, JSON.stringify(edit));
   assert.deepEqual(next, { ...score, ...edit });
   assert.deepEqual(applyPatch(next, "{}"), next);
+  const legacy = applyPatch(next, {
+    levels: edit.levels.slice(0, 4),
+    tracks: edit.tracks.slice(0, 4),
+  });
+  assert.deepEqual(legacy, next);
+  assert.equal(legacy.tracks[4], next.tracks[4]);
+});
+
+test("four-track projects keep their mix and gain an empty dry Synth", () => {
+  const { synth, tracks, effects, levels, ...settings } = demo();
+  const old = {
+    ...settings,
+    style: 2,
+    tracks: tracks.slice(0, 4),
+    effects: effects.slice(0, 4),
+    levels: [1.1, 0, 0.9, 0.2],
+  };
+  old.effects[1].delay = 0.3;
+  const before = structuredClone(old);
+  const next = validate(old);
+  assert.deepEqual(next, {
+    ...old,
+    tracks: [...old.tracks, []],
+    effects: [...old.effects, dry()],
+    levels: [...old.levels, 0.73],
+    synth: 0,
+  });
+  assert.deepEqual(readScore(old), next);
+  assert.deepEqual(readScore(next), next);
+  const { effects: oldEffects, ...globalMix } = old;
+  assert.deepEqual(readScore({ ...globalMix, wet: 0.6, bright: 0.8 }), {
+    ...next,
+    effects: emptyScore().effects,
+  });
+  assert.throws(() => validate({ ...old, levels }));
+  assert.deepEqual(old, before);
+});
+
+test("Synth has independent notes, preset, level and effects", () => {
+  const before = demo();
+  const notes = [[1.25, 75, 0.6, 0.82]];
+  const lead = applyPatch(before, {
+    tracks: { 4: notes },
+    levels: { 4: 0.55 },
+  });
+  assert.equal(lead.synth, 0);
+  assert.equal(lead.levels[4], 0.55);
+  assert.deepEqual(lead.effects[4], dry());
+  const pluck = applyPatch(lead, { synth: 1 });
+  assert.equal(pluck.tracks, lead.tracks);
+  assert.equal(pluck.style, before.style);
+  const keys = applyPatch(pluck, { style: 2 });
+  assert.equal(keys.synth, 1);
+  const brass = applyPatch(keys, { synth: 2 });
+  assert.equal(brass.style, 2);
+  assert.equal(brass.synth, 2);
+  const wet = applyPatch(brass, { effects: { 4: { delay: 0.25 } } });
+  assert.deepEqual(wet.effects[4], { ...dry(), delay: 0.25 });
+  assert.deepEqual(wet.effects.slice(0, 4), before.effects.slice(0, 4));
+  assert.equal(wet.tracks[0], before.tracks[0]);
+  assert.equal(wet.tracks[4], notes);
+  assert.deepEqual(before, demo());
+});
+
+test("a pitched move reuses every note exactly and starts dry", () => {
+  const keys = applyPatch(demo(), { effects: { 0: { reverb: 0.2 } } });
+  const pluck = applyPatch(keys, { move: [0, 4], synth: 1 });
+  assert.equal(pluck.synth, 1);
+  assert.equal(pluck.tracks[4], keys.tracks[0]);
+  assert.deepEqual(pluck.tracks[0], []);
+  assert.deepEqual(pluck.effects[0], dry());
+  assert.deepEqual(pluck.effects[4], dry());
+  assert.equal(keys.effects[0].reverb, 0.2);
+  assert.equal(pluck.levels, keys.levels);
+  const back = applyPatch(pluck, { move: [4, 0], style: 2 });
+  assert.equal(back.tracks[0], keys.tracks[0]);
+  assert.equal(back.style, 2);
+  assert.deepEqual(back.tracks[4], []);
+});
+
+test("moves cannot overwrite music, mix drums and pitches or hide another edit", () => {
+  const score = demo();
+  for (const move of [
+    [0, 1],
+    [3, 4],
+    [0, 3],
+    [4, 0],
+    [0, 0],
+    ["0", 4],
+    [0, 5],
+    [0],
+    [0, 4, 1],
+    null,
+  ])
+    assert.throws(() => applyPatch(score, { move }), /No changes applied/);
+  for (const change of [
+    { tracks: { 4: [] } },
+    { repeat: 16 },
+    { effects: { 0: { delay: 0.1 } } },
+  ])
+    assert.throws(() => applyPatch(score, { move: [0, 4], ...change }));
+  assert.deepEqual(score, demo());
 });
 
 test("a lane can contain 128 events including chords and layered drums", () => {
@@ -64,7 +167,12 @@ test("invalid model edits fail atomically with no inherited property writes", ()
     '{"constructor":{}}',
     '{"tracks":{"__proto__":[]}}',
     '{"levels":{"01":1}}',
-    '{"levels":{"4":0.4}}',
+    '{"levels":{"5":0.4}}',
+    '{"synth":3}',
+    '{"synth":"1"}',
+    '{"synth":0.5}',
+    '{"synth":null}',
+    '{"tracks":{"4":[[0,1,1]]}}',
     '{"tracks":{"0":[[0,60,2],[0,64,1],[0,60,1,0.5]]}}',
     '{"tracks":{"3":[[0,1,1],[0,1,1]]}}',
     '{"tracks":{"0":[[64,60,2],[64.0000001,60,1]]}}',
@@ -79,10 +187,9 @@ test("invalid model edits fail atomically with no inherited property writes", ()
   assert.deepEqual(score, copy);
 });
 
-test("new work and legacy sessions start dry, per-track effects require a separate edit", async () => {
-  const { emptyScore, readScore, dry } = await import("../src/score.ts");
+test("new work and legacy sessions start dry, per-track effects require a separate edit", () => {
   const empty = emptyScore();
-  assert.deepEqual(empty.tracks, [[], [], [], []]);
+  assert.deepEqual(empty.tracks, [[], [], [], [], []]);
   assert.ok(
     empty.effects.every((fx) => Object.values(fx).every((x) => x === 0)),
   );
@@ -155,7 +262,6 @@ test("bad patterns fail atomically, including collisions after float32 conversio
 });
 
 test("short loops survive loading and extension without mutating the source", async () => {
-  const { emptyScore, readScore } = await import("../src/score.ts");
   const { reuseLanes } = await import("../src/schedule.ts");
   const { bars, ...legacy } = demo();
   assert.equal(readScore(legacy).bars, 8);
@@ -177,4 +283,11 @@ test("short loops survive loading and extension without mutating the source", as
   for (const value of [0, 1.5, 9, null, "1"])
     assert.throws(() => applyPatch(first, { bars: value }));
   assert.throws(() => applyPatch(next, { bars: 1 }));
+});
+
+test("a preset alone cannot claim to change an empty Synth track", () => {
+  assert.throws(
+    () => applyPatch(emptyScore(), { synth: 2 }),
+    /Synth has no notes/,
+  );
 });

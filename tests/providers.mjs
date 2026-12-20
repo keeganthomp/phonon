@@ -140,6 +140,8 @@ test("errors, truncation and malformed results cannot leak upstream response dat
     ["incomplete", '{"bpm":90}'],
     ["completed", key],
     ["completed", "[]"],
+    ["completed", "```json\n[]\n```"],
+    ["completed", '{"bpm":90} {"bpm":80}'],
   ]) {
     result = Response.json({
       status,
@@ -194,7 +196,10 @@ test("only a rejected Gemini grammar can downgrade to JSON within the original d
       );
     return Response.json({
       candidates: [
-        { finishReason: "STOP", content: { parts: [{ text: '{"bpm":90}' }] } },
+        {
+          finishReason: "STOP",
+          content: { parts: [{ text: '```json\n{ "bpm": 90 }\n```' }] },
+        },
       ],
     });
   });
@@ -208,4 +213,135 @@ test("only a rejected Gemini grammar can downgrade to JSON within the original d
   reason = "Unsupported input";
   await assert.rejects(run("gemini", "gemini-helium"), { status: 400 });
   assert.equal(options.length, 3);
+});
+
+test("Gemini outages report the longest explicit delay without resending the request", async (t) => {
+  const now = Date.UTC(2026, 0, 1);
+  t.mock.method(Date, "now", () => now);
+  let result;
+  const fetch = t.mock.method(globalThis, "fetch", async () => result);
+  const info = {
+    "@type": "type.googleapis.com/google.rpc.RetryInfo",
+    retryDelay: "1.1251s",
+  };
+  const unavailable = { status: "UNAVAILABLE", message: "High demand " + key };
+  for (const [error, after, delay, hint] of [
+    [unavailable, null, 0, /busy/],
+    [{ code: "service_unavailable" }, "3", 3000, /temporarily unavailable/],
+    [{ ...unavailable, details: [info] }, "1", 1126, /busy/],
+    [
+      { ...unavailable, details: [info] },
+      new Date(now + 4000).toUTCString(),
+      4000,
+      /busy/,
+    ],
+  ]) {
+    result = Response.json(
+      { error },
+      { status: 503, headers: after ? { "Retry-After": after } : {} },
+    );
+    await assert.rejects(run("gemini", "gemini-helium"), {
+      status: 503,
+      retryAfterMs: delay,
+      message: hint,
+    });
+  }
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test("only an explicit short-term Gemini limit carries a retry hint", async (t) => {
+  let result;
+  t.mock.method(globalThis, "fetch", async () => result);
+  const exhausted = {
+    status: "RESOURCE_EXHAUSTED",
+    message:
+      "You exceeded your current quota, please check your plan and billing details.",
+  };
+  const perMinute = (quotaValue) => ({
+    ...exhausted,
+    details: [
+      { violations: [{ quotaId: "RequestsPerMinutePerProject", quotaValue }] },
+    ],
+  });
+  for (const [error, delay, message] of [
+    [{ code: "rate_limit_exceeded" }, 2000, /rate limit/],
+    [{ code: "too_many_requests" }, 2000, /rate limit/],
+    [{ ...exhausted, message: "Requests per minute" }, 2000, /rate limit/],
+    [perMinute("10"), 2000, /rate limit/],
+    [perMinute("0"), undefined, /quota/],
+    [perMinute(0), undefined, /quota/],
+    [{ code: "quota_exceeded" }, undefined, /quota/],
+    [
+      {
+        ...exhausted,
+        message: "Requests per minute",
+        details: [{ violations: [{ quotaId: "RequestsPerDay" }] }],
+      },
+      undefined,
+      /quota/,
+    ],
+    [
+      { ...exhausted, message: "Requests per minute, limit: 0" },
+      undefined,
+      /quota/,
+    ],
+    [exhausted, undefined, /quota/],
+  ]) {
+    result = Response.json(
+      { error },
+      { status: 429, headers: { "Retry-After": "2" } },
+    );
+    await assert.rejects(run("gemini", "gemini-helium"), {
+      status: 429,
+      retryAfterMs: delay,
+      message,
+    });
+  }
+  result = Response.json(
+    { error: { code: "rate_limit_exceeded" } },
+    { status: 429 },
+  );
+  await assert.rejects(run("gemini", "gemini-helium"), {
+    status: 429,
+    retryAfterMs: undefined,
+  });
+});
+
+test("Gemini reports actionable failures without echoing provider text or retrying", async (t) => {
+  let result;
+  const fetch = t.mock.method(globalThis, "fetch", async () => result);
+  const cases = [
+    [400, { status: "INVALID_ARGUMENT" }, 400, /rejected this request/],
+    [
+      400,
+      { details: [{ reason: "API_KEY_INVALID" }] },
+      401,
+      /rejected the key/,
+    ],
+    [401, {}, 401, /rejected the key/],
+    [402, {}, 402, /credits/],
+    [403, {}, 403, /permissions/],
+    [404, {}, 404, /find that model/],
+    [500, {}, 500, /internal error/],
+    [503, {}, 502, /unavailable/],
+    [504, {}, 504, /timed out/],
+    [400, { code: "content_blocked" }, 400, /blocked/],
+    [200, { promptFeedback: { blockReason: "SAFETY" } }, 400, /blocked/],
+    [200, { candidates: [{ finishReason: "RECITATION" }] }, 400, /blocked/],
+  ];
+  for (const [status, data, expected, hint] of cases) {
+    result = Response.json(
+      status === 200 ? data : { error: { ...data, message: key } },
+      { status, headers: { "Retry-After": "1" } },
+    );
+    await assert.rejects(
+      run("gemini", "gemini-helium"),
+      (error) =>
+        error.status === expected &&
+        hint.test(error.message) &&
+        error.retryAfterMs === undefined &&
+        !error.message.includes(key),
+    );
+  }
+  assert.equal(fetch.mock.callCount(), cases.length);
 });

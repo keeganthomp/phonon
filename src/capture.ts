@@ -2,21 +2,34 @@ import { createSignal, createEffect, onCleanup } from "solid-js";
 import { openMic } from "./audio";
 import WorkerClass from "./transcribe.worker?worker&inline";
 import { PhraseGate } from "./phrase.ts";
-import type { Score } from "./score.ts";
+import { emptyScore, type Score } from "./score.ts";
 import {
   interpretReply,
   type Take,
   type Target,
   type Phrase,
 } from "./performance.ts";
-import { perform, receivesAudio, type Provider } from "./models.ts";
+import {
+  perform,
+  receivesAudio,
+  type Provider,
+  type RetryNotice,
+} from "./models.ts";
 
 type Prepared = { take: Phrase; audio: string };
-type Review = Prepared & { base: Score; current: Score; provider: Provider };
+type Review = Prepared & {
+  base: Score;
+  current: Score;
+  provider: Provider;
+  elapsed?: number;
+  failure?: string;
+  correction?: string;
+};
 type Packet = { samples: Float32Array; sr: number; to: Target };
 type Actions = {
   prepare: () => Promise<void>;
   score: () => Score;
+  focus: (score: Score) => number | undefined;
   transport: (text: string) => Promise<void>;
   provider: () => Provider | undefined;
   commit: (score: Score, lanes: number[], model: string) => void;
@@ -29,6 +42,29 @@ const windowBpm = (score: Score) =>
   score.tracks.some((track) => track.length) ? score.bpm : 40;
 const needAudio = "Select an audio model before recording or importing a take.";
 const modelChanged = "Model changed. Start Talk again.";
+
+async function submit(
+  {
+    base,
+    take,
+    provider,
+    audio,
+  }: Prepared & { base: Score; provider: Provider },
+  signal: AbortSignal,
+  onRetry: RetryNotice,
+  correction?: string,
+  focus?: number,
+) {
+  signal.throwIfAborted();
+  const start = performance.now();
+  const raw = await perform(base, take, provider, audio, {
+    signal,
+    correction,
+    onRetry,
+    focus,
+  });
+  return { raw, elapsed: performance.now() - start };
+}
 
 export function createCapture(actions: Actions) {
   // One worker per listening session. One-shot imports also use this path.
@@ -79,6 +115,7 @@ export function createCapture(actions: Actions) {
   const [mode, setMode] = createSignal<Take | "Talk" | "">("");
   const [target, setTarget] = createSignal<Target>("Auto");
   const [active, mark] = createSignal(false);
+  const [notice, report] = createSignal("");
   const [working, work] = createSignal(false);
   const [opening, request] = createSignal(false);
   const automatic = () => mode() === "Talk";
@@ -101,6 +138,7 @@ export function createCapture(actions: Actions) {
   }
   function cancel() {
     session++;
+    report("");
     pending?.abort();
     pending = undefined;
     enqueue(undefined);
@@ -129,6 +167,7 @@ export function createCapture(actions: Actions) {
       signal.aborted ||
       actions.score() !== current ||
       actions.provider() !== chosen;
+    let clip: Review | undefined;
     try {
       const { take, audio } =
         "base" in source
@@ -141,9 +180,22 @@ export function createCapture(actions: Actions) {
               signal,
             );
       if (stale()) return;
-      const clip = { take, audio, base: score, current, provider: chosen };
+      clip = {
+        take,
+        audio,
+        base: score,
+        current,
+        provider: chosen,
+        correction,
+      };
       remember(clip);
-      const raw = await perform(score, take, chosen, audio, signal, correction);
+      const { raw, elapsed } = await submit(
+        clip,
+        signal,
+        report,
+        correction,
+        actions.focus(score),
+      );
       if (stale()) return;
       const reply = interpretReply(score, take, raw);
       if ("transport" in reply) {
@@ -155,13 +207,23 @@ export function createCapture(actions: Actions) {
       } else {
         actions.commit(reply.score, reply.lanes, chosen.model);
         remember(
-          reply.lanes.length
-            ? { ...clip, current: actions.score() }
+          reply.lanes.length ||
+            reply.score.tracks.some(
+              (lane, i) => lane.length && lane !== score.tracks[i],
+            )
+            ? { ...clip, current: actions.score(), elapsed }
             : undefined,
         );
       }
+    } catch (error) {
+      if (!stale() && clip && clip === review() && error instanceof Error)
+        remember({ ...clip, failure: error.message });
+      throw error;
     } finally {
-      if (pending === controller) pending = undefined;
+      if (pending === controller) {
+        pending = undefined;
+        report("");
+      }
     }
   }
   async function resolvePhrase(source: Packet | Review, correction?: string) {
@@ -180,7 +242,10 @@ export function createCapture(actions: Actions) {
         if (next) {
           enqueue(undefined);
           void resolvePhrase(next);
-        } else work(false);
+        } else {
+          work(false);
+          if (!input) destroyWorker();
+        }
       }
     }
   }
@@ -279,12 +344,50 @@ export function createCapture(actions: Actions) {
     begin,
     finish,
     cancel,
+    notice,
     review,
+    feedback(correction: string) {
+      const clip = review();
+      if (clip) remember({ ...clip, correction });
+    },
+    retarget(provider: Provider) {
+      const r = review();
+      if (r && receivesAudio(provider))
+        remember({ ...r, provider, elapsed: undefined, failure: undefined });
+    },
     discard: () => remember(undefined),
     retry(correction: string) {
       const r = review();
       if (r && !mode() && !working())
         void resolvePhrase(r, correction.trim() || undefined);
+    },
+    async check(
+      samples: Float32Array,
+      sr: number,
+      provider: Provider,
+      signal: AbortSignal,
+      onRetry: RetryNotice,
+    ) {
+      signal.throwIfAborted();
+      if (input || opening() || working() || pending)
+        throw Error("Finish the current take first.");
+      const base = emptyScore();
+      const clip = await prepareTake(
+        samples,
+        sr,
+        windowBpm(base),
+        "Auto",
+        signal,
+      );
+      const { raw, elapsed } = await submit(
+        { ...clip, provider, base },
+        signal,
+        onRetry,
+      );
+      const reply = interpretReply(base, clip.take, raw);
+      if ("transport" in reply || !reply.lanes.length)
+        throw Error("The model heard a command instead of music.");
+      return { score: reply.score, elapsed };
     },
     music: (samples: Float32Array, sr: number, to: Target) =>
       interpret({ samples, sr, to }),

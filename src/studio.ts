@@ -11,9 +11,11 @@ import {
 import { init, update, micLevel } from "./audio";
 import { createCapture } from "./capture";
 import type { Take } from "./performance.ts";
-import { reuseLanes } from "./schedule.ts";
+import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
+
+type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
 
 export function createStudio() {
   let saved: { score: Score; name: string } | null,
@@ -36,7 +38,7 @@ export function createStudio() {
     [redo, R] = sig<Score[]>([]),
     [busy, wait] = sig(""),
     [pendingPrompt, setPendingPrompt] = sig(""),
-    [audioIntent, setAudioIntent] = sig<"Talk" | "Capture">(),
+    [audioIntent, setAudioIntent] = sig<AudioIntent>(),
     [loop, repeat] = sig(true);
   const refs = {} as {
     art: HTMLDivElement;
@@ -50,6 +52,10 @@ export function createStudio() {
   let timer: number;
   const models = createModels();
   const provider = models.active;
+  const audioModel = () => {
+    const chosen = provider();
+    return chosen && receivesAudio(chosen) ? chosen : undefined;
+  };
 
   const [accent, setAccent] = sig("");
   const message = (s: string, tint = "") => {
@@ -63,10 +69,9 @@ export function createStudio() {
     setAudioIntent(undefined);
     setPopup(dialog);
   }
-  function requestAudio(intent: "Talk" | "Capture", choose = false) {
+  function requestAudio(intent: AudioIntent, choose = false) {
     if (sessionLocked()) return;
-    const selected = provider();
-    if (!choose && selected && receivesAudio(selected)) return open(intent);
+    if (!choose && audioModel()) return open(intent);
     if (!import.meta.env.DEV && import.meta.env.VITE_CLOUD !== "1")
       return message("Use the hosted studio or dev server for audio models.");
     setAudioIntent(intent);
@@ -76,8 +81,11 @@ export function createStudio() {
     const intent = audioIntent();
     const prompt = pendingPrompt();
     if (intent && !receivesAudio(chosen)) return;
-    models.choose(chosen);
-    open(intent ?? "");
+    batch(() => {
+      if (intent === "Review take") capture.retarget(chosen);
+      models.choose(chosen);
+      open(intent ?? "");
+    });
     if (prompt) void send(prompt, prompt !== q());
     else if (!intent && q()) refs.input.focus();
   }
@@ -97,6 +105,9 @@ export function createStudio() {
       message("Local storage unavailable. Export a project to save.");
     }
   }
+  // Remember only an unambiguous part. Undo restores its previous context.
+  const recent = new WeakMap<Score, number>();
+  const focus = (score: Score) => recent.get(score);
   const apply = (
     score: Score,
     action: "edit" | "history" | "load" | "audition" = "edit",
@@ -107,6 +118,19 @@ export function createStudio() {
       if (action === "edit" && before === score)
         throw Error("No change. Try describing the sound another way.");
       if (action !== "history") {
+        if (action !== "load") {
+          const touched = score.tracks.flatMap((lane, i) =>
+            lane.length && partChanged(before, score, i) ? [i] : [],
+          );
+          const last =
+            touched.length === 1
+              ? touched[0]
+              : !touched.length
+                ? focus(before)
+                : undefined;
+          if (last !== undefined && score.tracks[last].length)
+            recent.set(score, last);
+        }
         U([...undo().slice(-49), before]);
         R([]);
       }
@@ -127,12 +151,10 @@ export function createStudio() {
       else update(score, playing());
       save();
       const at = performance.now();
-      score.tracks.forEach((track, i) => {
-        const same = track === before.tracks[i];
+      score.tracks.forEach((_, i) => {
         if (
-          !same ||
+          partChanged(before, score, i) ||
           before.levels[i] !== score.levels[i] ||
-          (i === 0 && score.style !== before.style) ||
           before.effects[i] !== score.effects[i] ||
           before.bpm !== score.bpm
         ) {
@@ -208,14 +230,6 @@ export function createStudio() {
     if (text === "stop") jump();
     message(shouldPlay ? "Playing" : text === "stop" ? "Stopped" : "Paused");
   }
-  const auditionEdit = (before: Score, next: Score) =>
-    next.tracks.some(
-      (lane, i) =>
-        lane.length &&
-        lane !== before.tracks[i] &&
-        (!playing() || !hasMusic(before) || lane.every(([at]) => at < pos())),
-    );
-
   async function send(s = q(), preset = false) {
     if (!s.trim() || sessionLocked()) return;
     const chosen = provider();
@@ -234,11 +248,14 @@ export function createStudio() {
         () => true,
         () => false,
       );
-      const next = await agent(before, s, chosen);
+      const next = await agent(before, s, chosen, {
+        focus: focus(before),
+        onRetry: wait,
+      });
       if (before !== p() || chosen !== provider())
         throw Error("Project changed. Try again.");
       if ("transport" in next) return await transport(next.transport);
-      const audition = auditionEdit(before, next);
+      const audition = auditionEdit(before, next, playing(), pos());
       const ready = audition && (await audio);
       apply(next, ready ? "audition" : "edit");
       message(
@@ -256,6 +273,7 @@ export function createStudio() {
   const capture = createCapture({
     prepare,
     score: p,
+    focus,
     message,
     pause() {
       play(false);
@@ -265,7 +283,9 @@ export function createStudio() {
     commit(score, lanes, model) {
       apply(
         score,
-        lanes.length || auditionEdit(p(), score) ? "audition" : "edit",
+        lanes.length || auditionEdit(p(), score, playing(), pos())
+          ? "audition"
+          : "edit",
       );
       const summary = lanes
         .map((lane) => {
@@ -291,9 +311,7 @@ export function createStudio() {
   const rec = capture.mode;
   function start(m: Take | "Talk") {
     if (sessionLocked()) return;
-    const chosen = provider();
-    if (!chosen || !receivesAudio(chosen))
-      return requestAudio(m === "Talk" ? "Talk" : "Capture");
+    if (!audioModel()) return requestAudio(m === "Talk" ? "Talk" : "Capture");
     open("");
     say("");
     void capture.begin(m);
@@ -313,15 +331,15 @@ export function createStudio() {
     const file = refs.file;
     const f = file.files?.[0];
     if (!f) return;
-    const chosen = provider();
-    if (mode !== "project" && (!chosen || !receivesAudio(chosen))) {
+    const chosen = audioModel();
+    if (mode !== "project" && !chosen) {
       file.value = "";
       requestAudio("Capture");
       return;
     }
     wait(
-      mode !== "project" && provider()
-        ? provider()!.model + " · Interpreting…"
+      mode !== "project" && chosen
+        ? chosen.model + " · Interpreting…"
         : "Opening…",
     );
     open("");
@@ -448,10 +466,21 @@ export function createStudio() {
   const suggestions = () => {
     const score = p();
     if (!hasMusic(score))
-      return ["Start a house beat", "Write a bassline", "Add soft keys"];
-    const parts = ["Add keys", "Add pads", "Add bass", "Add drums"];
+      return ["Start a house beat", "Write a bassline", "Add a synth lead"];
+    const parts = [
+      "Add keys",
+      "Add pads",
+      "Add bass",
+      "Add drums",
+      "Add a synth",
+    ];
     return [
-      ...[3, 2, 0, 1]
+      ...(score.tracks[4].length
+        ? [score.synth === 1 ? "Use a synth lead" : "Make synth plucky"]
+        : score.tracks[0].length
+          ? ["Keys to synth"]
+          : []),
+      ...[3, 2, 4, 0, 1]
         .filter((i) => !score.tracks[i].length)
         .map((i) => parts[i]),
       score.tracks[3].length ? "Vary the beat" : "Add swing",
@@ -479,6 +508,7 @@ export function createStudio() {
     repeat,
     refs,
     provider,
+    audioModel,
     locked,
     sessionLocked,
     start,

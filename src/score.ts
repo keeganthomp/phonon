@@ -10,10 +10,14 @@ export type Score = {
   bpm: number;
   effects: ReturnType<typeof dry>[];
   style: number;
+  synth: number;
   levels: number[];
   tracks: Note[][];
 };
-export const names = ["Keys", "Pads", "Bass", "Drums"];
+export const names = ["Keys", "Pads", "Bass", "Drums", "Synth"];
+export const pitchedLanes = names.map((_, i) => i).filter((i) => i !== 3);
+export const synthNames = ["Lead", "Pluck", "Brass"];
+const synthLevel = 0.73;
 export const kit = [
   "kick",
   "snare",
@@ -41,7 +45,8 @@ export function emptyScore(): Score {
     bars: 8,
     bpm: 96,
     style: 0,
-    levels: [0.86, 0.68, 0.84, 0.79],
+    synth: 0,
+    levels: [0.86, 0.68, 0.84, 0.79, synthLevel],
     tracks: names.map(() => []),
     effects: names.map(dry),
   };
@@ -55,9 +60,11 @@ export function readScore(value: unknown): Score {
     typeof value === "object" &&
     !("effects" in value) &&
     "wet" in value &&
-    "bright" in value
+    "bright" in value &&
+    "tracks" in value &&
+    Array.isArray(value.tracks)
   )
-    return validate({ ...value, effects: names.map(dry) });
+    return validate({ ...value, effects: value.tracks.map(dry) });
   return validate(value);
 }
 // Lanes are immutable once submitted. Only copy the arrays an edit replaces.
@@ -70,6 +77,21 @@ export function draft(p: Score): Score {
   };
 }
 export function validate(p: any, previous?: Score): Score {
+  // Upgrade complete projects only. Never infer a missing lane during an edit.
+  if (
+    !previous &&
+    p?.synth === undefined &&
+    [p?.tracks, p?.levels, p?.effects].every(
+      (lanes) => Array.isArray(lanes) && lanes.length === 4,
+    )
+  )
+    p = {
+      ...p,
+      synth: 0,
+      tracks: [...p.tracks, []],
+      levels: [...p.levels, synthLevel],
+      effects: [...p.effects, dry()],
+    };
   // Sessions made before adjustable loops always spanned eight bars.
   const bars = p?.bars === undefined ? 8 : p.bars;
   const inRange = (v: any, a: number, b: number) =>
@@ -90,8 +112,10 @@ export function validate(p: any, previous?: Score): Score {
         inRange(e.reverb, 0, 1),
     ) ||
     ![0, 1, 2].includes(p.style) ||
+    !Number.isInteger(p.synth) ||
+    !inRange(p.synth, 0, synthNames.length - 1) ||
     !Array.isArray(p.levels) ||
-    p.levels.length !== 4 ||
+    p.levels.length !== names.length ||
     !p.levels.every((v: any) => inRange(v, 0, 1.5)) ||
     !Array.isArray(p.tracks) ||
     p.tracks.length !== names.length
@@ -140,6 +164,7 @@ export function validate(p: any, previous?: Score): Score {
     bars,
     bpm: p.bpm,
     style: p.style,
+    synth: p.synth,
     effects: p.effects,
     levels: p.levels,
     tracks: p.tracks,

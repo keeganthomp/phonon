@@ -30,40 +30,97 @@ export function customEndpoint(value: string) {
     throw Error("Use an HTTPS base URL or localhost.");
   return url.href.replace(/\/+$/, "");
 }
+export type RetryNotice = (message: string) => void;
+type ModelOptions = {
+  signal?: AbortSignal;
+  onRetry?: RetryNotice;
+  focus?: number;
+};
+
+// One deadline and one serialized payload, including after a capacity error.
+// Never replay an ambiguous failure such as a dropped connection.
 async function modelRequest(
   path: "models" | "edit" | "take",
   body: object,
   signal?: AbortSignal,
+  onRetry?: RetryNotice,
 ) {
-  const response = await fetch("/api/" + path, {
-    method: "POST",
-    credentials: "same-origin",
-    redirect: "error",
-    cache: "no-store",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Phonon": protocolVersion,
-    },
-    body: JSON.stringify(body),
-    signal: deadline(signal),
-  }).catch(() => {
-    throw Error("Model service unreachable. Check your connection.");
-  });
-  if (!response.headers.get("Content-Type")?.includes("application/json"))
-    throw Error("Open the private studio to use cloud models.");
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error || "Model request failed.");
-  return result;
+  const limit = deadline(signal);
+  const payload = JSON.stringify(body);
+  const timeout = () =>
+    Error("The model took too long. Retry or choose another model.");
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch("/api/" + path, {
+      method: "POST",
+      credentials: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Phonon": protocolVersion,
+      },
+      body: payload,
+      signal: limit,
+    }).catch(() => {
+      signal?.throwIfAborted();
+      if (limit.aborted) throw timeout();
+      throw Error("Couldn’t reach Phonon. Check your connection.");
+    });
+    if (!response.headers.get("Content-Type")?.includes("application/json"))
+      throw Error("Open the private studio to use cloud models.");
+    const result = await response.json().catch(() => {
+      throw Error("Incomplete response from Phonon. Try again.");
+    });
+    if (response.ok) return result;
+    const delay = result.retryAfterMs;
+    if (Number.isFinite(delay) && delay > 3000) {
+      const reason =
+        response.status === 429 ? "Gemini rate limit" : "Gemini unavailable";
+      throw Error(reason + " · Retry in " + Math.ceil(delay / 1000) + " s.");
+    }
+    if (
+      attempt >= 2 ||
+      ![503, 429].includes(response.status) ||
+      !Number.isFinite(delay) ||
+      delay < 0
+    )
+      throw Error(result.error || "Model request failed.");
+    const ms = Math.max(delay, 1000 * 2 ** attempt) + Math.random() * 180;
+    onRetry?.(
+      (response.status === 429
+        ? "Gemini rate limit"
+        : result.error?.includes("busy")
+          ? "Gemini busy"
+          : "Gemini unavailable") +
+        " · Retry " +
+        (attempt + 1) +
+        " of 2",
+    );
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => {
+        clearTimeout(timer);
+        reject(signal?.aborted ? signal.reason : timeout());
+      };
+      const timer = setTimeout(() => {
+        limit.removeEventListener("abort", cancel);
+        resolve();
+      }, ms);
+      if (limit.aborted) cancel();
+      else limit.addEventListener("abort", cancel, { once: true });
+    });
+  }
 }
 export async function connect(
   vendor: Vendor,
   key: string,
   signal: AbortSignal,
+  onRetry?: RetryNotice,
 ): Promise<Cloud> {
   const { models, ticket } = await modelRequest(
     "models",
     { vendor, key: key.trim() },
     signal,
+    onRetry,
   );
   if (
     !Array.isArray(models) ||
@@ -89,15 +146,23 @@ function deadline(signal?: AbortSignal) {
 async function generate(
   c: Provider,
   input:
-    | { score: Score; request: string }
-    | { score: Score; take: Phrase; audio: string; correction?: string },
+    | { score: Score; request: string; focus?: number }
+    | {
+        score: Score;
+        take: Phrase;
+        audio: string;
+        correction?: string;
+        focus?: number;
+      },
   signal?: AbortSignal,
+  onRetry?: RetryNotice,
 ): Promise<string> {
   if ("vendor" in c) {
     const { raw } = await modelRequest(
       "take" in input ? "take" : "edit",
       { ...input, vendor: c.vendor, model: c.model, ticket: c.ticket },
       signal,
+      onRetry,
     );
     return raw;
   }
@@ -124,8 +189,15 @@ async function generate(
   return data.choices?.[0]?.message?.content;
 }
 
-export async function agent(score: Score, request: string, c: Provider) {
-  const reply = parseReply(await generate(c, { score, request }));
+export async function agent(
+  score: Score,
+  request: string,
+  c: Provider,
+  { signal, focus, onRetry }: ModelOptions = {},
+) {
+  const reply = parseReply(
+    await generate(c, { score, request, focus }, signal, onRetry),
+  );
   if (
     Object.keys(reply).length === 1 &&
     typeof reply.transport === "string" &&
@@ -140,11 +212,20 @@ export function perform(
   take: Phrase,
   c: Provider,
   audio: string,
-  signal?: AbortSignal,
-  correction?: string,
+  {
+    signal,
+    correction,
+    onRetry,
+    focus,
+  }: ModelOptions & { correction?: string } = {},
 ) {
   if (!receivesAudio(c) || !audio) throw Error("Choose an audio model.");
-  return generate(c, { score, take, audio, correction }, signal);
+  return generate(
+    c,
+    { score, take, audio, correction, focus },
+    signal,
+    onRetry,
+  );
 }
 
 export function createModels() {

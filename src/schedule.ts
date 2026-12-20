@@ -35,6 +35,35 @@ export function mix(score: Score, previous?: Score) {
     previous && previous.tracks[i] !== score.tracks[i] ? 1 : 0,
   ]);
 }
+export function partChanged(before: Score, after: Score, lane: number) {
+  return (
+    before.tracks[lane] !== after.tracks[lane] ||
+    (lane === 0 && before.style !== after.style) ||
+    (lane === 4 && before.synth !== after.synth)
+  );
+}
+
+// Let an edit join the current loop when its next onset is still ahead.
+// Restart for a held note transferred between instruments to avoid a gap.
+export function auditionEdit(
+  before: Score,
+  after: Score,
+  playing: boolean,
+  position: number,
+) {
+  return after.tracks.some(
+    (lane, i) =>
+      lane.length &&
+      partChanged(before, after, i) &&
+      (!playing ||
+        !before.tracks.some((track) => track.length) ||
+        lane.every(([at]) => at < position) ||
+        (before.tracks.includes(lane) &&
+          lane.some(
+            ([at, , duration]) => at < position && at + duration > position,
+          ))),
+  );
+}
 export function reuseLanes(prev: Score, next: Score) {
   const equal = (a: Note[], b: Note[]) =>
     a === b ||
@@ -61,6 +90,7 @@ export function reuseLanes(prev: Score, next: Score) {
     prev.bars === next.bars &&
     prev.bpm === next.bpm &&
     prev.style === next.style &&
+    prev.synth === next.synth &&
     tracks.every(
       (t, i) =>
         t === prev.tracks[i] &&
@@ -75,7 +105,7 @@ type State = { score: Score; play: boolean; seek?: number };
 type Update = {
   patches: ReturnType<typeof changes>;
   mix: ReturnType<typeof mix>;
-  p: Pick<Score, "bpm" | "style" | "bars">;
+  p: Pick<Score, "bpm" | "style" | "bars" | "synth">;
   play: boolean;
   seek?: number;
 };
@@ -88,11 +118,11 @@ export function schedule(post: (message: Update) => void) {
   function flush() {
     if (inFlight || !pending) return;
     const { score, play, seek } = pending;
-    const { bpm, style, bars } = score;
+    const { bpm, style, bars, synth } = score;
     pending = undefined;
     inFlight = true;
     post({
-      p: { bpm, style, bars },
+      p: { bpm, style, bars, synth },
       mix: mix(score, previous),
       play,
       seek,

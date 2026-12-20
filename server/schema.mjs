@@ -3,8 +3,10 @@ import {
   spokenCommands,
   subdivisions,
   destinations,
+  instruments,
+  phraseStarts,
 } from "../src/performance.ts";
-import { names, kit } from "../src/score.ts";
+import { names, kit, pitchedLanes, synthNames } from "../src/score.ts";
 
 const object = (properties, ...required) => ({
   type: "object",
@@ -37,19 +39,26 @@ function lane(pitch) {
     },
   };
 }
-const edit = object({
+const synth = choice(synthNames.map((_, i) => i));
+const controls = {
   bars,
   bpm: tempo,
-  style: choice([0, 1, 2]),
   levels: object({ ...names.map(() => range(0, 1.5)) }),
-  tracks: object({
-    0: lane(midi),
-    1: lane(midi),
-    2: lane(midi),
-    3: lane(choice(drumIds)),
-  }),
-  repeat: choice(periods),
-});
+};
+const style = choice([0, 1, 2]);
+const edit = object(
+  {
+    ...controls,
+    style,
+    synth,
+    tracks: object({
+      ...Object.fromEntries(pitchedLanes.map((i) => [i, lane(midi)])),
+      3: lane(choice(drumIds)),
+    }),
+    repeat: choice(periods),
+  },
+  "tracks",
+);
 const timing = object(
   {
     bpm: tempo,
@@ -70,9 +79,37 @@ function changes(score) {
   score?.tracks.forEach((track, i) => {
     if (track.length) lanes[i] = sound;
   });
-  return Object.keys(lanes).length
-    ? [edit, object({ effects: object(lanes) }, "effects")]
-    : [edit];
+  const options = [
+    edit,
+    object({
+      ...controls,
+      ...(lanes[0] && { style }),
+      ...(lanes[4] && { synth }),
+    }),
+  ];
+  if (Object.keys(lanes).length)
+    options.push(object({ effects: object(lanes) }, "effects"));
+  const from = pitchedLanes.filter((i) => lanes[i]);
+  const to = pitchedLanes.filter((i) => !lanes[i]);
+  // Only expose moves that cannot overwrite a part. Keep them separate
+  // from arrangement edits so changing an instrument cannot change notes.
+  if (from.length && to.length)
+    options.push(
+      object(
+        {
+          move: {
+            type: "array",
+            prefixItems: [choice(from), choice(to)],
+            minItems: 2,
+            maxItems: 2,
+          },
+          ...(to.includes(4) && { synth }),
+          ...(to.includes(0) && { style }),
+        },
+        "move",
+      ),
+    );
+  return options;
 }
 
 function transport(commands) {
@@ -86,18 +123,38 @@ export function responseSchema({ score, take }) {
     return { anyOf: [...changes(score), transport(transportCommands)] };
   const { target, hits, tones } = take;
   const auto = target === "Auto";
+  // Gemini expands bounded arrays into one grammar per position. For long
+  // takes, describe the count and let interpretReply enforce it as usual.
   const labels = (count, items) => ({
     type: "array",
     items,
-    minItems: count,
-    maxItems: count,
+    ...(count <= 32
+      ? { minItems: count, maxItems: count }
+      : { description: `Exactly ${count} labels in measurement order.` }),
   });
-  const music = { timing };
-  if (hits.length && (auto || target === "Beatbox"))
-    music.drums = labels(hits.length, choice([0, ...drumIds]));
-  const notes = labels(tones.length, { anyOf: [choice([0]), midi] });
-  if (tones.length && (auto || target === "Hum")) music.keys = notes;
-  if (tones.length && (auto || target === "Bass")) music.bass = notes;
+  const starts = phraseStarts(take);
+  const music =
+    starts.length > 1
+      ? {
+          startMs: {
+            ...choice(starts),
+            description:
+              "0 for music only. For speech followed by music, choose the first start after the spoken instruction.",
+          },
+          timing,
+        }
+      : { timing };
+  for (const [name, mode] of Object.entries(instruments)) {
+    if (!auto && mode !== target) continue;
+    const drums = mode === "Beatbox";
+    const count = drums ? hits.length : tones.length;
+    if (count)
+      music[name] = labels(
+        count,
+        drums ? choice([0, ...drumIds]) : { anyOf: [choice([0]), midi] },
+      );
+  }
+  if (auto || target === "Synth") music.voice = synth;
   // Helium can supply a missing attack even if pitch tracking found no tone.
   music.extra = {
     type: "array",
@@ -118,7 +175,10 @@ export function responseSchema({ score, take }) {
       maxItems: 5,
     },
   };
-  const anyOf = [object(music, "timing"), object({})];
+  const anyOf = [
+    object(music, "timing", ...(starts.length > 1 ? ["startMs"] : [])),
+    object({}),
+  ];
   if (auto)
     anyOf.push(
       object({ edit: { anyOf: changes(score) } }, "edit"),

@@ -15,6 +15,7 @@ function engine(score) {
   let previous;
   function update(p) {
     e.bars(p.bars);
+    e.synth(p.synth);
     data.set(grid(p));
     mix(p, previous).forEach((lane, i) => e.lane(i, ...lane));
     previous = p;
@@ -38,7 +39,8 @@ test("edit isolation and validation", () => {
   assert.equal(x.levels[3], 0);
   assert.ok(p.levels[3] > 0);
   assert.throws(() => applyPatch(p, { bpm: 900 }));
-  assert.throws(() => validate({ ...p, tracks: [[[0, 0, 0]], [], [], []] }));
+  p.tracks[0] = [[0, 0, 0]];
+  assert.throws(() => validate(p));
 });
 test("WASM render and seek", () => {
   const { e } = engine(demo());
@@ -54,10 +56,10 @@ test("WASM render and seek", () => {
 test("WASM preserves two hits in a step and their accents across blocks and loop wraps", () => {
   // 4096 frames per step. Both onsets land exactly on worklet boundaries.
   function render(hits, block, seek = 0) {
-    const p = validate({
-      ...emptyScore(),
+    const p = applyPatch(emptyScore(), {
+      bars: 8,
       bpm: 180,
-      tracks: [[], [], [], hits],
+      tracks: { 3: hits },
     });
     const take = engine(p);
     take.e.seek(seek);
@@ -100,6 +102,7 @@ test("WASM plays every chord tone and drum sharing a worklet boundary", () => {
   for (const [lane, pitches] of [
     [0, [60, 64, 67]],
     [3, [1, 2, 3]],
+    [4, [60, 64, 67]],
   ]) {
     const render = (notes, block = 128) => {
       const p = applyPatch(emptyScore(), {
@@ -119,7 +122,7 @@ test("WASM plays every chord tone and drum sharing a worklet boundary", () => {
 });
 
 test("validation and lane reuse preserve expressive notes", () => {
-  const score = (n) => validate({ ...demo(), tracks: [[n], [], [], []] });
+  const score = (n) => applyPatch(demo(), { tracks: { 0: [n] } });
   const a = score([127.5, 60, 0.75, 0.4]);
   const b = score([127.5, 60, 0.75, 0.8]);
   assert.equal(reuseLanes(a, b).tracks[0][0][3], 0.8);
@@ -145,8 +148,9 @@ test("provider contract and invalid reply", async (t) => {
   }
 });
 test("live gain changes fade sustained notes and expose independent meters", () => {
-  const { e } = engine(demo());
-  const peaks = new Float32Array(e.memory.buffer, e.peaks(), 4);
+  const p = applyPatch(demo(), { tracks: { 4: [[0, 57, 8]] } });
+  const { e } = engine(p);
+  const peaks = new Float32Array(e.memory.buffer, e.peaks(), p.tracks.length);
   const render = () => e.render(128, 48000, 96, 0);
   render();
   assert.ok(peaks.every((v) => v > 0));
@@ -159,7 +163,7 @@ test("live gain changes fade sustained notes and expose independent meters", () 
   e.lane(0, 1, 0, 0, 0, false);
   render();
   assert.ok(peaks[0] > 0);
-  for (let i = 0; i < 4; i++) e.lane(i, 0, 0, 0, 0, false);
+  for (let i = 0; i < peaks.length; i++) e.lane(i, 0, 0, 0, 0, false);
   for (let n = 0; n < 6; n++) render();
   assert.ok(peaks.every((v) => v === 0));
 });
@@ -169,7 +173,7 @@ test("editing one lane shares untouched lanes and leaves the undo snapshot intac
   const next = applyPatch(p, {
     tracks: { 2: p.tracks[2].map(([s, n, d]) => [s, n + 12, d]) },
   });
-  for (const k of [0, 1, 3]) assert.equal(next.tracks[k], p.tracks[k]);
+  for (const k of [0, 1, 3, 4]) assert.equal(next.tracks[k], p.tracks[k]);
   assert.equal(next.tracks[2][0][1], p.tracks[2][0][1] + 12);
   assert.deepEqual(p, snapshot);
   assert.throws(() => applyPatch(p, { tracks: { 2: [[0, -32, 1]] } }));
@@ -202,6 +206,13 @@ test("dry bypass, quarter-second delay, diffuse room and low-pass are independen
   assert.deepEqual(engine(p).render(24000, 4096), engine(p).render(24000));
 });
 
+test("filter and room feedback settle to exact silence after a short hit", () => {
+  const { render } = engine(hat({ filter: 0.9, reverb: 0.8 }));
+  const samples = render(8 * 48000, 4096);
+  assert.ok(samples.subarray(3000, 12000).some(Boolean));
+  assert.equal(samples.subarray(-48000).some(Boolean), false);
+});
+
 test("seek, mute, replace and bypass discard old tails before effects are re-enabled", () => {
   for (const reset of ["seek", "mute", "replace", "bypass"]) {
     const p = hat({ delay: 1, reverb: 1, filter: 0.4 });
@@ -209,13 +220,31 @@ test("seek, mute, replace and bypass discard old tails before effects are re-ena
     render(4096);
     if (reset === "seek") e.seek(4);
     else {
-      if (reset === "mute") update({ ...p, levels: [1, 1, 1, 0] });
+      if (reset === "mute") update(applyPatch(p, { levels: { 3: 0 } }));
       if (reset === "replace")
-        update({ ...p, tracks: [[], [], [], [[73, 3, 1]]] });
+        update(applyPatch(p, { tracks: { 3: [[73, 3, 1]] } }));
       if (reset === "bypass") update({ ...p, effects: emptyScore().effects });
       update(p);
     }
     assert.equal(render(24000).some(Boolean), false, reset);
+  }
+});
+
+test("three dry synth voices sound distinct and leave the original lanes unchanged", () => {
+  const p = applyPatch(emptyScore(), { tracks: { 4: [[0, 57, 4]] } });
+  assert.deepEqual(p.effects[4], { delay: 0, reverb: 0, filter: 0 });
+  const song = demo();
+  const original = engine(song).render(9600);
+  const voices = [];
+  for (const synth of [0, 1, 2]) {
+    const score = applyPatch(p, { synth });
+    const audio = engine(score).render(9600);
+    assert.ok(audio.every(Number.isFinite));
+    assert.ok(audio.some((v) => Math.abs(v) > 0.01));
+    for (const other of voices)
+      assert.ok(audio.some((v, i) => Math.abs(v - other[i]) > 0.01));
+    voices.push(audio);
+    assert.deepEqual(engine({ ...song, synth }).render(9600), original);
   }
 });
 

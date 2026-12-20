@@ -24,7 +24,7 @@ export type Motion = {
   frame: (now: number, level: Float32Array) => void;
 };
 const lanes = colors.length,
-  strands = 22,
+  strands = Math.ceil(88 / lanes),
   rows = strands * lanes,
   steps = 144,
   stride = steps + 1;

@@ -282,7 +282,7 @@ button[aria-pressed="false"] {
 .roll {
   display: flex;
   margin: clamp(12px, 2.5vh, 28px) 0 clamp(10px, 2vh, 22px);
-  --h: clamp(28px, 4vh, 44px);
+  --h: clamp(26px, 3.6vh, 40px);
 }
 .labels {
   width: 113px;
@@ -604,7 +604,7 @@ aside input {
     height: 38px;
   }
   .roll {
-    --h: 30px;
+    --h: clamp(25px, 3.5dvh, 30px);
     margin: 12px 0 8px;
   }
   .labels {
@@ -1053,7 +1053,30 @@ aside form .begin {
   .routing {
     height: 38px;
   }
-  .target {
-    min-width: 56px;
+  .examples .target {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 2px;
   }
+}
+
+.check-result {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 0 10px;
+  font: 12px var(--mono);
+  animation: appear 0.16s;
+}
+.check-result strong {
+  font-weight: 500;
+}
+.check-result span {
+  color: var(--dim);
+}
+.check-result p {
+  margin: 8px 0 16px;
+  grid-column: 1 / -1;
+  font:
+    13px/1.6 Inter,
+    sans-serif;
 }

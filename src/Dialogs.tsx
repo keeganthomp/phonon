@@ -1,14 +1,15 @@
 import { For, Show, onCleanup, createSignal } from "solid-js";
 import { I } from "./Icon";
+import { ModelCheck } from "./ModelCheck";
 import { ModelPicker } from "./ModelPicker";
 import { download, wav } from "./audio";
-import { providerName, receivesAudio } from "./models.ts";
-import { destinations, type Take } from "./performance.ts";
+import { providerName } from "./models.ts";
+import { destinations, takes } from "./performance.ts";
 import { emptyScore, names } from "./score.ts";
 import type { Studio } from "./studio";
 
 const examples = [
-  "Write a four-bar melody on Keys",
+  "Write a two-bar plucked synth melody",
   "Add a short delay to Keys",
   "Add a syncopated bass line",
 ];
@@ -16,6 +17,7 @@ const examples = [
 function Review(props: { studio: Studio }) {
   const { capture, open, playing, toggle } = props.studio;
   const clip = capture.review()!;
+  let feedback!: HTMLInputElement;
   const audio = new Audio("data:audio/wav;base64," + clip.audio);
   const [hearing, setHearing] = createSignal(false);
   audio.onended = () => setHearing(false);
@@ -46,20 +48,31 @@ function Review(props: { studio: Studio }) {
         {hearing() ? "Stop original" : "Hear original"}
         <small>{(clip.take.durationMs / 1000).toFixed(1)} s</small>
       </button>
+      <Show when={clip.failure}>
+        <p role="alert">{clip.failure} Your take is still here.</p>
+      </Show>
+      <Show when={clip.elapsed}>
+        {(ms) => (
+          <p>
+            {clip.provider.model} · {(ms() / 1000).toFixed(2)} s response
+          </p>
+        )}
+      </Show>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const feedback = String(
-            new FormData(e.currentTarget).get("feedback"),
-          );
+          const correction = feedback.value;
           open("");
-          capture.retry(feedback);
+          capture.retry(correction);
         }}
       >
-        <label for="feedback">What should change?</label>
+        <label for="feedback">
+          {clip.failure ? "Add a note (optional)" : "What should change?"}
+        </label>
         <input
           id="feedback"
-          name="feedback"
+          ref={feedback}
+          value={clip.correction ?? ""}
           maxlength="500"
           placeholder={
             clip.take.target === "Hum" || clip.take.target === "Bass"
@@ -73,6 +86,14 @@ function Review(props: { studio: Studio }) {
         </p>
         <button class="begin">Try again</button>
       </form>
+      <button
+        onclick={() => {
+          capture.feedback(feedback.value);
+          props.studio.requestAudio("Review take", true);
+        }}
+      >
+        Change model
+      </button>
       <button
         onclick={() => {
           open("");
@@ -92,7 +113,7 @@ export function Dialogs(props: { studio: Studio }) {
     rename,
     popup,
     open,
-    provider,
+    audioModel,
     save,
     loadSession,
     pick,
@@ -102,10 +123,6 @@ export function Dialogs(props: { studio: Studio }) {
     requestAudio,
     send,
   } = props.studio;
-  const audioModel = () => {
-    const chosen = provider();
-    return chosen && receivesAudio(chosen) ? chosen : undefined;
-  };
   return (
     <Show
       when={popup() === "Model"}
@@ -124,12 +141,15 @@ export function Dialogs(props: { studio: Studio }) {
                   <I n="close" />
                 </button>
               </h2>
-              <Show
-                when={
-                  popup() === "Review take" && props.studio.capture.review()
-                }
-              >
-                <Review studio={props.studio} />
+              <Show when={popup() === "Review take"}>
+                <Show
+                  when={props.studio.capture.review()}
+                  fallback={
+                    <p>Recording cleared. Start a new take with Talk.</p>
+                  }
+                >
+                  <Review studio={props.studio} />
+                </Show>
               </Show>
               <Show when={popup() === "Project"}>
                 <input
@@ -196,12 +216,12 @@ export function Dialogs(props: { studio: Studio }) {
                             score. API charges may apply. You can review the
                             last take in this tab.
                           </p>
-                          <For each={Object.keys(destinations) as Take[]}>
+                          <For each={takes}>
                             {(m) => (
                               <div class="choice">
                                 <button onclick={() => start(m)}>
                                   <I n="mic" />
-                                  {m} → {names[destinations[m]]}
+                                  {names[destinations[m]]}
                                 </button>
                                 <button
                                   aria-label={"Import " + m}
@@ -219,8 +239,9 @@ export function Dialogs(props: { studio: Studio }) {
                       }
                     >
                       <p>
-                        Speak, hum or beatbox. Pause between phrases. Headphones
-                        help keep the loop out of your mic.
+                        Hum, sing or beatbox, then pause. Auto picks the track.
+                        Say “make that a pluck” to change the sound. Headphones
+                        help keep playback out of your mic.
                       </p>
                       <p>
                         Each phrase sends audio and your score to{" "}
@@ -244,13 +265,22 @@ export function Dialogs(props: { studio: Studio }) {
                   </>
                 )}
               </Show>
+              <Show when={popup() === "Check model" && audioModel()} keyed>
+                {(provider) => (
+                  <ModelCheck studio={props.studio} provider={provider} />
+                )}
+              </Show>
               <Show when={popup() === "Quick start"}>
                 <p>
                   Connect a model to create or edit music. For Talk and imports,
-                  choose an audio model. Hum or beatbox a phrase and pause. The
-                  model infers your timing and key.
+                  choose an audio model. Sing a phrase and pause. Auto picks the
+                  instrument and timing. Try “make that a synth lead” to keep
+                  the notes and change the sound.
                 </p>
                 <p>Takes start dry. Add effects later by naming the track.</p>
+                <button onclick={() => requestAudio("Check model")}>
+                  Check model
+                </button>
                 <For each={examples}>
                   {(s) => <button onclick={() => send(s, true)}>{s}</button>}
                 </For>

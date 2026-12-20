@@ -1,6 +1,7 @@
 //! Dry instrument sources. No allocation, sample assets or effect sends here.
-use super::{sine, Event, TAU};
+use super::{sine, Event, DRUMS, TAU};
 
+static PITCHES: [f32; 128] = include!(concat!(env!("OUT_DIR"), "/pitches.rs"));
 const CYCLE: f32 = 4294967296.;
 
 #[inline]
@@ -59,6 +60,9 @@ enum Instrument {
     Keys,
     Pad,
     Bass,
+    Lead,
+    Pluck,
+    Brass,
     Kick,
     Snare,
     Hat,
@@ -72,6 +76,7 @@ use Instrument::*;
 #[derive(Clone, Copy)]
 pub(super) struct Voice {
     instrument: Instrument,
+    lane: u8,
     velocity: f32,
     frame: u32,
     step: u32,
@@ -84,6 +89,7 @@ pub(super) struct Voice {
 impl Voice {
     pub const EMPTY: Self = Self {
         instrument: Keys,
+        lane: 0,
         velocity: 0.,
         frame: 0,
         step: 0,
@@ -93,7 +99,7 @@ impl Voice {
         brightness: 0.,
     };
 
-    pub fn new(lane: usize, note: Event, sec: f32, dt: f32) -> Self {
+    pub fn new(lane: usize, note: Event, sec: f32, dt: f32, synth: u32) -> Self {
         // Drum pitches are 1-based in the score. Values are release seconds.
         const KIT: [(Instrument, f32); 7] = [
             (Kick, 0.42),
@@ -108,16 +114,22 @@ impl Voice {
             0 => (Keys, 0.24),
             1 => (Pad, 0.46),
             2 => (Bass, 0.055),
-            _ => KIT[(note.pitch as usize).clamp(1, KIT.len()) - 1],
+            DRUMS => KIT[(note.pitch as usize).clamp(1, KIT.len()) - 1],
+            _ => match synth {
+                1 => (Pluck, 0.21),
+                2 => (Brass, 0.13),
+                _ => (Lead, 0.075),
+            },
         };
-        let drum = lane == 3;
+        let drum = lane == DRUMS;
         let rate = if drum {
             0.
         } else {
-            440. * 2f32.powf((note.pitch - 69.) / 12.) * dt
+            PITCHES[note.pitch as usize] * dt
         };
         Self {
             instrument,
+            lane: lane as u8,
             velocity: note.velocity,
             step: (rate * CYCLE) as u32,
             length: if drum { 0. } else { note.len * sec },
@@ -129,7 +141,7 @@ impl Voice {
     }
 
     pub fn lane(&self) -> usize {
-        (self.instrument as usize).min(3)
+        self.lane as usize
     }
 
     pub fn close_hat(&mut self, dt: f32) {
@@ -147,8 +159,12 @@ impl Voice {
         if t >= self.length + self.release {
             return None;
         }
-        let env = (1. - (t - self.length).max(0.) / self.release).powi(2);
-        let sample = if self.lane() < 3 {
+        let env = if t <= self.length {
+            1.
+        } else {
+            (1. - (t - self.length) / self.release).powi(2)
+        };
+        let sample = if self.lane() != DRUMS {
             self.pitched(t, style, noise)
         } else {
             self.drum(t, dt, noise)
@@ -179,6 +195,29 @@ impl Voice {
                 let top = partial(5) * 0.14 + partial(6) * 0.09;
                 let tone = root + bright * ((0.7 + 0.39 * pluck) * body + pluck * top);
                 0.33 * tone * (t * 330.).min(1.) / (1. + 0.62 * t)
+            }
+            Lead => {
+                // Rounded pulse. A slowly moving even partial shifts its colour
+                // without detuning the fundamental.
+                let pulse = 0.17 + 0.13 * wave(0.8 * t);
+                let upper = pulse * partial(2) + 0.36 * partial(3) + 0.15 * partial(5);
+                let contour = 0.83 + 0.17 / (1. + 18. * t);
+                0.26 * (root + bright * upper) * (t * 145.).min(1.) * contour
+            }
+            Pluck => {
+                // The pick excites the high modes, which damp faster than the string.
+                let pick = 1. / (1. + 26. * t);
+                let edge = 0.4 * partial(3) + 0.25 * partial(4) + 0.16 * partial(6);
+                let tone = root + bright * (0.49 * partial(2) + pick * edge);
+                0.37 * tone * (t * 540.).min(1.) / (1. + 3.6 * t).powi(2)
+            }
+            Brass => {
+                // Pressure builds before the bell opens into a bright saw spectrum.
+                let pressure = (t * 33.).min(1.);
+                let bloom = (t * 14.).min(1.) * (0.72 + 0.28 / (1. + 5. * t));
+                let body = 0.69 * partial(2) + 0.48 * partial(3);
+                let bell = 0.35 * partial(4) + 0.24 * partial(5) + 0.16 * partial(6);
+                0.21 * pressure * (root + bright * bloom * (body + bloom * bell))
             }
             _ => {
                 let attack = (t * 360.).min(1.);

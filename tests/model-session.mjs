@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api } from "../server/api.mjs";
+import { responseSchema } from "../server/schema.mjs";
 import { agent, connect, perform } from "../src/models.ts";
 import { audioClip } from "../src/wave.ts";
 import { interpretReply, takeInstructions } from "../src/performance.ts";
@@ -39,6 +40,7 @@ function studio(t, reply = edit) {
       return response;
     }
     state.upstream.push({ url, options });
+    if (state.reject?.length) return state.reject.shift();
     if (state.status !== 200)
       return new Response(key, { status: state.status });
     const google =
@@ -157,14 +159,14 @@ test("anonymous, cross-origin and mismatched sessions stop before upstream reque
   assert.equal(state.upstream.length, 1);
 });
 
-test("failed key and HTTP errors are redacted, with no silent retry", async (t) => {
+test("failed keys and unrecognized upstream errors stay private and never retry", async (t) => {
   const state = studio(t);
   state.status = 401;
   await assert.rejects(select("gemini"), /Gemini rejected the key.*minute/);
   state.status = 200;
   const provider = await select("gemini");
   state.status = 503;
-  await assert.rejects(agent(demo(), prompt, provider), /service unavailable/);
+  await assert.rejects(agent(demo(), prompt, provider), /Gemini/);
   assert.deepEqual(
     state.client.map((r) => r.status),
     [401, 200, 502],
@@ -405,12 +407,38 @@ test("Helium receives a target-specific grammar matching the measured phrase", a
   assert.equal(commands[0].properties.drums.maxItems, 4);
 });
 
+test("long takes keep exact label counts without expanding Gemini's grammar", () => {
+  const phrase = {
+    target: "Auto",
+    durationMs: 16000,
+    hits: Array.from({ length: 128 }, (_, i) => [125 * i, 1, 0.8]),
+    tones: Array.from({ length: 33 }, (_, i) => [400 * i, 57, 0.8, 350]),
+  };
+  const score = demo();
+  const { properties } = responseSchema({ score, take: phrase }).anyOf[0];
+  for (const lane of ["drums", "keys", "bass", "pads", "synth"]) {
+    const count = lane === "drums" ? phrase.hits.length : phrase.tones.length;
+    const schema = properties[lane];
+    assert.equal(schema.minItems, undefined);
+    assert.equal(schema.maxItems, undefined);
+    assert.ok(schema.description.includes(String(count)));
+    for (const size of [count - 1, count + 1]) {
+      const reply = JSON.stringify({ [lane]: Array(size).fill(0) });
+      assert.throws(
+        () => interpretReply(score, phrase, reply),
+        /lost the timing/,
+      );
+    }
+  }
+  assert.deepEqual(score, demo());
+});
+
 test("feedback reaches the same audio model with the original WAV and score", async (t) => {
   const state = studio(t, labels);
   const provider = await select("gemini");
   const score = demo();
   const feedback = "Keep the first pitch and shorten the last note";
-  await perform(score, take, provider, clip, undefined, feedback);
+  await perform(score, take, provider, clip, { correction: feedback });
   const body = JSON.parse(state.upstream[1].options.body);
   const parts = body.contents[0].parts;
   assert.deepEqual(JSON.parse(parts[0].text), {
@@ -421,8 +449,100 @@ test("feedback reaches the same audio model with the original WAV and score", as
   assert.equal(parts[1].inlineData.data, clip);
   assert.equal(state.upstream.length, 2);
   await assert.rejects(
-    perform(score, take, provider, clip, undefined, "x".repeat(501)),
+    perform(score, take, provider, clip, { correction: "x".repeat(501) }),
     /500 characters/,
   );
   assert.equal(state.upstream.length, 2);
+});
+
+const busy = () =>
+  Response.json(
+    {
+      error: {
+        code: 503,
+        status: "UNAVAILABLE",
+        message: "High demand " + key,
+      },
+    },
+    { status: 503 },
+  );
+test("a busy Gemini retries the same take, correction and selected model within a single deadline", async (t) => {
+  const state = studio(t, labels);
+  const provider = await select("gemini");
+  state.reject = [busy()];
+  const notices = [];
+  const raw = await perform(demo(), take, provider, clip, {
+    correction: "Crisper attacks",
+    onRetry: (s) => notices.push(s),
+  });
+  assert.equal(raw, labels);
+  assert.deepEqual(notices, ["Gemini busy · Retry 1 of 2"]);
+  const [, failed, ok] = state.client;
+  assert.equal(failed.status, 503);
+  assert.ok(!failed.body.includes(key));
+  assert.equal(ok.options.signal, failed.options.signal);
+  assert.equal(ok.options.body, failed.options.body);
+  assert.equal(state.upstream.length, 3);
+  assert.equal(state.upstream[1].url, state.upstream[2].url);
+  assert.equal(state.upstream[1].options.body, state.upstream[2].options.body);
+});
+
+test("repeated overload stops after two retries and leaves the score unchanged", async (t) => {
+  const state = studio(t);
+  const provider = await select("gemini");
+  const score = demo();
+  state.reject = [busy(), busy(), busy()];
+  await assert.rejects(agent(score, prompt, provider), /Gemini is busy/);
+  assert.equal(state.client.length, 4);
+  assert.deepEqual(score, demo());
+});
+
+test("cancel while waiting prevents resubmission; long and daily limits never auto-retry", async (t) => {
+  const state = studio(t);
+  const provider = await select("gemini");
+  const controller = new AbortController();
+  state.reject = [busy()];
+  await assert.rejects(
+    perform(demo(), take, provider, clip, {
+      signal: controller.signal,
+      onRetry: () => controller.abort(),
+    }),
+    { name: "AbortError" },
+  );
+  for (const [status, code] of [
+    [429, "quota_exceeded"],
+    [503, "service_unavailable"],
+  ]) {
+    state.reject = [
+      Response.json(
+        { error: { code } },
+        { status, headers: { "Retry-After": "60" } },
+      ),
+    ];
+    await assert.rejects(agent(demo(), prompt, provider), /Gemini/);
+  }
+  assert.equal(state.client.length, 4);
+});
+
+test("a follow-up can move the focused part without rewriting its notes or changing other tracks", async (t) => {
+  const state = studio(t, '{"move":[0,4],"synth":1}');
+  const p = demo();
+  p.levels[4] = 0;
+  const result = await agent(p, "Make that a pluck", await select("gemini"), {
+    focus: 0,
+  });
+  const { contents, generationConfig } = JSON.parse(
+    state.upstream.at(-1).options.body,
+  );
+  assert.equal(JSON.parse(contents[0].parts[0].text).focus, 0);
+  const move = generationConfig.responseJsonSchema.anyOf.find(
+    (s) => s.properties.move,
+  );
+  assert.equal(move.properties.tracks, undefined);
+  assert.deepEqual(move.properties.move.prefixItems[1].enum, [4]);
+  assert.equal(result.synth, 1);
+  assert.equal(result.tracks[4], p.tracks[0]);
+  assert.ok(result.levels[4] > 0);
+  assert.deepEqual(result.tracks[0], []);
+  assert.deepEqual(result.tracks.slice(1, 4), p.tracks.slice(1, 4));
 });

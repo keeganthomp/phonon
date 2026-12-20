@@ -9,11 +9,13 @@ class Music extends AudioWorkletProcessor {
     );
     this.audio = new Float32Array(this.e.memory.buffer, this.e.output(), 4096);
     this.quantum = this.audio.subarray(0, 128);
-    this.fadeStep = 250 / sampleRate;
+    this.rate = sampleRate;
+    this.fadeStep = 250 / this.rate;
     this.count = 0;
     this.sent = false;
-    this.meter = new Float64Array(5);
-    this.peaks = new Float32Array(this.e.memory.buffer, this.e.peaks(), 4);
+    const lanes = this.grid.length / (128 * 4);
+    this.meter = new Float64Array(lanes + 1);
+    this.peaks = new Float32Array(this.e.memory.buffer, this.e.peaks(), lanes);
     this.fade = 0;
     this.last = 0;
     this.offset = 0;
@@ -23,6 +25,7 @@ class Music extends AudioWorkletProcessor {
         return;
       }
       this.e.bars(d.p.bars);
+      this.e.synth(d.p.synth);
       if (d.seek !== undefined) {
         this.e.seek(d.seek);
         this.offset = this.last;
@@ -54,17 +57,18 @@ class Music extends AudioWorkletProcessor {
     }
     const out = outputs[0][0],
       p = this.p;
-    const clock = this.e.render(out.length, sampleRate, p.bpm, p.style);
+    const clock = this.e.render(out.length, this.rate, p.bpm, p.style);
     if (this.fade === 1 && out.length === this.quantum.length)
       out.set(this.quantum);
     else
       for (let i = 0; i < out.length; i++) {
-        this.fade = Math.min(1, this.fade + this.fadeStep);
+        this.fade += this.fadeStep;
+        if (this.fade > 1) this.fade = 1;
         out[i] = this.audio[i] * this.fade + this.offset * (1 - this.fade);
       }
     this.last = out[out.length - 1];
-    for (let k = 0; k < 4; k++)
-      this.meter[k + 1] = Math.max(this.peaks[k], this.meter[k + 1]);
+    for (let k = 0; k < this.peaks.length; k++)
+      if (this.peaks[k] > this.meter[k + 1]) this.meter[k + 1] = this.peaks[k];
     if (!(this.count++ % 6) && !this.sent) {
       this.sent = true;
       this.meter[0] = clock;

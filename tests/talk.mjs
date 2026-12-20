@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
 import { PhraseGate } from "../src/phrase.ts";
 import { demo } from "./fixture.js";
+import { emptyScore } from "../src/score.ts";
 import { changes, grid, reuseLanes, schedule } from "../src/schedule.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -97,18 +98,20 @@ test("10,000 rapid updates coalesce, preserve seek and leave the last change aud
   for (const { offset, values } of mail[1].patches) data.set(values, offset);
   assert.deepEqual(data, grid(c));
 });
-test("live worklet stress with 10,000 rendered blocks, independent lane changes, seeks, pauses and delayed meter reads", () => {
+function worklet(onMeter, onUpdate) {
   let Processor;
+  const sampleRate = 48000;
   const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
-  let frames = 0,
-    meters = 0;
   const port = {
     postMessage(data) {
-      if (data !== true) meters++;
+      if (data !== true) onMeter(data);
       else queue.acknowledge();
     },
   };
-  const queue = schedule((data) => port.onmessage({ data }));
+  const queue = schedule((data) => {
+    onUpdate?.(data);
+    port.onmessage({ data });
+  });
   vm.runInNewContext(readFileSync("src/worklet.js", "utf8"), {
     registerProcessor: (name, cls) => {
       if (name === "music") Processor = cls;
@@ -116,37 +119,109 @@ test("live worklet stress with 10,000 rendered blocks, independent lane changes,
     AudioWorkletProcessor: class {
       port = port;
     },
-    sampleRate: 48000,
+    sampleRate,
   });
   const node = new Processor({ processorOptions: { mod: wasm } });
+  return { node, port, queue, sampleRate };
+}
+
+test("a live timbre change sends no notes and updates the sound and meter for Synth", () => {
+  // The note starts after the edit but before the second meter packet.
+  const initial = applyPatch(emptyScore(), {
+    tracks: { 4: [[0.0625, 57, 4]] },
+  });
+  const changed = reuseLanes(initial, applyPatch(initial, { synth: 2 }));
+  function render(start, edit) {
+    let meter, update;
+    const { node, port, queue } = worklet(
+      (data) => (meter = Array.from(data)),
+      (data) => (update = data),
+    );
+    const block = new Float32Array(128);
+    queue.submit(start, true, 0);
+    node.process([], [[block]]);
+    if (edit) {
+      queue.submit(edit, true);
+      assert.equal(update.p.synth, 2);
+      assert.deepEqual(update.patches, []);
+      assert.ok(!("tracks" in update.p));
+    }
+    port.onmessage({ data: false });
+    for (let i = 0; i < 6; i++) node.process([], [[block]]);
+    assert.equal(meter.length, 6);
+    assert.ok(meter[0] > 0 && meter[5] > 0);
+    assert.deepEqual(meter.slice(1, 5), [0, 0, 0, 0]);
+    return block;
+  }
+  const live = render(initial, changed);
+  assert.deepEqual(live, render(changed));
+  assert.notDeepEqual(live, render(initial));
+});
+
+test("worklet stays within its p99 render budget during live edits and at full polyphony", () => {
+  let meters = 0;
+  const { node, port, queue, sampleRate } = worklet(() => meters++);
   const block = new Float32Array(128);
+  const inputs = [];
   const outputs = [[block]];
+  const budget = (1000 * block.length) / sampleRate;
+  const times = new Float64Array(10000);
+  function measure(scenario, edit) {
+    // Per-call CPU counters can be coarser than one block. Include the
+    // entire harness in the CPU average and report all wall-clock misses.
+    const cpuUsage = process.threadCpuUsage ?? process.cpuUsage;
+    const start = cpuUsage();
+    let audible = 0;
+    for (let i = 0; i < times.length; i++) {
+      edit?.(i);
+      if (i % 36 === 0) port.onmessage({ data: false });
+      block.fill(0);
+      const t = performance.now();
+      node.process(inputs, outputs);
+      times[i] = performance.now() - t;
+      assert.ok(block.every(Number.isFinite));
+      if (block.some((v) => v !== 0)) audible++;
+    }
+    const { user, system } = cpuUsage(start);
+    times.sort();
+    const p99 = times[9900];
+    console.log(scenario, "ms per 128 samples", {
+      budget,
+      meanCpuWithHarness: (user + system) / 1000 / times.length,
+      p50: times[5000],
+      p95: times[9500],
+      p99,
+      max: times.at(-1),
+      overBudget: times.filter((t) => t >= budget).length,
+    });
+    assert.ok(p99 < budget, `${scenario} p99 ${p99} ms exceeds ${budget} ms`);
+    return audible;
+  }
   const a = demo(),
     b = reuseLanes(a, applyPatch(a, drumPattern));
-  const times = new Float64Array(10000);
-  for (let i = 0; i < times.length; i++) {
+  const audible = measure("Live edits", (i) => {
     if (i % 5 === 0)
       queue.submit(
         { ...(i % 10 ? a : b), bpm: 80 + (i % 90) },
         i % 105 !== 0,
         i % 50 === 0 ? 0 : undefined,
       );
-    if (i % 36 === 0) port.onmessage({ data: false });
-    const t = performance.now();
-    node.process([], outputs);
-    times[i] = performance.now() - t;
-    assert.ok(block.every(Number.isFinite));
-    if (block.some((v) => v !== 0)) frames++;
-  }
-  assert.ok(frames > 8800);
-  assert.ok(meters <= Math.ceil(10000 / 36));
-  times.sort();
-  console.log("WASM callback, 128 samples in ms", {
-    p50: times[5000],
-    p95: times[9500],
-    p99: times[9900],
-    overBudget: times.filter((t) => t >= 128 / 48).length,
   });
+  assert.ok(audible > 8800);
+  assert.ok(meters > 0 && meters <= Math.ceil(times.length / 36));
+
+  const chord = () =>
+    Array.from({ length: 16 }, (_, i) => [0, 36 + i, 128, 0.1]);
+  queue.submit(
+    {
+      ...a,
+      tracks: [chord(), chord(), chord(), [], chord()],
+      effects: a.effects.map(() => ({ delay: 0.4, reverb: 0.5, filter: 0.6 })),
+    },
+    true,
+    0,
+  );
+  assert.equal(measure("64 voices with effects"), times.length);
 });
 
 test("targeted fast takes send after 400 ms of quiet without clipping slower phrases", () => {
@@ -164,4 +239,24 @@ test("targeted fast takes send after 400 ms of quiet without clipping slower phr
   assert.equal(tail(true, 8), 400);
   assert.equal(tail(false, 8), 620);
   assert.equal(tail(true, 27), 620);
+});
+
+test("audition held moves and paused timbre changes, keep the clock for future onsets", async () => {
+  const { auditionEdit } = await import("../src/schedule.ts");
+  const p = demo();
+  p.tracks[0] = [
+    [0, 69, 8],
+    [12, 66, 3],
+  ];
+  const pluck = applyPatch(p, { move: [0, 4], synth: 1 });
+  assert.ok(auditionEdit(p, pluck, true, 2));
+  assert.equal(auditionEdit(p, pluck, true, 10), false);
+  const lead = applyPatch(pluck, { synth: 0 });
+  assert.ok(auditionEdit(pluck, lead, false, 0));
+  assert.ok(auditionEdit(pluck, lead, true, 14));
+  assert.equal(auditionEdit(pluck, lead, true, 10), false);
+  assert.equal(
+    auditionEdit(lead, applyPatch(lead, { levels: { 4: 0.6 } }), false, 0),
+    false,
+  );
 });

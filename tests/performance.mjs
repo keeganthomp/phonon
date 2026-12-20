@@ -252,3 +252,84 @@ test("the model can replace a false detection and supply missing syllables, even
       ),
     );
 });
+
+test("Auto selects a dry synth without changing note timing, pads or the drum kit", () => {
+  const p = demo();
+  p.effects[4].reverb = 0.3;
+  const synth = interpretReply(
+    p,
+    take,
+    JSON.stringify({ synth: [58, 60], voice: 1 }),
+  );
+  const reference = interpretReply(p, take, JSON.stringify({ keys: [58, 60] }));
+  assert.equal(synth.score.synth, 1);
+  assert.deepEqual(synth.lanes, [4]);
+  assert.deepEqual(synth.score.tracks[4], reference.score.tracks[0]);
+  assert.deepEqual(synth.score.effects[4], dry());
+  for (const i of [0, 1, 2, 3])
+    assert.equal(synth.score.tracks[i], p.tracks[i]);
+  const padded = interpretReply(
+    p,
+    { ...take, target: "Pads" },
+    '{"pads":[58,60]}',
+  );
+  assert.deepEqual(padded.lanes, [1]);
+  assert.throws(() =>
+    interpretReply(p, { ...take, target: "Synth" }, '{"pads":[58,60]}'),
+  );
+  assert.throws(() => interpretReply(p, take, '{"synth":[58,60],"voice":3}'));
+  assert.throws(() =>
+    interpretReply(p, take, '{"keys":[58,60],"synth":[58,60]}'),
+  );
+  assert.throws(() => interpretReply(p, take, '{"keys":[58,60],"voice":1}'));
+});
+test("a late hit never snaps a one-bar take into an empty second bar", () => {
+  const hits = [0, 500, 1000, 1500, 1970].map((t) => [t, 0.2, 1]);
+  const { score } = interpretReply(
+    emptyScore(),
+    { ...take, hits, tones: [], durationMs: 2000 },
+    JSON.stringify({
+      timing: { bpm: 120, bars: 1, grid: 16 },
+      drums: [1, 2, 1, 2, 3],
+    }),
+  );
+  assert.equal(score.bars, 1);
+  assert.equal(score.tracks[3].at(-1)[0], 15.76);
+});
+
+test("a spoken direction and a six-note hum share one take without singing the words", () => {
+  const pitch = [54, 55, 54, 52, 52, 53, 53, 52, 52, 55, 55, 58, 60, 58, 55];
+  const starts = [
+    247, 560, 707, 760, 850, 920, 992, 1200, 1393, 2025, 2332, 2621, 3230, 3516,
+    3831,
+  ];
+  const duration = [
+    313, 50, 53, 90, 40, 70, 208, 40, 187, 215, 238, 499, 220, 244, 509,
+  ];
+  const mixed = {
+    target: "Auto",
+    durationMs: 4525,
+    hits: [],
+    tones: pitch.map((n, i) => [starts[i], n, 0.83, duration[i]]),
+  };
+  const raw = {
+    startMs: 2025,
+    timing: { bpm: 96, grid: 16, bars: 1, strength: 0.5 },
+    synth: [0, 0, 0, 55, 55, 58, 0, 0, 60, 58, 55, 0, 0, 0, 0],
+    voice: 2,
+  };
+  const play = (patch = {}) =>
+    interpretReply(emptyScore(), mixed, JSON.stringify({ ...raw, ...patch }))
+      .score;
+  const result = play();
+  assert.deepEqual(
+    result.tracks[4].map((n) => n[1]),
+    pitch.slice(9),
+  );
+  assert.equal(result.tracks[4][0][0], 0);
+  assert.equal(result.synth, 2);
+  assert.deepEqual(play({ synth: pitch.slice(9) }), result);
+  assert.throws(() => play({ startMs: 1111 }));
+  assert.throws(() => play({ synth: pitch.slice(10) }));
+  assert.equal(play({ startMs: 0, synth: pitch }).tracks[4].length, 15);
+});

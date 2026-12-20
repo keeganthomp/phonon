@@ -42,7 +42,18 @@ impl Event {
     }
 }
 
-type Grid = [[Event; 128]; 4];
+const DRUMS: usize = 3;
+const LANES: usize = 5;
+type Grid = [[Event; 128]; LANES];
+
+// Feedback can stall at subnormal amplitudes indefinitely after a note ends.
+fn flush_tail(x: f32) -> f32 {
+    if x.abs() < f32::MIN_POSITIVE {
+        0.
+    } else {
+        x
+    }
+}
 
 // Clearing invalidates history in O(1). Reads stay silent until every
 // location has been overwritten, even if a lane is quickly re-enabled.
@@ -72,7 +83,7 @@ impl<const N: usize> Line<N> {
         } else {
             0.
         };
-        self.samples[self.index] = input + feedback * tap;
+        self.samples[self.index] = flush_tail(input + feedback * tap);
         self.index += 1;
         if self.index >= length {
             self.index = 0;
@@ -157,9 +168,18 @@ impl Effects {
         self.filter = filter;
     }
 
+    fn low_pass(&self, sr: f32) -> f32 {
+        let f = self.filter;
+        if f > 0. {
+            1. / (1. + f.powi(3) * sr / (TAU * 180.))
+        } else {
+            0.
+        }
+    }
+
     // Two independent sends feed a post-mix low-pass. Disabled sends never
     // write history, so enabling an effect cannot replay a previous phrase.
-    fn process(&mut self, dry: f32, times: &Times, sr: f32) -> f32 {
+    fn process(&mut self, dry: f32, times: &Times, alpha: f32) -> f32 {
         let mut output = dry;
         if self.delay > 0. {
             output += 0.65 * self.delay * self.echo.tick(dry, times.delay, 0.35);
@@ -172,9 +192,8 @@ impl Effects {
             let scattered = self.scatter[0].allpass(room, times.scatter[0]);
             output += 0.22 * self.reverb * self.scatter[1].allpass(scattered, times.scatter[1]);
         }
-        if self.filter > 0. {
-            let alpha = 1. / (1. + self.filter.powi(3) * sr / (TAU * 180.));
-            self.low += (output - self.low) * alpha;
+        if alpha > 0. {
+            self.low = flush_tail(self.low + (output - self.low) * alpha);
             output = self.low;
         }
         output
@@ -188,11 +207,12 @@ pub struct Engine {
     next: usize,
     clock: f64,
     steps: f64,
+    synth: u32,
     noise: Noise,
-    effects: [Effects; 4],
-    peaks: [f32; 4],
-    gains: [f32; 4],
-    targets: [f32; 4],
+    effects: [Effects; LANES],
+    peaks: [f32; LANES],
+    gains: [f32; LANES],
+    targets: [f32; LANES],
     mix_ready: bool,
     pub out: [f32; 4096],
 }
@@ -206,17 +226,18 @@ impl Default for Engine {
 impl Engine {
     pub const fn new() -> Self {
         Self {
-            grid: [[Event::EMPTY; 128]; 4],
+            grid: [[Event::EMPTY; 128]; LANES],
             voices: [Voice::EMPTY; 64],
             active: 0,
             next: 0,
             clock: 0.,
             steps: 0.,
+            synth: 0,
             noise: Noise::new(0),
-            effects: [const { Effects::new() }; 4],
-            peaks: [0.; 4],
-            gains: [0.; 4],
-            targets: [0.; 4],
+            effects: [const { Effects::new() }; LANES],
+            peaks: [0.; LANES],
+            gains: [0.; LANES],
+            targets: [0.; LANES],
             mix_ready: false,
             out: [0.; 4096],
         }
@@ -253,6 +274,11 @@ impl Engine {
         }
     }
 
+    // Latch the sound on each note-on so a patch change cannot click mid-note.
+    pub fn synth(&mut self, value: u32) {
+        self.synth = value;
+    }
+
     pub fn lane(
         &mut self,
         index: usize,
@@ -281,7 +307,7 @@ impl Engine {
         }
     }
 
-    fn trigger_before(&mut self, end: f64, cursors: &mut [usize; 4], sec: f32, dt: f32) -> f64 {
+    fn trigger_before(&mut self, end: f64, cursors: &mut [usize; LANES], sec: f32, dt: f32) -> f64 {
         let mut next = f64::INFINITY;
         for (lane, cursor) in cursors.iter_mut().enumerate() {
             while let Some(&event) = self.grid[lane].get(*cursor) {
@@ -297,7 +323,7 @@ impl Engine {
     }
 
     fn trigger(&mut self, lane: usize, event: Event, sec: f32, dt: f32) {
-        if lane == 3 && event.pitch == 3. {
+        if lane == DRUMS && event.pitch == 3. {
             let mut mask = self.active;
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
@@ -305,13 +331,13 @@ impl Engine {
                 self.voices[slot].close_hat(dt);
             }
         }
-        self.voices[self.next] = Voice::new(lane, event, sec, dt);
+        self.voices[self.next] = Voice::new(lane, event, sec, dt, self.synth);
         self.active |= 1 << self.next;
         self.next = (self.next + 1) % self.voices.len();
     }
 
     pub fn render(&mut self, n: usize, sr: f32, bpm: f32, style: u32) {
-        self.peaks = [0.; 4];
+        self.peaks = [0.; LANES];
         if !self.mix_ready {
             self.noise = Noise::new(5);
             self.gains = self.targets;
@@ -321,6 +347,8 @@ impl Engine {
         let sec = 15. / bpm;
         let phase_step = bpm as f64 / (15. * sr as f64);
         let steps = self.loop_steps();
+        let slew = 150. * dt;
+        let filters = self.effects.each_ref().map(|fx| fx.low_pass(sr));
         let times = Times::new(sr);
         let bands = Noise::bands(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
@@ -345,7 +373,7 @@ impl Engine {
                 next = self.trigger_before(self.clock, &mut cursors, sec, dt);
             }
             let noise = self.noise.tick(bands);
-            let mut lanes = [0f32; 4];
+            let mut lanes = [0f32; LANES];
             // Iterate active slots in mix order. Silence costs no voice scans.
             let mut mask = self.active;
             while mask != 0 {
@@ -361,8 +389,10 @@ impl Engine {
             let mut mix = 0.;
             for (k, level) in lanes.iter().enumerate() {
                 let delta = self.targets[k] - self.gains[k];
-                self.gains[k] += delta.clamp(-150. * dt, 150. * dt);
-                let value = self.effects[k].process(*level, &times, sr) * self.gains[k];
+                if delta != 0. {
+                    self.gains[k] += delta.abs().min(slew).copysign(delta);
+                }
+                let value = self.effects[k].process(*level, &times, filters[k]) * self.gains[k];
                 self.peaks[k] = self.peaks[k].max(value.abs());
                 mix += value;
             }
@@ -389,6 +419,12 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn peaks() -> *mut f32 {
         std::ptr::addr_of_mut!(E.peaks).cast()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn synth(value: u32) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.synth(value);
     }
 
     #[no_mangle]
@@ -454,12 +490,47 @@ mod tests {
     }
 
     #[test]
+    fn synth_and_keys_have_independent_sounds_and_meters() {
+        let mut e = Engine::new();
+        let mut play = |lane: usize, keys, synth| {
+            e.seek(0.);
+            e.synth(synth);
+            e.grid[lane][0] = Event {
+                start: 0.,
+                pitch: 69.,
+                len: 8.,
+                velocity: 0.9,
+            };
+            e.lane(lane, 1., 0., 0., 0., false);
+            e.render(4096, 48000., 96., keys);
+            e.grid[lane][0] = Event::EMPTY;
+            for (i, peak) in e.peaks.iter().enumerate() {
+                assert_eq!(*peak > 0., i == lane);
+            }
+            e.out
+        };
+        let lead = play(4, 0, 0);
+        let pluck = play(4, 0, 1);
+        let brass = play(4, 0, 2);
+        assert_eq!(lead, play(4, 2, 0));
+        assert_eq!(lead, play(4, 0, 99));
+        assert_eq!(play(0, 1, 0), play(0, 1, 2));
+        assert_ne!(play(0, 0, 0), play(0, 1, 0));
+        let energy = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+        // Pluck strikes hard, brass swells in, lead holds its level.
+        let ratio = |x: &[f32]| energy(&x[..1024]) / energy(&x[3072..]);
+        assert!(ratio(&pluck) > 1.5);
+        assert!(ratio(&brass) < 0.3);
+        assert!((0.6..1.2).contains(&ratio(&lead)));
+    }
+
+    #[test]
     fn stress() {
         let mut e = Engine::new();
         for (lane, (pitch, len)) in
             e.grid
                 .iter_mut()
-                .zip([(69., 3.), (50., 8.), (40., 2.), (1., 1.)])
+                .zip([(69., 3.), (50., 8.), (40., 2.), (1., 1.), (72., 3.)])
         {
             for (i, event) in lane.iter_mut().enumerate() {
                 *event = Event {
@@ -470,7 +541,7 @@ mod tests {
                 };
             }
         }
-        for i in 0..4 {
+        for i in 0..LANES {
             e.lane(i, 1., 0.5, 0.4, 0.3, false);
         }
         let mut times = Vec::new();

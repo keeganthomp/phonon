@@ -1,0 +1,111 @@
+import { createSignal, For, onCleanup, Show } from "solid-js";
+import { sample } from "./audio";
+import { compare, reference, type CheckLane } from "./model-check.ts";
+import type { Provider } from "./models.ts";
+import type { Studio } from "./studio";
+
+type Result = ReturnType<typeof compare> & { elapsed: number };
+
+export function ModelCheck(props: { studio: Studio; provider: Provider }) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  onCleanup(() => controller.abort());
+  const [notice, report] = createSignal("");
+  const [pending, setPending] = createSignal<CheckLane>();
+  const [results, setResults] = createSignal<
+    Partial<Record<CheckLane, Result | string>>
+  >({});
+  async function run(lane: CheckLane) {
+    if (pending() !== undefined) return;
+    report("");
+    setPending(lane);
+    let result: Result | string;
+    try {
+      const rate = 16000;
+      const samples = await sample(reference(lane), rate);
+      const { score, elapsed } = await props.studio.capture.check(
+        samples,
+        rate,
+        props.provider,
+        signal,
+        report,
+      );
+      result = { ...compare(lane, score), elapsed };
+    } catch (e) {
+      result = e instanceof Error ? e.message : "Couldn’t check this model.";
+    }
+    if (signal.aborted) return;
+    setResults((prev) => ({ ...prev, [lane]: result }));
+    setPending(undefined);
+  }
+  return (
+    <>
+      <p class="route">{props.provider.model}</p>
+      <p>
+        Each test sends a two-second synthetic loop at 120 BPM. Your mic stays
+        off and your project stays private. API charges may apply.
+      </p>
+      <For each={[0, 3] as const}>
+        {(lane) => {
+          const result = () => results()[lane];
+          return (
+            <>
+              <button
+                class="preview"
+                disabled={pending() !== undefined}
+                onclick={() => run(lane)}
+              >
+                {lane === 0 ? "Test melody" : "Test drums"}
+                <small>
+                  {pending() === lane
+                    ? notice()
+                      ? "Retrying…"
+                      : "Listening…"
+                    : result()
+                      ? "Retest"
+                      : lane === 0
+                        ? "4 notes"
+                        : "8 hits"}
+                </small>
+              </button>
+              <div role="status">
+                <Show when={pending() === lane && notice()}>
+                  <p>{notice()}</p>
+                </Show>
+                <Show when={pending() !== lane && result()} keyed>
+                  {(r) =>
+                    typeof r === "string" ? (
+                      <p>{r}</p>
+                    ) : (
+                      <div class="check-result">
+                        <strong>
+                          {r.matches}/{r.expected} matched
+                          {r.extra ? " · " + r.extra + " unmatched" : ""}
+                        </strong>
+                        <span>{(r.elapsed / 1000).toFixed(2)} s</span>
+                        <p>
+                          <Show when={r.sent !== r.heard}>
+                            Sent · {r.sent}
+                            <br />
+                          </Show>
+                          Heard · {r.heard}
+                          <br />
+                          {Number(r.bpm.toFixed(1))} BPM · {r.bars}{" "}
+                          {r.bars === 1 ? "bar" : "bars"}
+                        </p>
+                      </div>
+                    )
+                  }
+                </Show>
+              </div>
+            </>
+          );
+        }}
+      </For>
+      <p>Matches require the right sound within 80 ms of its start.</p>
+      <button onclick={() => props.studio.requestAudio("Check model", true)}>
+        Change model
+      </button>
+    </>
+  );
+}

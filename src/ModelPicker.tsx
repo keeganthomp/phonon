@@ -48,6 +48,7 @@ export function ModelPicker(props: { studio: Studio }) {
   );
   const [filter, setFilter] = createSignal("");
   const [error, fail] = createSignal("");
+  const [notice, report] = createSignal("");
   const [pending, checking] = createSignal(false);
   const [customForm, showForm] = createSignal(!models.custom().length);
   let panel!: HTMLDialogElement;
@@ -70,6 +71,7 @@ export function ModelPicker(props: { studio: Studio }) {
     const field = form.elements.namedItem("key") as HTMLInputElement;
     if (!field.value.trim()) return;
     const current = (controller = new AbortController());
+    report("");
     checking(true);
     fail("");
     try {
@@ -77,6 +79,7 @@ export function ModelPicker(props: { studio: Studio }) {
         vendor,
         field.value,
         AbortSignal.any([current.signal, AbortSignal.timeout(12000)]),
+        report,
       );
       field.value = "";
       if (!current.signal.aborted) models.save(link);
@@ -271,7 +274,9 @@ export function ModelPicker(props: { studio: Studio }) {
                         . Reload to disconnect. API charges may apply.
                       </p>
                       <button class="action" disabled={pending()}>
-                        {pending() ? "Finding models…" : "Find models"}
+                        {pending()
+                          ? notice() || "Finding models…"
+                          : "Find models"}
                       </button>
                     </form>
                   }

@@ -1,4 +1,4 @@
-import { complete, listModels } from "./providers.mjs";
+import { complete, listModels, ProviderError } from "./providers.mjs";
 import { instructions, protocolVersion } from "../src/patch.ts";
 import {
   audioCapable,
@@ -19,7 +19,8 @@ const reply = (value, status = 200) =>
       "X-Content-Type-Options": "nosniff",
     },
   });
-const failure = (error, status = 400) => reply({ error }, status);
+const failure = (error, status = 400, retryAfterMs) =>
+  reply({ error, retryAfterMs }, status);
 const limits = {
   "/api/models": 2048,
   "/api/edit": 64 * 1024,
@@ -156,23 +157,28 @@ export async function api(request, env) {
     } catch {
       return failure("Reopen your project or undo the last edit.");
     }
+    const focus =
+      Number.isInteger(data.focus) && score.tracks[data.focus]?.length
+        ? data.focus
+        : undefined;
     const raw = recording
       ? await complete(
           vendor,
           key,
           model,
           takeInstructions(take),
-          { score, take, correction },
+          { score, take, correction, focus },
           audio,
         )
       : await complete(vendor, key, model, instructions, {
           score,
           request: data.request,
+          focus,
         });
     return reply({ raw });
   } catch (e) {
-    if ([400, 401, 403, 429, 502, 504].includes(e.status))
-      return failure(e.message, e.status);
+    if (e instanceof ProviderError)
+      return failure(e.message, e.status, e.retryAfterMs);
     return failure("Unable to reach the model service.", 502);
   }
 }

@@ -1,7 +1,8 @@
 import { emptyScore } from "../src/score.ts";
 
 export function demo() {
-  const tracks = [[], [], [], []];
+  const score = emptyScore();
+  const { tracks } = score;
   [45, 41, 48, 43, 45, 41, 48, 43].forEach((r, b) => {
     const t = 16 * b;
     const patterns = [
@@ -29,5 +30,5 @@ export function demo() {
     );
     if (b % 2) tracks[3].push([t + 11, 1, 1], [t + 15, 3, 1]);
   });
-  return { ...emptyScore(), tracks };
+  return score;
 }

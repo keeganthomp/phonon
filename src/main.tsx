@@ -2,8 +2,8 @@ import { render } from "solid-js/web";
 import { For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
-import { destinations } from "./performance.ts";
-import { names, steps, hasMusic, kit } from "./score.ts";
+import { destinations, takes } from "./performance.ts";
+import { names, steps, hasMusic, kit, synthNames } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
 import "./style.css";
@@ -54,7 +54,8 @@ function App() {
   const readout = () =>
     opening()
       ? "Opening mic…"
-      : busy() ||
+      : capture.notice() ||
+        busy() ||
         (working() ? provider()!.model + " · Interpreting…" : "") ||
         (manual()
           ? rec() + "  ·  Tap stop to finish"
@@ -113,7 +114,7 @@ function App() {
         />
         <div class="status">
           <i />
-          {working() && !active()
+          {working() && !active() && !capture.queued()
             ? "Interpreting"
             : listening()
               ? opening()
@@ -215,7 +216,11 @@ function App() {
                   >
                     {effects(i()) ? "FX" : "0" + (i() + 1)}
                   </small>
-                  {i() === 0 ? ["Keys", "Synth", "Bells"][p().style] : name}
+                  {i() === 0
+                    ? ["Keys", "Pulse", "Bells"][p().style]
+                    : i() === destinations.Synth && p().tracks[i()].length
+                      ? synthNames[p().synth]
+                      : name}
                   <i ref={(el) => (meters[i()] = el)} />
                 </div>
               )}
@@ -273,8 +278,8 @@ function App() {
                             (i() === 3
                               ? [74, 45, 14, 35, 4, 61, 26][n[1] - 1]
                               : 71 -
-                                ((n[1] - [67, 53, 29][i()] + 120) % 24) * 2.5) +
-                            "%",
+                                ((n[1] - [67, 53, 29, 0, 67][i()] + 120) % 24) *
+                                  2.5) + "%",
                         }}
                       />
                     )}
@@ -297,13 +302,22 @@ function App() {
               <Show
                 when={working() && !listening()}
                 fallback={
-                  <span>
-                    {listening()
-                      ? "Microphone on"
-                      : empty()
-                        ? "Voice or text"
-                        : p().bars + (p().bars === 1 ? " bar" : " bars")}
-                  </span>
+                  <Show
+                    when={empty() && !sessionLocked() && studio.audioModel()}
+                    fallback={
+                      <span>
+                        {listening()
+                          ? "Microphone on"
+                          : empty()
+                            ? "Voice or text"
+                            : p().bars + (p().bars === 1 ? " bar" : " bars")}
+                      </span>
+                    }
+                  >
+                    <button onclick={() => studio.requestAudio("Check model")}>
+                      Check model
+                    </button>
+                  </Show>
                 }
               >
                 <button
@@ -324,7 +338,8 @@ function App() {
                 open("Review take");
               }}
             >
-              <I n="back" /> Review take
+              <I n="back" />{" "}
+              {capture.review()?.failure ? "Retry take" : "Review take"}
             </button>
           </Show>
           <button
@@ -448,7 +463,7 @@ function App() {
               </For>
             }
           >
-            <For each={["Auto", "Hum", "Bass", "Beatbox"] as const}>
+            <For each={["Auto", ...takes] as const}>
               {(m) => {
                 const lane = m === "Auto" ? -1 : destinations[m];
                 return (
