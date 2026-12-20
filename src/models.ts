@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { flashLite, modelName } from "./catalog.ts";
 import {
   applyPatch,
   instructions,
@@ -17,6 +18,41 @@ export type Vendor = keyof typeof services;
 export type Cloud = { vendor: Vendor; ticket: string; models: string[] };
 export type Custom = { url: string; model: string; key: string };
 export type Provider = Custom | (Cloud & { model: string });
+
+const limits = {
+  daily: "Daily limit",
+  allocation: "No quota",
+  quota: "Quota limit",
+  rate: "Rate limited",
+  busy: "Busy",
+  unavailable: "Unavailable",
+};
+type Limit = keyof typeof limits;
+export class ModelLimit extends Error {
+  reason: Limit;
+  constructor(message: string, reason: Limit) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+// A discovery result belongs to just one connection. Remember the last
+// availability error without retaining tickets, recordings or prompt text.
+const failures = new WeakMap<string[], Map<string, Limit>>();
+export function lastLimit(c: Cloud, id: string) {
+  const reason = failures.get(c.models)?.get(id);
+  return reason && limits[reason];
+}
+export function retryModel(p: Provider) {
+  if (
+    "vendor" in p &&
+    p.vendor === "gemini" &&
+    p.model !== flashLite &&
+    p.models.includes(flashLite) &&
+    !lastLimit(p, flashLite)
+  )
+    return { ...p, model: flashLite };
+}
 export function customEndpoint(value: string) {
   const url = new URL(value);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -73,10 +109,14 @@ async function modelRequest(
     });
     if (response.ok) return result;
     const delay = result.retryAfterMs;
+    const failure = (message: string) =>
+      Object.hasOwn(limits, result.reason)
+        ? new ModelLimit(message, result.reason)
+        : Error(message);
     if (Number.isFinite(delay) && delay > 3000) {
       const reason =
         response.status === 429 ? "Gemini rate limit" : "Gemini unavailable";
-      throw Error(reason + " · Retry in " + Math.ceil(delay / 1000) + " s.");
+      throw failure(reason + " · Retry in " + Math.ceil(delay / 1000) + " s.");
     }
     if (
       attempt >= 2 ||
@@ -84,12 +124,12 @@ async function modelRequest(
       !Number.isFinite(delay) ||
       delay < 0
     )
-      throw Error(result.error || "Model request failed.");
+      throw failure(result.error || "Model request failed.");
     const ms = Math.max(delay, 1000 * 2 ** attempt) + Math.random() * 180;
     onRetry?.(
       (response.status === 429
         ? "Gemini rate limit"
-        : result.error?.includes("busy")
+        : result.reason === "busy"
           ? "Gemini busy"
           : "Gemini unavailable") +
         " · Retry " +
@@ -159,13 +199,27 @@ async function generate(
   onRetry?: RetryNotice,
 ): Promise<string> {
   if ("vendor" in c) {
-    const { raw } = await modelRequest(
-      "take" in input ? "take" : "edit",
-      { ...input, vendor: c.vendor, model: c.model, ticket: c.ticket },
-      signal,
-      onRetry,
-    );
-    return raw;
+    try {
+      const { raw } = await modelRequest(
+        "take" in input ? "take" : "edit",
+        { ...input, vendor: c.vendor, model: c.model, ticket: c.ticket },
+        signal,
+        onRetry,
+      );
+      failures.get(c.models)?.delete(c.model);
+      return raw;
+    } catch (error) {
+      if (error instanceof ModelLimit) {
+        const history = failures.get(c.models) ?? new Map<string, Limit>();
+        history.set(c.model, error.reason);
+        failures.set(c.models, history);
+        const name = modelName(c.model);
+        error.message = error.message.startsWith("Gemini ")
+          ? name + error.message.slice(6)
+          : name + " · " + error.message;
+      }
+      throw error;
+    }
   }
   if ("take" in input) throw Error("Choose an audio model.");
   const res = await fetch(customEndpoint(c.url) + "/chat/completions", {

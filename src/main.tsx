@@ -2,6 +2,7 @@ import { render } from "solid-js/web";
 import { createMemo, For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
+import { modelName } from "./catalog.ts";
 import { Targets } from "./Targets";
 import {
   names,
@@ -72,7 +73,7 @@ function App() {
           ? rec() + "  ·  Tap stop to finish"
           : active()
             ? ""
-            : toast());
+            : toast() || (!listening() && capture.review()?.failure));
   const time = (n: number) =>
     [Math.floor(n / 60), Math.floor(n % 60)]
       .map((v) => String(v).padStart(2, "0"))
@@ -348,7 +349,7 @@ function App() {
             onclick={() => open("Model")}
           >
             <Show when={provider()?.model || "Choose model"} keyed>
-              {(m) => <span>{m}</span>}
+              {(m) => <span>{modelName(m)}</span>}
             </Show>
             <I n="down" />
           </button>
@@ -456,13 +457,28 @@ function App() {
           <Show
             when={automatic()}
             fallback={
-              <For each={suggestions()}>
-                {(s) => (
-                  <button disabled={locked()} onclick={() => send(s, true)}>
-                    {s}
+              <Show
+                when={studio.retryChoice()}
+                fallback={
+                  <For each={suggestions()}>
+                    {(s) => (
+                      <button disabled={locked()} onclick={() => send(s, true)}>
+                        {s}
+                      </button>
+                    )}
+                  </For>
+                }
+              >
+                {(choice) => (
+                  <button
+                    class="recover"
+                    disabled={locked()}
+                    onclick={() => studio.recover()}
+                  >
+                    <I n="redo" /> Retry take with {modelName(choice().model)}
                   </button>
                 )}
-              </For>
+              </Show>
             }
           >
             <Targets

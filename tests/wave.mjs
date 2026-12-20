@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { frameCount, renderWave } from "../src/render.ts";
+import { emptyScore } from "../src/score.ts";
 import { audioClip, pcmWave, validAudio } from "../src/wave.ts";
 
 test("PCM output declares mono 16-bit little-endian data at the export rate", () => {
@@ -11,6 +14,22 @@ test("PCM output declares mono 16-bit little-endian data at the export rate", ()
   assert.equal(d.getUint32(28, true), 96000);
   assert.equal(d.getUint16(34, true), 16);
   assert.equal(d.getUint32(40, true), 1920);
+});
+
+test("review WAVs preserve partial blocks and isolate consecutive takes", async () => {
+  const mod = new WebAssembly.Module(readFileSync("src/core.wasm"));
+  const score = { ...emptyScore(), bpm: 119.9, bars: 1 };
+  score.tracks[1] = [[0, 60, 16]];
+  const wav = renderWave(mod, score);
+  const pcm = new Int16Array(await wav.arrayBuffer(), 44);
+  assert.equal(wav.type, "audio/wav");
+  assert.equal(pcm.length, frameCount(score, 48000));
+  assert.ok(pcm.subarray(-480).some((sample) => sample !== 0));
+  assert.ok(Math.abs(pcm.at(-1)) <= 32767 / 480);
+
+  score.tracks[1] = [];
+  const next = renderWave(mod, score);
+  assert.ok(new Int16Array(await next.arrayBuffer(), 44).every((s) => !s));
 });
 
 test("resampling preserves timing and pitch and rejects aliases above Nyquist", () => {

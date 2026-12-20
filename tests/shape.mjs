@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { renderLoop } from "../src/render.ts";
 import { emptyScore, dry } from "../src/score.ts";
 import {
   interpretReply,
@@ -76,6 +78,61 @@ test("a shaped take can merge a scoop and supply a missed answer while keeping t
   );
   assert.ok(
     score.effects.every((e) => JSON.stringify(e) === JSON.stringify(dry())),
+  );
+});
+
+test("the rendered hook stays audible above sustained chords, bass and one-shot drums", async () => {
+  const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+  async function energy(score, lane) {
+    let sum = 0;
+    const tracks = score.tracks.map((notes, i) => (i === lane ? notes : []));
+    await renderLoop(wasm, { ...score, tracks }, 48000, (block) => {
+      for (const sample of block) sum += sample * sample;
+    });
+    return sum;
+  }
+  const melody = [
+    [0, 60, 3, 0.2],
+    [4, 64, 3, 0.17],
+    [8, 67, 3, 0.2],
+    [12, 64, 3, 0.16],
+  ];
+  for (const [lane, notes] of [
+    [1, [48, 52, 55].map((pitch) => [0, pitch, 16, 0.6])],
+    [
+      2,
+      [
+        [0, 36, 7, 0.6],
+        [8, 36, 7, 0.5],
+      ],
+    ],
+    [3, Array.from({ length: 8 }, (_, i) => [2 * i, 1 + (i % 2), 0.1, 0.6])],
+  ]) {
+    const { score } = play({ ...answer, tracks: { 4: melody, [lane]: notes } });
+    assert.deepEqual(score.tracks[4], melody);
+    const ratio = (await energy(score, lane)) / (await energy(score, 4));
+    assert.ok(
+      ratio > 0.03 && ratio < 0.75,
+      `lane ${lane} energy ratio ${ratio}`,
+    );
+  }
+});
+
+test("backing follows the mixer with one gain, never lifting deliberately quiet notes", () => {
+  const base = emptyScore();
+  const support = () => play(answer, base).score.tracks[2];
+  base.levels[4] = 0.3;
+  const soft = support();
+  base.levels[4] /= 2;
+  assert.deepEqual(
+    support(),
+    soft.map(([t, p, d, v]) => [t, p, d, v / 2]),
+  );
+  assert.equal(soft[0][3], 2 * soft[1][3]);
+  const quiet = [[0, 36, 4, 0.01]];
+  assert.deepEqual(
+    play({ ...answer, tracks: { 4: hook, 2: quiet } }, base).score.tracks[2],
+    quiet,
   );
 });
 

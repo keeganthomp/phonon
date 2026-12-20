@@ -1,11 +1,12 @@
 import { grid, mix } from "./schedule.ts";
 import type { Score } from "./score.ts";
+import { pcmWave } from "./wave.ts";
 
 export const frameCount = (p: Score, rate: number) =>
   Math.round((rate * 240 * p.bars) / p.bpm);
 
 // Consume each block before the next render reuses the WASM output buffer.
-export async function renderLoop(
+export function renderLoop(
   mod: WebAssembly.Module,
   p: Score,
   rate: number,
@@ -22,6 +23,21 @@ export async function renderLoop(
     const n = Math.min(length - i, 4096);
     e.render(n, rate, p.bpm, p.style);
     write(out.subarray(0, n), i);
-    if ((i + 4096) % 131072 === 0) await new Promise((r) => setTimeout(r, 0));
   }
+}
+
+export function renderWave(mod: WebAssembly.Module, p: Score) {
+  const length = frameCount(p, 48000),
+    d = pcmWave(length, 48000);
+  renderLoop(mod, p, 48000, (out, i) => {
+    for (let j = 0; j < out.length; j++)
+      d.setInt16(
+        44 + (i + j) * 2,
+        Math.max(-1, Math.min(out[j], 1)) *
+          32767 *
+          Math.min(1, (length - i - j) / 480),
+        true,
+      );
+  });
+  return new Blob([d.buffer], { type: "audio/wav" });
 }

@@ -235,7 +235,13 @@ function pitched(
     // Keep only the strongest transition within 50 ms on either side.
     let start = 0;
     outer: for (let i = 4; i <= size - 4; i++) {
-      if (changes[i] < 0.75) continue;
+      // A small connected interval is easier to distinguish from vibrato
+      // when both sides sustain for a full analysis window. A brief scoop
+      // needs a sharper edge before we count it as a separate note.
+      const context = Math.min(i - start, size - i);
+      if (changes[i] < (context >= 18 ? 0.68 : 0.75)) continue;
+      if (context < 10 && changes[i] < 1.15 && Math.abs(jump(i, 2)) < 0.4)
+        continue;
       for (let j = Math.max(4, i - 5); j <= Math.min(size - 4, i + 5); j++)
         if (changes[j] > changes[i]) continue outer;
       add(start, i);

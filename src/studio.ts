@@ -1,4 +1,10 @@
-import { createModels, agent, receivesAudio, type Provider } from "./models.ts";
+import {
+  createModels,
+  agent,
+  receivesAudio,
+  retryModel,
+  type Provider,
+} from "./models.ts";
 import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
 import {
   emptyScore,
@@ -79,8 +85,12 @@ export function createStudio() {
     setPopup("Model");
   }
   function selectModel(chosen: Provider) {
-    const intent = audioIntent();
     const prompt = pendingPrompt();
+    const intent =
+      audioIntent() ??
+      (!prompt && capture.review()?.failure && receivesAudio(chosen)
+        ? "Review take"
+        : undefined);
     if (intent && !receivesAudio(chosen)) return;
     batch(() => {
       if (intent === "Review take") capture.retarget(chosen);
@@ -303,6 +313,24 @@ export function createStudio() {
     },
     transport,
   });
+  const retryChoice = () => {
+    const clip = capture.review();
+    return clip?.limited ? retryModel(clip.provider) : undefined;
+  };
+  function recover(correction?: string, target?: Target) {
+    const clip = capture.review(),
+      chosen = retryChoice();
+    if (!clip || !chosen || sessionLocked()) return;
+    batch(() => {
+      open("");
+      capture.retarget(chosen);
+      models.choose(chosen);
+    });
+    capture.retry(
+      correction ?? clip.correction ?? "",
+      target ?? clip.take.target,
+    );
+  }
   const rec = capture.mode;
   const talkConsent = new WeakSet<Provider>();
   function talk() {
@@ -537,6 +565,8 @@ export function createStudio() {
     requestAudio,
     talk,
     selectModel,
+    retryChoice,
+    recover,
   };
 }
 export type Studio = ReturnType<typeof createStudio>;

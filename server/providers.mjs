@@ -1,3 +1,4 @@
+import { flashLite, helium, chatAudioModel } from "../src/catalog.ts";
 import { sectionCue } from "../src/performance.ts";
 import { parseReply } from "../src/patch.ts";
 import { hasMusic } from "../src/score.ts";
@@ -11,8 +12,12 @@ const maxTokens = 6144;
 // Only controlled messages and numeric retry hints may cross the API boundary.
 export class ProviderError extends Error {}
 
-function fail(status, message, retryAfterMs) {
-  throw Object.assign(new ProviderError(message), { status, retryAfterMs });
+function fail(status, message, retryAfterMs, reason) {
+  throw Object.assign(new ProviderError(message), {
+    status,
+    retryAfterMs,
+    reason,
+  });
 }
 
 function retryDelay(headers, details) {
@@ -50,48 +55,65 @@ function geminiFailure(response, error) {
   const code = typeof error?.code === "string" ? error.code : error?.status;
   const details = Array.isArray(error?.details) ? error.details : [];
   const message = typeof error?.message === "string" ? error.message : "";
-  if (
-    status === 503 &&
-    (code === "UNAVAILABLE" || code === "service_unavailable")
-  )
+  if (status === 503) {
+    const busy = /high demand|overload|capacity|busy/i.test(message);
+    const temporary =
+      busy || code === "UNAVAILABLE" || code === "service_unavailable";
     fail(
       503,
-      /high demand|overload|capacity|busy/i.test(message)
+      busy
         ? "Gemini is busy. Try again or change models."
         : "Gemini is temporarily unavailable. Try again shortly.",
-      retryDelay(headers, details) ?? 0,
+      temporary ? (retryDelay(headers, details) ?? 0) : undefined,
+      busy ? "busy" : "unavailable",
     );
+  }
   if (status === 429) {
-    // Legacy RESOURCE_EXHAUSTED can mean either a per-minute or a daily cap.
-    // Even daily quota errors can include RetryInfo.
+    // RetryInfo also accompanies hard limits. Only short, explicit rate
+    // limits can be retried. Never promise a reset for an unspecified 429.
     const violations = details.flatMap((d) =>
       Array.isArray(d?.violations) ? d.violations : [],
     );
     const limits = [message, ...violations.map((v) => v?.quotaId)].join(" ");
     if (
-      /^quota_exceeded$/i.test(code) ||
       violations.some((v) => v?.quotaValue === "0" || v?.quotaValue === 0) ||
-      /daily|monthly|per[ _-]?(day|month)|\brpd\b|hard limit|insufficient credit|limit:\s*0\b/i.test(
-        limits,
-      )
+      /limit:\s*0\b/i.test(limits)
     )
       fail(
         429,
-        "Gemini quota exhausted. Check your project limits in AI Studio.",
+        "This project has zero quota for this model. Check your tier in AI Studio.",
+        undefined,
+        "allocation",
+      );
+    if (/daily|per[ _-]?day|\brpd\b/i.test(limits))
+      fail(
+        429,
+        "Daily quota reached. Resets at midnight Pacific.",
+        undefined,
+        "daily",
       );
     if (
-      code === "rate_limit_exceeded" ||
-      code === "too_many_requests" ||
-      ((code === "RESOURCE_EXHAUSTED" || !code) &&
-        /per[ _-]?(minute|second)|\b(rpm|tpm)\b|rate limit exceeded|too many requests/i.test(
-          limits,
-        ))
+      !/^quota_exceeded$/i.test(code) &&
+      !/monthly|per[ _-]?month|hard limit|insufficient credit/i.test(limits) &&
+      (code === "rate_limit_exceeded" ||
+        code === "too_many_requests" ||
+        ((code === "RESOURCE_EXHAUSTED" || !code) &&
+          /per[ _-]?(minute|second)|\b(rpm|tpm)\b|rate limit exceeded|too many requests/i.test(
+            limits,
+          )))
     )
       fail(
         429,
         "Gemini rate limit reached. Wait a moment and retry.",
         retryDelay(headers, details),
+        "rate",
       );
+    fail(
+      429,
+      "Gemini quota limit reached. Check project limits in AI Studio.",
+      undefined,
+      "quota",
+    );
   }
   checkBlocked(code);
   if (
@@ -188,12 +210,15 @@ function isTextModel(provider, id) {
   if (typeof id !== "string" || !/^[a-z0-9.-]{1,100}$/.test(id)) return false;
   if (provider === "openai")
     return (
-      /^gpt-(4o|4\.1|[56](?:\.\d+)?)(?:-|$)/.test(id) &&
-      !/audio|transcribe|tts|realtime|search|image|codex|chat|research/.test(id)
+      id === chatAudioModel ||
+      (/^gpt-(4o|4\.1|[56](?:\.\d+)?)(?:-|$)/.test(id) &&
+        !/audio|transcribe|tts|realtime|search|image|codex|chat|research/.test(
+          id,
+        ))
     );
   return (
     id.startsWith("gemini-") &&
-    !/audio|tts|live|image|robotics|embedding|computer-use|research|translate|transcribe|nano-banana|customtools/.test(
+    !/audio|tts|live|image|omni|robotics|embedding|computer-use|research|translate|transcribe|nano-banana|customtools/.test(
       id,
     )
   );
@@ -202,10 +227,21 @@ function isTextModel(provider, id) {
 // Prefer small, stable general-purpose aliases over dated snapshots.
 function order(id) {
   const variant = /-\d{4}-\d\d-\d\d|preview|-exp/.test(id) ? 4 : 0;
-  if (id === "gemini-helium") return -1;
+  if (id === flashLite || id === chatAudioModel) return -3;
+  if (id === helium) return -2;
+  if (id === "gemini-3.1-flash-lite") return -1;
   if (/luna|nano|flash-lite|hydrogen|helium/.test(id)) return variant;
   if (/mini|flash|neon|terra/.test(id)) return variant + 1;
   return variant + 2;
+}
+
+// Default thinking can outlast an entire loop. Only set a level for models
+// with a known minimum. Some Flash versions reject MINIMAL.
+function thinkingConfig(id) {
+  if (/^gemini-helium(?:-|$)|^gemini-3\.[56]-flash$/.test(id))
+    return { thinkingLevel: "MINIMAL" };
+  if (/^gemini-(3\.[78]-flash|4-(hydrogen|neon|carbon|argon))$/.test(id))
+    return { thinkingLevel: "LOW" };
 }
 
 export async function listModels(provider, key) {
@@ -261,7 +297,33 @@ export async function complete(
       : input;
   const text = typeof context === "string" ? context : JSON.stringify(context);
   let parts;
-  if (provider === "openai") {
+  if (provider === "openai" && model === chatAudioModel) {
+    // Chat Completions takes raw base64 WAV and returns only the score text.
+    const content = [{ type: "text", text }];
+    if (audio !== undefined)
+      content.push({
+        type: "input_audio",
+        input_audio: { data: audio, format: "wav" },
+      });
+    if (cue) content.push({ type: "text", text: cue });
+    const result = await request(openai + "/chat/completions", key, {
+      model,
+      messages: [
+        { role: "system", content: instructions },
+        { role: "user", content },
+      ],
+      store: false,
+      modalities: ["text"],
+      max_completion_tokens: maxTokens,
+    });
+    const choice = result?.choices?.[0];
+    if (
+      choice?.finish_reason === "stop" &&
+      !choice.message?.refusal &&
+      typeof choice.message?.content === "string"
+    )
+      parts = [{ text: choice.message.content }];
+  } else if (provider === "openai") {
     const content =
       audio === undefined
         ? text
@@ -307,9 +369,7 @@ export async function complete(
           responseMimeType: "application/json",
           responseJsonSchema: responseSchema(input),
           maxOutputTokens: maxTokens,
-          ...(/^gemini-helium(?:-|$)/.test(model) && {
-            thinkingConfig: { thinkingLevel: "MINIMAL" },
-          }),
+          thinkingConfig: thinkingConfig(model),
         },
       },
     );

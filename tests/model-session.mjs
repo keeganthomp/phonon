@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { api } from "../server/api.mjs";
 import { responseSchema } from "../server/schema.mjs";
-import { agent, connect, perform } from "../src/models.ts";
+import { flashLite } from "../src/catalog.ts";
+import {
+  agent,
+  connect,
+  perform,
+  lastLimit,
+  ModelLimit,
+  retryModel,
+} from "../src/models.ts";
 import { audioClip } from "../src/wave.ts";
 import { interpretReply, takeInstructions } from "../src/performance.ts";
 import { protocolVersion } from "../src/patch.ts";
@@ -170,7 +178,7 @@ test("failed keys and unrecognized upstream errors stay private and never retry"
   await assert.rejects(agent(demo(), prompt, provider), /Gemini/);
   assert.deepEqual(
     state.client.map((r) => r.status),
-    [401, 200, 502],
+    [401, 200, 503],
   );
   assert.ok(state.client.every((r) => !r.body.includes(key)));
   assert.equal(state.upstream.length, 3);
@@ -493,7 +501,7 @@ test("repeated overload stops after two retries and leaves the score unchanged",
   const provider = await select("gemini");
   const score = demo();
   state.reject = [busy(), busy(), busy()];
-  await assert.rejects(agent(score, prompt, provider), /Gemini is busy/);
+  await assert.rejects(agent(score, prompt, provider), /Gemini Helium is busy/);
   assert.equal(state.client.length, 4);
   assert.deepEqual(score, demo());
 });
@@ -656,3 +664,114 @@ for (const vendor of Object.keys(ids))
       assert.deepEqual(score.tracks[4], reply.tracks[4]);
     },
   );
+
+test("a daily limit keeps the same take available for an explicit Flash-Lite retry", async (t) => {
+  const state = studio(t, labels);
+  const p = await select("gemini");
+  p.models.push(flashLite);
+  state.reject = [
+    Response.json(
+      {
+        error: {
+          status: "RESOURCE_EXHAUSTED",
+          message: key,
+          details: [
+            {
+              violations: [
+                {
+                  quotaId: "GenerateRequestsPerDayPerProjectPerModel",
+                  quotaValue: "20",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { status: 429, headers: { "retry-after": "1" } },
+    ),
+  ];
+  const score = demo();
+  await assert.rejects(
+    perform(score, take, p, clip),
+    (error) =>
+      error instanceof ModelLimit &&
+      error.reason === "daily" &&
+      /Helium.*Daily quota.*Pacific/.test(error.message) &&
+      !error.message.includes(key),
+  );
+  assert.equal(lastLimit(p, p.model), "Daily limit");
+  assert.equal(
+    lastLimit({ ...p, models: p.models.slice() }, p.model),
+    undefined,
+  );
+  const alternate = retryModel(p);
+  assert.equal(alternate.model, flashLite);
+  assert.equal(p.model, "gemini-helium");
+  assert.equal(state.upstream.length, 2);
+  assert.equal(retryModel(alternate), undefined);
+  await perform(score, take, alternate, clip);
+  assert.equal(state.upstream.length, 3);
+  const [first, second] = state.upstream.slice(1);
+  assert.ok(first.url.includes("gemini-helium:generateContent"));
+  assert.ok(second.url.includes(flashLite + ":generateContent"));
+  assert.deepEqual(
+    JSON.parse(first.options.body).contents,
+    JSON.parse(second.options.body).contents,
+  );
+  assert.equal(lastLimit(p, p.model), "Daily limit");
+  await perform(score, take, p, clip);
+  assert.equal(lastLimit(p, p.model), undefined);
+  assert.deepEqual(score, demo());
+});
+
+test("busy, zero grant, unknown quota and per-minute limits stay distinct without exposing upstream text", async (t) => {
+  const state = studio(t);
+  const provider = await select("gemini");
+  for (const [status, expect, detail, pattern] of [
+    [
+      429,
+      "allocation",
+      { violations: [{ quotaId: "RequestsPerDay", quotaValue: 0 }] },
+      /zero quota/,
+    ],
+    [429, "quota", {}, /quota limit/],
+    [
+      429,
+      "rate",
+      { violations: [{ quotaId: "RequestsPerMinute" }] },
+      /rate limit/,
+    ],
+    [503, "busy", {}, /is busy/],
+  ]) {
+    const message = (status === 503 ? "High demand " : "") + key;
+    state.reject = [
+      Response.json(
+        {
+          error: {
+            status: status === 503 ? "UNAVAILABLE" : "RESOURCE_EXHAUSTED",
+            message,
+            details: [detail],
+          },
+        },
+        { status },
+      ),
+    ];
+    const stop = new AbortController();
+    const check = agent(demo(), prompt, provider, {
+      signal: stop.signal,
+      onRetry: () => stop.abort(),
+    });
+    if (status === 503) await assert.rejects(check, { name: "AbortError" });
+    else
+      await assert.rejects(
+        check,
+        (e) => e.reason === expect && pattern.test(e.message),
+      );
+    const response = JSON.parse(state.client.at(-1).body);
+    assert.equal(response.reason, expect);
+    assert.ok(!response.error.includes(key));
+    if (expect !== "daily") assert.ok(!response.error.includes("midnight"));
+  }
+  assert.equal(state.upstream.length, 5);
+  assert.equal(retryModel(provider), undefined);
+});

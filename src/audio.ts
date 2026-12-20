@@ -1,5 +1,5 @@
 import { renderLoop, frameCount } from "./render.ts";
-import { pcmWave } from "./wave.ts";
+import RenderWorker from "./render.worker?worker&inline";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
 import { schedule } from "./schedule.ts";
@@ -53,27 +53,39 @@ export function download(blob: Blob, name: string) {
 }
 export async function sample(p: Score, rate: number) {
   const samples = new Float32Array(frameCount(p, rate));
-  await renderLoop(await mod, p, rate, (block, i) => samples.set(block, i));
+  renderLoop(await mod, p, rate, (block, i) => samples.set(block, i));
   return samples;
 }
 
-export async function renderWave(p: Score) {
-  const length = frameCount(p, 48000),
-    d = pcmWave(length, 48000);
-  await renderLoop(await mod, p, 48000, (out, i) => {
-    for (let j = 0; j < out.length; j++)
-      d.setInt16(
-        44 + (i + j) * 2,
-        Math.max(-1, Math.min(out[j], 1)) *
-          32767 *
-          Math.min(1, (length - i - j) / 480),
-        true,
-      );
-  });
-  return new Blob([d.buffer as ArrayBuffer], { type: "audio/wav" });
+// Deliver the current take as soon as it's ready, then reuse the worker for
+// the previous version. Each pass gets a fresh instance of the compiled core.
+export async function renderWaves(
+  scores: Score[],
+  receive: (blob: Blob, index: number) => void,
+  signal?: AbortSignal,
+) {
+  const core = await mod;
+  signal?.throwIfAborted();
+  const worker = new RenderWorker();
+  try {
+    for (const [index, score] of scores.entries()) {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        if (signal) signal.onabort = () => reject(signal.reason);
+        worker.onmessage = ({ data }) => resolve(data);
+        worker.onerror = worker.onmessageerror = () =>
+          reject(Error("Couldn’t render audio."));
+        worker.postMessage({ core, score });
+      });
+      receive(blob, index);
+      signal?.throwIfAborted();
+    }
+  } finally {
+    if (signal) signal.onabort = null;
+    worker.terminate();
+  }
 }
 export async function wav(p: Score, name: string) {
-  download(await renderWave(p), name + ".wav");
+  await renderWaves([p], (blob) => download(blob, name + ".wav"));
 }
 let level = 0;
 export const micLevel = () => level;

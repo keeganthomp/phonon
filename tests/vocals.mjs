@@ -59,6 +59,27 @@ test("wide vibrato holds a single pitch and keeps deliberate semitone changes", 
   }
 });
 
+test("a connected semitone survives a flat entry without losing fast runs", () => {
+  for (const sr of rates) {
+    const held = sing(sr, [50.8, 50], {
+      duration: 0.44,
+      slide: 0.09,
+      depth: 0.08,
+    });
+    assert.deepEqual(
+      held.map((n) => n[1]),
+      [51, 50],
+    );
+    assert.ok(Math.abs(held[1][0] - 585) <= 25);
+    const run = [56, 57, 58, 59];
+    const fast = sing(sr, run, { duration: 0.09, depth: 0.02 });
+    assert.deepEqual(
+      fast.map((n) => n[1]),
+      run,
+    );
+  }
+});
+
 test("legato slides retain the two endpoints without adding passing pitches", () => {
   for (const sr of rates) {
     const notes = [57, 60, 65, 62];

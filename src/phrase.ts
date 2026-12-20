@@ -49,11 +49,12 @@ export class PhraseGate {
     this.blocks.push(block);
     this.size += block.length;
     if (audible) {
-      if (!this.voiced) this.onset = this.size;
-      if (this.quiet >= 0.04 * this.sr) {
+      const at = this.size - block.length;
+      if (!this.voiced) this.onset = at;
+      else if (this.quiet >= 0.04 * this.sr) {
         this.gaps++;
-        const interval = (this.size - this.onset) / this.sr;
-        this.onset = this.size;
+        const interval = (at - this.onset) / this.sr;
+        this.onset = at;
         this.shortest = Math.min(this.shortest, interval);
         this.longest = Math.max(this.longest, interval);
         this.longestGap = Math.max(this.longestGap, this.quiet / this.sr);
@@ -64,6 +65,7 @@ export class PhraseGate {
     if (this.size >= (1920 / windowBpm + 0.19) * this.sr) return this.finish();
     if (
       this.automatic &&
+      !audible &&
       this.quiet >= Math.round(this.tail(bpm, focused) * this.sr)
     )
       return this.finish();
@@ -75,15 +77,17 @@ export class PhraseGate {
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
     const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
-    // After six evenly spaced attacks, leave room for a skipped hit and
-    // a little lateness. Keep the full speech tail for irregular phrases.
+    // Count two pulses from the last attack. A held note has already used
+    // part of that time. A short one still needs room for a skipped beat.
     let minimum = 0.62;
     if (focused && this.gaps >= 3) minimum = 0.4;
-    else if (this.gaps >= 5 && this.longest - this.shortest <= 0.045)
+    else if (this.gaps >= 5 && this.longest - this.shortest <= 0.045) {
+      const held = (this.size - this.quiet - this.onset) / this.sr;
       minimum = Math.min(
         minimum,
-        Math.max(0.4, this.longest + this.longestGap + 0.06),
+        Math.max(0.4, 2 * this.longest + 0.06 - held),
       );
+    }
     return Math.min(0.85, Math.max(minimum, wait));
   }
   finish() {

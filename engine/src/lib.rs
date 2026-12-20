@@ -42,6 +42,7 @@ impl Event {
     }
 }
 
+const PADS: usize = 1;
 const DRUMS: usize = 3;
 const LANES: usize = 5;
 type Grid = [[Event; 128]; LANES];
@@ -331,10 +332,18 @@ impl Engine {
     }
 
     fn trigger(&mut self, lane: usize, event: Event) {
+        let mut incoming = Voice::new(
+            lane,
+            event,
+            self.step_seconds,
+            self.dt,
+            self.style,
+            self.synth,
+        );
         let closed_hat = lane == DRUMS && event.pitch == 3.;
         // Two oscillators on the same key can cancel the next attack.
-        // Taper the old voice on re-strike. Pads keep their slow overlap.
-        if closed_hat || matches!(lane, 0 | 2 | 4) {
+        // Taper struck notes, but let pads swell from their current sound.
+        if closed_hat || lane != DRUMS {
             let mut mask = self.active;
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
@@ -343,6 +352,11 @@ impl Engine {
                 if closed_hat {
                     voice.close_hat(self.dt);
                 } else if voice.lane() == lane && voice.note.pitch == event.pitch {
+                    if lane == PADS {
+                        incoming.continue_pad(voice, self.dt);
+                        *voice = incoming;
+                        return;
+                    }
                     voice.release_early(self.dt);
                 }
             }
@@ -351,14 +365,7 @@ impl Engine {
         if self.active & (1 << self.next) != 0 && self.active != u64::MAX {
             self.next = self.active.trailing_ones() as usize;
         }
-        self.voices[self.next] = Voice::new(
-            lane,
-            event,
-            self.step_seconds,
-            self.dt,
-            self.style,
-            self.synth,
-        );
+        self.voices[self.next] = incoming;
         self.active |= 1 << self.next;
         self.next = (self.next + 1) % self.voices.len();
     }

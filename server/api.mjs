@@ -19,8 +19,8 @@ const reply = (value, status = 200) =>
       "X-Content-Type-Options": "nosniff",
     },
   });
-const failure = (error, status = 400, retryAfterMs) =>
-  reply({ error, retryAfterMs }, status);
+const failure = (error, status = 400, retryAfterMs, reason) =>
+  reply({ error, retryAfterMs, reason }, status);
 const limits = {
   "/api/models": 2048,
   "/api/edit": 64 * 1024,
@@ -190,7 +190,7 @@ export async function api(request, env) {
     return reply({ raw });
   } catch (e) {
     if (e instanceof ProviderError)
-      return failure(e.message, e.status, e.retryAfterMs);
+      return failure(e.message, e.status, e.retryAfterMs, e.reason);
     return failure("Unable to reach the model service.", 502);
   }
 }

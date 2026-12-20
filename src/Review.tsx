@@ -1,5 +1,6 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { renderWave } from "./audio";
+import { renderWaves } from "./audio";
+import { modelName } from "./catalog.ts";
 import { I } from "./Icon";
 import { partLanes } from "./performance.ts";
 import { colors } from "./palette";
@@ -13,39 +14,44 @@ export function Review(props: { studio: Studio }) {
   const part = clip.result;
   const lanes = part ? partLanes(part) : [];
   const [target, choose] = createSignal(clip.take.target);
-  const [result, setResult] = createSignal("");
+
   const [active, select] = createSignal("");
   const [error, report] = createSignal("");
   const original = "data:audio/wav;base64," + clip.audio;
   const audio = new Audio();
   let feedback!: HTMLInputElement;
-  let closed = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   audio.onended = () => select("");
-  if (part) {
-    renderWave(part)
-      .then((blob) => {
-        if (!closed) setResult(URL.createObjectURL(blob));
-      })
-      .catch(() => report("Couldn’t render this preview."));
-  }
+  const [result, setResult] = createSignal("");
+  const [previous, setPrevious] = createSignal("");
+  if (part)
+    renderWaves(
+      clip.previous ? [part, clip.previous.result] : [part],
+      (blob, i) => (i ? setPrevious : setResult)(URL.createObjectURL(blob)),
+      signal,
+    ).catch(() => {
+      if (!signal.aborted) report("Couldn’t render this preview.");
+    });
   onCleanup(() => {
-    closed = true;
+    controller.abort();
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
     if (result()) URL.revokeObjectURL(result());
+    if (previous()) URL.revokeObjectURL(previous());
   });
   async function preview(url: string) {
     audio.pause();
     if (active() === url) return select("");
     select(url);
     if (playing()) await toggle();
-    if (closed || active() !== url) return;
+    if (signal.aborted || active() !== url) return;
     try {
       audio.src = url;
       await audio.play();
     } catch {
-      if (!closed && active() === url) {
+      if (!signal.aborted && active() === url) {
         select("");
         report("Can’t play this preview.");
       }
@@ -82,6 +88,29 @@ export function Review(props: { studio: Studio }) {
                 {score().bars === 1 ? "bar" : "bars"}
               </small>
             </button>
+            <Show when={clip.previous}>
+              <div class="choice">
+                <button
+                  class="preview"
+                  disabled={!previous()}
+                  aria-pressed={!!previous() && active() === previous()}
+                  onclick={() => preview(previous())}
+                >
+                  <I n="undo" />
+                  {previous() && active() === previous()
+                    ? "Stop previous"
+                    : "Hear previous"}
+                </button>
+                <button
+                  onclick={() => {
+                    open("");
+                    capture.usePrevious();
+                  }}
+                >
+                  Use previous
+                </button>
+              </div>
+            </Show>
             <For each={lanes}>
               {(i) => {
                 const notes = score().tracks[i];
@@ -107,9 +136,19 @@ export function Review(props: { studio: Studio }) {
       </Show>
       <Show when={clip.failure}>
         <p role="alert">
-          {clip.failure} Your take is still here.
+          {clip.failure} Your recording is here until you leave this tab.
           {clip.skipped && " The next phrase wasn’t sent."}
         </p>
+        <Show when={props.studio.retryChoice()}>
+          {(choice) => (
+            <button
+              class="begin"
+              onclick={() => props.studio.recover(feedback.value, target())}
+            >
+              Retry with {modelName(choice().model)}
+            </button>
+          )}
+        </Show>
       </Show>
       <form
         onSubmit={(e) => {
@@ -135,10 +174,14 @@ export function Review(props: { studio: Studio }) {
           <Targets selected={target()} choose={choose} />
         </div>
         <p>
-          Retry sends your take and score to {clip.provider.model}. Feedback may
-          include the prior result. API charges may apply.
+          Retry sends audio and score to {modelName(clip.provider.model)}.
+          Feedback can include the last result. API charges may apply.
         </p>
-        <button class="begin">Try again</button>
+        <button classList={{ begin: !props.studio.retryChoice() }}>
+          {clip.failure
+            ? "Retry with " + modelName(clip.provider.model)
+            : "Try again"}
+        </button>
       </form>
       <button
         onclick={() => {

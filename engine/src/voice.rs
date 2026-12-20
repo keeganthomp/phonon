@@ -1,5 +1,5 @@
 //! Dry instrument sources. No allocation, sample assets or effect sends here.
-use super::{sine, Event, DRUMS, TAU};
+use super::{sine, Event, DRUMS, PADS, TAU};
 
 static PITCHES: [f32; 128] = include!(concat!(env!("OUT_DIR"), "/pitches.rs"));
 const CYCLE: f32 = 4294967296.;
@@ -84,6 +84,7 @@ pub(super) struct Voice {
     length: f32,
     release: f32,
     brightness: f32,
+    pad_from: [f32; 2],
 }
 
 impl Voice {
@@ -97,6 +98,7 @@ impl Voice {
         length: 0.,
         release: 0.,
         brightness: 0.,
+        pad_from: [0.; 2],
     };
 
     pub fn new(lane: usize, note: Event, sec: f32, dt: f32, style: u32, synth: u32) -> Self {
@@ -112,7 +114,7 @@ impl Voice {
         ];
         let (instrument, release) = match lane {
             0 => (Keys(style as u8), 0.24),
-            1 => (Pad, 0.46),
+            PADS => (Pad, 0.46),
             2 => (Bass, 0.055),
             DRUMS => KIT[(note.pitch as usize).clamp(1, KIT.len()) - 1],
             _ => match synth {
@@ -161,10 +163,32 @@ impl Voice {
     pub fn release_early(&mut self, dt: f32) {
         let t = self.frame as f32 * dt;
         if t + 0.004 < self.length + self.release {
-            self.note.velocity *= self.envelope(t);
+            let level = self.envelope(t);
+            self.note.velocity *= level;
+            self.pad_from[0] *= level;
             self.length = t;
             self.release = 0.004;
         }
+    }
+
+    // Start the new gate at the previous oscillator's exact phase, level
+    // and harmonic balance, even during an unfinished attack or release.
+    pub fn continue_pad(&mut self, previous: &Self, dt: f32) {
+        let t = previous.frame as f32 * dt;
+        if t < previous.length + previous.release {
+            self.phase = previous.phase;
+            let [level, color] = previous.pad_shape(t);
+            self.pad_from = [level * previous.envelope(t), color];
+        }
+    }
+
+    fn pad_shape(&self, t: f32) -> [f32; 2] {
+        let [level, color] = self.pad_from;
+        let bloom = self.brightness * (0.78 + 0.22 * wave(0.39 * t));
+        [
+            level + (self.note.velocity - level) * (t * 11.).min(1.),
+            color + (bloom - color) * (t * 5.).min(1.),
+        ]
     }
 
     fn envelope(&self, t: f32) -> f32 {
@@ -184,11 +208,11 @@ impl Voice {
         let sample = if self.lane() != DRUMS {
             self.pitched(t, noise)
         } else {
-            self.drum(t, dt, noise)
+            self.drum(t, dt, noise) * self.note.velocity
         };
         self.frame += 1;
         self.phase = self.phase.wrapping_add(self.step);
-        Some(sample * self.note.velocity * self.envelope(t))
+        Some(sample * self.envelope(t))
     }
 
     fn pitched(&self, t: f32, noise: &Bands) -> f32 {
@@ -196,13 +220,12 @@ impl Voice {
         let partial = |n| sine(p.wrapping_mul(n));
         let root = sine(p);
         let bright = self.brightness;
-        match self.instrument {
+        let tone = match self.instrument {
             Pad => {
                 // Let the overtones bloom after the fundamental.
-                let swell = (t * 5.).min(1.);
-                let color = swell * (0.78 + 0.22 * wave(0.39 * t));
+                let [level, color] = self.pad_shape(t);
                 let upper = 0.35 * partial(2) + 0.19 * partial(3) + 0.085 * partial(4);
-                0.17 * (root + color * bright * upper) * (t * 11.).min(1.)
+                return 0.17 * (root + color * upper) * level;
             }
             Bass => {
                 // A short pluck over a round, sustained low end. The third
@@ -272,7 +295,8 @@ impl Voice {
                 0.245 * tone * attack
             }
             _ => unreachable!(),
-        }
+        };
+        tone * self.note.velocity
     }
 
     fn drum(&self, t: f32, dt: f32, n: &Bands) -> f32 {

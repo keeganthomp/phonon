@@ -94,6 +94,28 @@ export function shapeInstructions(
   ].join("\n");
 }
 
+// Estimate phrase energy from squared velocity and held time. Stacked
+// voices add up, and one short accent shouldn't set the entire mix.
+function dynamics(score: Score, lane: number) {
+  const stepsPerSecond = score.bpm / 15;
+  // Holding a pluck or struck key longer doesn't sustain its attack.
+  const decay =
+    lane === 4 && score.synth === 1 ? 0.45 : lane === 0 ? 1 : Infinity;
+  let peak = 0;
+  let energy = 0;
+  for (const note of score.tracks[lane]) {
+    const velocity = note[3]!;
+    peak = Math.max(peak, velocity);
+    // The kit ignores note length. Budget a typical 300 ms hit in steps.
+    const length =
+      lane === 3
+        ? 0.3 * stepsPerSecond
+        : Math.min(note[2], decay * stepsPerSecond);
+    energy += length * velocity ** 2;
+  }
+  return { peak, energy };
+}
+
 // The model writes musical time directly. The engine bounds the score and
 // balances the supporting part without guessing pitches or generating music.
 export function shapedPart(
@@ -158,18 +180,14 @@ export function shapedPart(
   );
   for (const i of lanes) {
     const events = score.tracks[i].sort((a, b) => a[0] - b[0]);
-    const backing = i !== lead;
-    const ceiling = backing ? (i === 3 ? 0.55 : 0.38) : 1;
-    const peak = Math.max(...events.map((n) => n[3] ?? 0.82));
-    const gain = Math.min(1, ceiling / peak);
     for (let j = 0; j < events.length; j++) {
       const n = events[j];
-      n[3] = (n[3] ?? 0.82) * gain;
+      n[3] ??= 0.82;
       if (i === 3) continue;
       const next = events[j + 1];
       let until = score.bars * 16;
       if (
-        !backing &&
+        i === lead &&
         i !== 1 &&
         next &&
         next[0] > n[0] &&
@@ -178,6 +196,22 @@ export function shapedPart(
         until = next[0];
       n[2] = Math.max(0.1, Math.min(n[2], until - n[0]));
     }
+  }
+  const backing = lanes[1];
+  if (backing !== undefined) {
+    const hook = dynamics(score, lead);
+    const support = dynamics(score, backing);
+    const level = (i: number) => session.levels[i] || 0.9;
+    const mix = level(lead) / level(backing);
+    // Keep the backing below the hook in both peak and average level.
+    // One gain for the whole part preserves accents and never boosts it.
+    const gain = Math.min(
+      1,
+      (backing === 3 ? 0.55 : 0.38) / support.peak,
+      (0.5 * mix * hook.peak) / support.peak,
+      0.4 * mix * Math.sqrt(hook.energy / support.energy),
+    );
+    for (const n of score.tracks[backing]) n[3] = n[3]! * gain;
   }
   return { score, lanes };
 }

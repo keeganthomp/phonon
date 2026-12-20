@@ -55,6 +55,7 @@ test("Gemini discovery, generation and thought exclusion", async (t) => {
           "gemini-4-carbon",
           "gemini-2.5-flash-lite",
           "gemini-4-live",
+          "gemini-omni-1.2-flash",
           "gemini-3-pro-image",
           "gemini-hidden",
         ].map((name) => ({
@@ -323,7 +324,7 @@ test("Gemini reports actionable failures without echoing provider text or retryi
     [403, {}, 403, /permissions/],
     [404, {}, 404, /find that model/],
     [500, {}, 500, /internal error/],
-    [503, {}, 502, /unavailable/],
+    [503, {}, 503, /unavailable/],
     [504, {}, 504, /timed out/],
     [400, { code: "content_blocked" }, 400, /blocked/],
     [200, { promptFeedback: { blockReason: "SAFETY" } }, 400, /blocked/],
@@ -344,4 +345,56 @@ test("Gemini reports actionable failures without echoing provider text or retryi
     );
   }
   assert.equal(fetch.mock.callCount(), cases.length);
+});
+
+test("interactive requests use the lowest supported thinking level", async (t) => {
+  const configs = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    configs.push(JSON.parse(init.body).generationConfig.thinkingConfig);
+    return Response.json({
+      candidates: [
+        { finishReason: "STOP", content: { parts: [{ text: "{}" }] } },
+      ],
+    });
+  });
+  for (const id of [
+    "helium",
+    "3.6-flash",
+    "3.8-flash",
+    "4-hydrogen",
+    "2.5-flash",
+    "3.5-flash-lite",
+  ])
+    await run("gemini", "gemini-" + id);
+  assert.deepEqual(configs, [
+    { thinkingLevel: "MINIMAL" },
+    { thinkingLevel: "MINIMAL" },
+    { thinkingLevel: "LOW" },
+    { thinkingLevel: "LOW" },
+    undefined,
+    undefined,
+  ]);
+});
+
+test("the audio recommendation is available first without inventing entitlements", async (t) => {
+  const ids = [
+    "gemini-4-neon",
+    "gemini-helium",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      models: ids.map((name) => ({
+        name: "models/" + name,
+        supportedGenerationMethods: ["generateContent"],
+      })),
+    }),
+  );
+  assert.deepEqual((await listModels("gemini", key)).slice(0, 2), [
+    "gemini-3.5-flash-lite",
+    "gemini-helium",
+  ]);
+  ids.splice(2, 1);
+  assert.equal((await listModels("gemini", key))[0], "gemini-helium");
 });

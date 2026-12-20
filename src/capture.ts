@@ -5,6 +5,7 @@ import { PhraseGate } from "./phrase.ts";
 import { emptyScore, type Score } from "./score.ts";
 import {
   isolate,
+  partLanes,
   interpretReply,
   type Part,
   type Take,
@@ -12,6 +13,7 @@ import {
   type Phrase,
 } from "./performance.ts";
 import {
+  ModelLimit,
   perform,
   receivesAudio,
   type Provider,
@@ -19,16 +21,29 @@ import {
 } from "./models.ts";
 
 type Prepared = { take: Phrase; audio: string };
+type Version = { current: Score; result: Part; take: Phrase; elapsed?: number };
 type Review = Prepared & {
+  previous?: Version;
   base: Score;
   current: Score;
   provider: Provider;
   elapsed?: number;
   failure?: string;
+  limited?: boolean;
   correction?: string;
   result?: Part;
   skipped?: boolean;
 };
+// Two versions share the same recording. Keep snapshots flat so repeated
+// comparisons never retain a chain of scores or old provider credentials.
+function version({
+  current,
+  result,
+  take,
+  elapsed,
+}: Review): Version | undefined {
+  return result ? { current, result, take, elapsed } : undefined;
+}
 type Packet = { samples: Float32Array; sr: number; to: Target };
 type Actions = {
   prepare: () => Promise<void>;
@@ -165,6 +180,7 @@ export function createCapture(actions: Actions) {
     const chosen = actions.provider();
     if (!chosen || !receivesAudio(chosen)) throw Error(needAudio);
     if (input && chosen !== input.provider) throw Error(modelChanged);
+    const prior = "base" in source ? review() : undefined;
     const current = actions.score();
     const score = "base" in source ? source.base : current;
     const controller = (pending = new AbortController());
@@ -196,7 +212,7 @@ export function createCapture(actions: Actions) {
         correction,
         result: "base" in source ? source.result : undefined,
       };
-      remember(clip);
+      if (!prior) remember(clip);
       const { raw, elapsed } = await submit(
         clip,
         signal,
@@ -231,6 +247,10 @@ export function createCapture(actions: Actions) {
             ? {
                 ...clip,
                 current: actions.score(),
+                previous:
+                  part && prior && prior.current !== actions.score()
+                    ? (version(prior) ?? prior.previous)
+                    : prior?.previous,
                 elapsed,
                 result: part,
                 correction: undefined,
@@ -239,10 +259,20 @@ export function createCapture(actions: Actions) {
         );
       }
     } catch (error) {
-      if (!stale() && clip && clip === review() && error instanceof Error)
+      if (
+        !stale() &&
+        clip &&
+        (prior ?? clip) === review() &&
+        error instanceof Error
+      )
         remember({
           ...clip,
+          previous:
+            prior && !clip.result
+              ? (version(prior) ?? prior.previous)
+              : prior?.previous,
           failure: error.message,
+          limited: error instanceof ModelLimit,
           skipped: !!queue() || active(),
         });
       throw error;
@@ -382,6 +412,25 @@ export function createCapture(actions: Actions) {
     cancel,
     notice,
     review,
+    usePrevious() {
+      const r = review();
+      if (!r?.previous || mode() || working()) return;
+      const { previous } = r;
+      actions.commit(
+        previous.current,
+        partLanes(previous.result),
+        r.provider.model,
+        previous.result,
+      );
+      remember({
+        audio: r.audio,
+        base: r.base,
+        provider: r.provider,
+        ...previous,
+        current: actions.score(),
+        previous: version(r),
+      });
+    },
     feedback(correction: string, target: Target) {
       const clip = review();
       if (clip)
@@ -390,7 +439,13 @@ export function createCapture(actions: Actions) {
     retarget(provider: Provider) {
       const r = review();
       if (r && receivesAudio(provider))
-        remember({ ...r, provider, elapsed: undefined, failure: undefined });
+        remember({
+          ...r,
+          provider,
+          elapsed: undefined,
+          failure: undefined,
+          limited: undefined,
+        });
     },
     discard: () => remember(undefined),
     retry(correction: string, target: Target, shape?: boolean) {

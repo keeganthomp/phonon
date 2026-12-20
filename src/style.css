@@ -517,6 +517,7 @@ aside > button,
   border-radius: 0;
 }
 .choice button + button {
+  flex-shrink: 0;
   width: auto;
   color: var(--dim);
   font-size: 12px;
@@ -950,6 +951,18 @@ aside .begin:hover {
   color: var(--paper);
   width: 100%;
   min-width: 0;
+}
+.picker small.limited {
+  color: var(--red);
+}
+.model-row small {
+  flex-shrink: 0;
+}
+.examples .recover {
+  color: var(--paper);
+}
+.examples .recover svg {
+  width: 14px;
 }
 .model-row span,
 .custom-row small {

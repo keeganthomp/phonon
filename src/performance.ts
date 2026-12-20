@@ -1,3 +1,4 @@
+import { chatAudioModel } from "./catalog.ts";
 import { shapeInstructions, shapedPart, timingReference } from "./shape.ts";
 import {
   adjustRules,
@@ -48,7 +49,8 @@ export function audioCapable(vendor: string, model: string) {
   return vendor === "gemini"
     ? /^gemini-/.test(model)
     : vendor === "openai" &&
-        /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/.test(model);
+        (model === chatAudioModel ||
+          /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/.test(model));
 }
 
 export function validTake(take: Phrase): boolean {

@@ -212,6 +212,42 @@ test("targeted fast takes send after 400 ms of quiet without clipping slower phr
   assert.equal(tail(true, 27), 620);
 });
 
+test("Talk accounts for the last note's duration without splitting a skipped beat", () => {
+  for (const sr of [16000, 44100, 48000, 96000]) {
+    const gate = new PhraseGate(sr, true);
+    const sound = new Float32Array(sr / 50).fill(0.25);
+    const silence = new Float32Array(sound.length);
+    const push = (loud) =>
+      gate.push(loud ? sound : silence, loud ? 0.25 : 0, 96, 40);
+    function play(count, loud) {
+      for (let i = 0; i < count; i++) assert.equal(push(loud), undefined);
+    }
+
+    // 300 ms pulse, short attacks and a held final note.
+    for (let i = 0; i < 7; i++) {
+      play(4, true);
+      play(11, false);
+    }
+    play(15, true);
+    play(19, false);
+    const clip = push(false);
+    assert.equal(clip.length, Math.round(2.49 * sr));
+    assert.equal(clip[Math.round(2.4 * sr) - 1], 0.25);
+
+    // 320 ms pulse, sustained notes and a clipped syllable. The next
+    // attack comes after a missing pulse, with 20 ms of lateness.
+    for (let i = 0; i < 6; i++) {
+      play(13, true);
+      play(3, false);
+    }
+    play(3, true);
+    play(30, false);
+    play(8, true);
+    play(33, false);
+    assert.ok(push(false));
+  }
+});
+
 test("audition held moves and paused timbre changes, keep the clock for future onsets", async () => {
   const { auditionEdit } = await import("../src/schedule.ts");
   const p = demo();

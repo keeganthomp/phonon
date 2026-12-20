@@ -7,8 +7,10 @@ import {
   onCleanup,
 } from "solid-js";
 import { I } from "./Icon";
+import { flashLite, modelName } from "./catalog.ts";
 import {
   connect,
+  lastLimit,
   customEndpoint,
   services,
   receivesAudio,
@@ -289,7 +291,9 @@ export function ModelPicker(props: { studio: Studio }) {
                       const search = filter().trim().toLowerCase();
                       return search
                         ? available.filter((m) =>
-                            m.toLowerCase().includes(search),
+                            (m + " " + modelName(m))
+                              .toLowerCase()
+                              .includes(search),
                           )
                         : available;
                     });
@@ -330,18 +334,32 @@ export function ModelPicker(props: { studio: Studio }) {
                               </p>
                             }
                           >
-                            {(m) => (
-                              <button
-                                class="model-row"
-                                aria-pressed={selected(t, m)}
-                                onClick={() => selectModel({ ...c, model: m })}
-                              >
-                                <span>{m}</span>
-                                <small>
-                                  {audioCapable(t, m) ? "Audio" : "Text"}
-                                </small>
-                              </button>
-                            )}
+                            {(m) => {
+                              const limit = lastLimit(c, m);
+                              return (
+                                <button
+                                  class="model-row"
+                                  title={m}
+                                  aria-pressed={selected(t, m)}
+                                  onClick={() =>
+                                    selectModel({ ...c, model: m })
+                                  }
+                                >
+                                  <span>{modelName(m)}</span>
+                                  <small classList={{ limited: !!limit }}>
+                                    {limit
+                                      ? "Last try · " + limit
+                                      : m === flashLite
+                                        ? audioOnly
+                                          ? "Recommended"
+                                          : "Audio · Recommended"
+                                        : audioCapable(t, m)
+                                          ? "Audio"
+                                          : "Text"}
+                                  </small>
+                                </button>
+                              );
+                            }}
                           </For>
                         </div>
                         <div class="key-label">
