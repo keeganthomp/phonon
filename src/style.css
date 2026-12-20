@@ -201,13 +201,15 @@ canvas {
   pointer-events: none;
 }
 .message span {
-  display: inline-block;
   padding: 6px 13px;
   background: #0b0b0ae6;
   font-size: 13px;
   max-width: 94%;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-inline-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
   overflow: hidden;
   animation: enter 0.3s var(--ease);
 }

@@ -181,3 +181,31 @@ test("changing models does not discard other connections or send a new request",
   ])
     assert.throws(() => customEndpoint(url));
 });
+
+test("only a rejected Gemini grammar can downgrade to JSON within the original deadline", async (t) => {
+  const options = [];
+  let reason = "Request contains too many states in response schema";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    options.push([url, init]);
+    if (JSON.parse(init.body).generationConfig.responseJsonSchema)
+      return Response.json(
+        { error: { status: "INVALID_ARGUMENT", message: reason } },
+        { status: 400 },
+      );
+    return Response.json({
+      candidates: [
+        { finishReason: "STOP", content: { parts: [{ text: '{"bpm":90}' }] } },
+      ],
+    });
+  });
+  assert.equal(await run("gemini", "gemini-helium"), '{"bpm":90}');
+  assert.equal(options.length, 2);
+  assert.equal(options[0][0], options[1][0]);
+  assert.equal(options[0][1].signal, options[1][1].signal);
+  const first = JSON.parse(options[0][1].body);
+  delete first.generationConfig.responseJsonSchema;
+  assert.deepEqual(first, JSON.parse(options[1][1].body));
+  reason = "Unsupported input";
+  await assert.rejects(run("gemini", "gemini-helium"), { status: 400 });
+  assert.equal(options.length, 3);
+});

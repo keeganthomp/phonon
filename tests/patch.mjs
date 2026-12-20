@@ -35,6 +35,24 @@ test("full lane arrays and empty edits remain compatible", () => {
   assert.deepEqual(applyPatch(next, "{}"), next);
 });
 
+test("a lane can contain 128 events including chords and layered drums", () => {
+  const keys = Array.from({ length: 128 }, (_, i) => [
+    Math.floor(i / 4) * 4,
+    [60, 64, 67, 71][i % 4],
+    4,
+  ]);
+  const drums = [
+    [0, 1, 1],
+    [0, 3, 1, 0.6],
+  ];
+  const next = applyPatch(demo(), { tracks: { 0: keys, 3: drums } });
+  assert.deepEqual(next.tracks[0], keys);
+  assert.deepEqual(next.tracks[3], drums);
+  assert.throws(() =>
+    applyPatch(next, { tracks: { 0: [...keys, [127, 72, 1]] } }),
+  );
+});
+
 test("invalid model edits fail atomically with no inherited property writes", () => {
   const score = demo();
   const copy = structuredClone(score);
@@ -47,7 +65,10 @@ test("invalid model edits fail atomically with no inherited property writes", ()
     '{"tracks":{"__proto__":[]}}',
     '{"levels":{"01":1}}',
     '{"levels":{"4":0.4}}',
-    '{"tracks":{"0":[[0,60,2],[0,64,1]]}}',
+    '{"tracks":{"0":[[0,60,2],[0,64,1],[0,60,1,0.5]]}}',
+    '{"tracks":{"3":[[0,1,1],[0,1,1]]}}',
+    '{"tracks":{"0":[[64,60,2],[64.0000001,60,1]]}}',
+    '{"tracks":{"0":[[127.9999999,60,2]]}}',
     '{"tracks":{"3":[[0,60,1]]}}',
     '{"levels":{"1":3},"bpm":120}',
     '{"bpm":"100"}',
@@ -87,4 +108,48 @@ test("new work and legacy sessions start dry, per-track effects require a separa
     { effects: { 0: { other: 1 } } },
   ])
     assert.throws(() => applyPatch(restored, change));
+});
+
+test("only model-requested lanes repeat, preserving chords, groove and accents", () => {
+  const before = demo();
+  const bar = [
+    [0, 1, 1],
+    [0, 3, 0.5, 0.8],
+    [4.25, 2, 1],
+  ];
+  for (const repeat of [16, 32, 64]) {
+    const result = applyPatch(before, { tracks: { 3: bar }, repeat });
+    assert.equal(result.tracks[0], before.tracks[0]);
+    assert.equal(result.tracks[3].length, (128 / repeat) * bar.length);
+    assert.deepEqual(result.tracks[3].slice(0, 3), bar);
+    assert.deepEqual(result.tracks[3].at(-1), [128 - repeat + 4.25, 2, 1]);
+  }
+  assert.deepEqual(applyPatch(before, { tracks: { 3: bar } }).tracks[3], bar);
+  assert.deepEqual(before, demo());
+});
+
+test("bad patterns fail atomically, including collisions after float32 conversion", () => {
+  const score = demo();
+  for (const bad of [
+    { repeat: 16 },
+    { repeat: 0, tracks: { 0: [[0, 60, 1]] } },
+    { repeat: "16", tracks: { 0: [[0, 60, 1]] } },
+    { repeat: 16, tracks: { 0: [[16, 60, 1]] } },
+    { repeat: 16, tracks: { 0: [[15.999999, 60, 1]] } },
+    {
+      repeat: 16,
+      tracks: {
+        0: [
+          [0, 60, 1],
+          [0.000001, 60, 1],
+        ],
+      },
+    },
+    {
+      repeat: 16,
+      tracks: { 0: Array.from({ length: 17 }, (_, i) => [0, 60 + i, 1]) },
+    },
+  ])
+    assert.throws(() => applyPatch(score, bad), /No changes applied/);
+  assert.deepEqual(score, demo());
 });

@@ -16,9 +16,9 @@ Open [localhost:5173](http://localhost:5173). Use headphones to keep playback ou
 
 ## Make music
 
-1. Select **Choose model** or press **⌘K / Ctrl+K**. Choose Gemini or OpenAI, enter your own key, then select **Find models**. **Audio** models accept sound and text. **Text** models accept prompts only.
+1. Tap **Start a house beat** or send a prompt. Selecting a model sends your pending idea and the first music plays automatically. To connect without sending anything, use **Choose model** or **⌘K / Ctrl+K**. Choose Gemini or OpenAI, enter your own key, then select **Find models**. **Audio** models accept sound and text. **Text** models accept prompts only.
 2. Press **Talk**, check the destination, then start the mic. Without an audio model, Talk opens the compatible model list first. Use **Auto** for speech and music, or select Keys, Bass or Drums to constrain the take. Pause between ideas. The arrow beside Talk opens manual recording and audio import.
-3. The model estimates tempo, subdivision, swing and intended pitches from the audio, measurements and existing score. The first performance can set tempo. Later performances fit the project tempo. A performance replaces its target part from bar one, retaining measured accents. Each lane holds up to 128 events. Pitch measurement assumes one voice at a time.
+3. The model estimates tempo, subdivision, swing and intended pitches from the audio, measurements and existing score. The first performance can set tempo. Later performances fit the project tempo. A performance replaces its target part from bar one, retaining measured accents. A lane holds up to 128 events, including chords and simultaneous drum hits. For a repeating loop the model can return a single pattern and its repeat interval. Pitch measurement assumes one voice at a time.
 4. New takes start dry. For a separate edit, try “Add a little reverb to keys” or “Remove the delay from drums”. Reverb, delay and low-pass filtering apply per track. A fresh take resets that track’s effects. Older projects keep notes, levels and tempo but open without the old global delay and tone filter.
 5. Press **/** to type a prompt. All prompts and shortcuts use the selected model. Playback, timeline navigation, undo, redo, project files and WAV export work independently of a provider. Use **Export** for a .phonon project or one loop of 48 kHz mono audio.
 
@@ -31,7 +31,7 @@ Open [localhost:5173](http://localhost:5173). Use headphones to keep playback ou
 
 ## Implementation
 
-- `src/listen.ts` measures the signal in a worker. `src/performance.ts` applies model-selected timing and pitches. `src/patch.ts` validates score and effect commands before playback. A model error leaves the score intact.
+- `src/listen.ts` measures the signal in a worker. `src/performance.ts` applies model-selected timing and pitches. `src/patch.ts` validates score and effect commands before playback. Gemini receives a response schema scoped to the selected target and measured event counts. If Gemini rejects the schema before generation, the studio retries once in JSON mode on the same model within the same deadline. All replies pass local validation before playback. A failed edit leaves the score intact.
 - `engine/` renders 64 preallocated voices in a WebAssembly AudioWorklet. Playback and export use the same per-track processors. `src/schedule.ts` coalesces updates. Three.js and the Canvas fallback share geometry in `src/art.ts`.
 
 | Command | Result |

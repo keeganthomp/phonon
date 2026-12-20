@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measure } from "../src/listen.ts";
+import { interpretReply, validTake } from "../src/performance.ts";
+import { emptyScore } from "../src/score.ts";
 
 function wave(sr, seconds, sample) {
   return Float32Array.from({ length: Math.round(sr * seconds) }, (_, i) =>
@@ -108,6 +110,23 @@ test("utterances are bounded by the eight-bar grid", () => {
   );
   assert.equal(hits.length, 64);
   assert.equal(hits.at(-1)[0], 9450);
+});
+test("a full-loop hum still fits when the last analysis frame crosses bar eight", () => {
+  const sr = 16000,
+    bpm = 145;
+  const samples = wave(sr, 1920 / bpm + 0.19, (t) => sine(220, t));
+  const take = {
+    target: "Hum",
+    durationMs: Math.round((samples.length * 1000) / sr),
+    ...measure(samples, sr, bpm),
+  };
+  assert.ok(validTake(take));
+  const { score } = interpretReply(
+    emptyScore(),
+    take,
+    JSON.stringify({ timing: { bpm, grid: 16 }, keys: [57] }),
+  );
+  assert.equal(score.tracks[0][0][2], 128);
 });
 test("chromatic runs retain semitones", () => {
   let phase = 0;

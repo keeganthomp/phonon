@@ -1,5 +1,11 @@
 import { createSignal } from "solid-js";
-import { applyPatch, instructions, parseReply } from "./patch.ts";
+import {
+  applyPatch,
+  instructions,
+  parseReply,
+  transportCommands,
+  protocolVersion,
+} from "./patch.ts";
 import { audioCapable, type Phrase } from "./performance.ts";
 import type { Score } from "./score.ts";
 
@@ -34,7 +40,10 @@ async function modelRequest(
     credentials: "same-origin",
     redirect: "error",
     cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-Phonon": "1" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Phonon": protocolVersion,
+    },
     body: JSON.stringify(body),
     signal: deadline(signal),
   }).catch(() => {
@@ -120,7 +129,7 @@ export async function agent(score: Score, request: string, c: Provider) {
   if (
     Object.keys(reply).length === 1 &&
     typeof reply.transport === "string" &&
-    /^(play|pause|stop|rewind|undo|redo)$/.test(reply.transport)
+    transportCommands.includes(reply.transport)
   )
     return { transport: reply.transport };
   return applyPatch(score, reply);

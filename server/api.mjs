@@ -1,5 +1,5 @@
 import { complete, listModels } from "./providers.mjs";
-import { instructions } from "../src/patch.ts";
+import { instructions, protocolVersion } from "../src/patch.ts";
 import {
   audioCapable,
   takeInstructions,
@@ -79,11 +79,16 @@ export async function api(request, env) {
   const site = request.headers.get("sec-fetch-site");
   if (
     request.method !== "POST" ||
-    request.headers.get("x-phonon") !== "1" ||
+    !request.headers.has("x-phonon") ||
     !request.headers.get("content-type")?.startsWith("application/json") ||
     (site && site !== "same-origin")
   )
     return failure("Request blocked.", 403);
+  if (request.headers.get("x-phonon") !== protocolVersion)
+    return failure(
+      "Phonon updated. Refresh this tab and reconnect your model.",
+      409,
+    );
   if (!env.PHONON_SESSION_SECRET)
     return failure("Model service is unavailable.", 503);
 
@@ -122,11 +127,12 @@ export async function api(request, env) {
     const { model, take, audio } = data;
     const recording = path === "/api/take";
     if (recording) {
-      if (!validTake(take)) return failure("Invalid performance data.");
+      if (!validTake(take))
+        return failure("Couldn’t read the timing. Record a new phrase.");
       if (typeof model !== "string" || !audioCapable(vendor, model))
         return failure("Audio input does not match the selected model.");
       if (!validAudio(audio, take.durationMs))
-        return failure("Invalid WAV clip.");
+        return failure("Audio arrived incomplete. Record a new phrase.");
     } else {
       if (audio !== undefined)
         return failure("Audio requires a performance request.");
@@ -141,14 +147,14 @@ export async function api(request, env) {
     try {
       score = validate(data.score);
     } catch {
-      return failure("Invalid score.");
+      return failure("Reopen your project or undo the last edit.");
     }
     const raw = recording
       ? await complete(
           vendor,
           key,
           model,
-          takeInstructions,
+          takeInstructions(take),
           { score, take },
           audio,
         )

@@ -68,31 +68,47 @@ export function validate(p: any, previous?: Score): Score {
     p.levels.length !== 4 ||
     !p.levels.every((v: any) => inRange(v, 0, 1.5)) ||
     !Array.isArray(p.tracks) ||
-    p.tracks.length !== 4 ||
-    !p.tracks.every(
-      (t: any, k: number) =>
-        (previous && t === previous.tracks[k]) ||
-        (Array.isArray(t) &&
-          t.length <= 128 &&
-          t.every(
-            (a: any) =>
-              Array.isArray(a) &&
-              (a.length === 3 ||
-                (a.length === 4 &&
-                  Number.isFinite(a[3]) &&
-                  a[3] > 0 &&
-                  a[3] <= 1)) &&
-              Number.isFinite(a[0]) &&
-              a[0] >= 0 &&
-              a[0] < 128 &&
-              Number.isInteger(a[1]) &&
-              inRange(a[1], k === 3 ? 1 : 21, k === 3 ? 3 : 108) &&
-              inRange(a[2], 0.1, 128),
-          ) &&
-          new Set(t.map((n: any) => n[0])).size === t.length),
-    )
+    p.tracks.length !== names.length
   )
-    throw Error("Invalid score. No changes applied.");
+    throw Error("Check the tempo and mixer settings. No changes applied.");
+  for (let i = 0; i < names.length; i++) {
+    const lane = p.tracks[i];
+    if (previous && lane === previous.tracks[i]) continue;
+    const reject = (reason: string): never => {
+      throw Error(`${names[i]} ${reason}. No changes applied.`);
+    };
+    if (!Array.isArray(lane)) reject("needs a list of notes");
+    if (lane.length > 128) reject("exceeds 128 events");
+    const seen = new Set<string>();
+    for (const note of lane) {
+      if (!Array.isArray(note) || (note.length !== 3 && note.length !== 4))
+        reject("has an incomplete note");
+      const [step, pitch, length, velocity] = note;
+      if (
+        !Number.isFinite(step) ||
+        step < 0 ||
+        Math.fround(step) >= 128 ||
+        !inRange(length, 0.1, 128)
+      )
+        reject("has a note outside the loop");
+      if (
+        !Number.isInteger(pitch) ||
+        !inRange(pitch, i === 3 ? 1 : 21, i === 3 ? 3 : 108)
+      )
+        reject(
+          i === 3 ? "has an unknown kit sound" : "has an out-of-range pitch",
+        );
+      if (
+        note.length === 4 &&
+        !(Number.isFinite(velocity) && velocity > 0 && velocity <= 1)
+      )
+        reject("has an out-of-range accent");
+      // Simultaneous voices are valid. Compare at the worklet's precision.
+      const key = `${Math.fround(step)}:${pitch}`;
+      if (seen.has(key)) reject("has a duplicate note");
+      seen.add(key);
+    }
+  }
   return {
     bpm: p.bpm,
     style: p.style,

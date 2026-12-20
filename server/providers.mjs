@@ -1,3 +1,5 @@
+import { responseSchema } from "./schema.mjs";
+
 // Never accept an endpoint from a caller. Credentials belong to one provider.
 const openai = "https://api.openai.com/v1";
 const gemini = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -14,11 +16,15 @@ function checkProvider(provider, key) {
     fail(401, "Enter a valid API key.");
 }
 
-async function request(url, key, body) {
+async function request(
+  url,
+  key,
+  body,
+  signal = AbortSignal.timeout(body ? 25000 : 8000),
+) {
   const headers = url.startsWith(openai + "/")
     ? { Authorization: "Bearer " + key }
     : { "x-goog-api-key": key };
-  const signal = AbortSignal.timeout(body ? 25000 : 8000);
   let response;
   try {
     response = await fetch(url, {
@@ -47,6 +53,19 @@ async function request(url, key, body) {
   if (status === 403) fail(403, "Check the model and API key permissions.");
   if (status === 429)
     fail(429, "Rate or usage limit reached. Check your API quota.");
+  if (status === 400 && body?.generationConfig?.responseJsonSchema) {
+    // Some Gemini versions reject a grammar before generation. Only in that
+    // case retry as JSON, with the same deadline, audio and selected model.
+    const problem = await response.json().catch(() => null);
+    const error = problem?.error;
+    if (
+      error?.status === "INVALID_ARGUMENT" &&
+      /schema|too many states|constraint grammar/i.test(error.message)
+    ) {
+      const { responseJsonSchema, ...generationConfig } = body.generationConfig;
+      return request(url, key, { ...body, generationConfig }, signal);
+    }
+  }
   if (status === 400 || status === 404)
     fail(400, "Request rejected. Check your key or try another model.");
   fail(502, "Model service unavailable. Try again.");
@@ -158,14 +177,19 @@ export async function complete(
         contents: [{ role: "user", parts: inputParts }],
         generationConfig: {
           responseMimeType: "application/json",
+          responseJsonSchema: responseSchema(input),
           maxOutputTokens: maxTokens,
-          ...(model === "gemini-helium" && {
+          ...(/^gemini-helium(?:-|$)/.test(model) && {
             thinkingConfig: { thinkingLevel: "MINIMAL" },
           }),
         },
       },
     );
     const candidate = result?.candidates?.[0];
+    if (candidate?.finishReason === "MAX_TOKENS")
+      fail(502, "The edit was cut short. Try one track at a time.");
+    if (candidate?.finishReason === "MALFORMED_FUNCTION_CALL")
+      fail(502, "Gemini missed the edit. Try a shorter request.");
     if (
       candidate?.finishReason === "STOP" &&
       Array.isArray(candidate.content?.parts)

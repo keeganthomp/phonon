@@ -95,6 +95,28 @@ test("WASM preserves two hits in a step and their accents across blocks and loop
   assert.ok(ratio >= 0.25 && ratio < 0.28);
 });
 
+test("WASM plays every chord tone and drum sharing a worklet boundary", () => {
+  for (const [lane, pitches] of [
+    [0, [60, 64, 67]],
+    [3, [1, 2, 3]],
+  ]) {
+    const render = (notes, block = 128) => {
+      const p = applyPatch(emptyScore(), {
+        bpm: 180,
+        tracks: { [lane]: notes.map((pitch) => [0.25, pitch, 1]) },
+      });
+      return engine(p).render(4096, block, 49152);
+    };
+    const stack = render(pitches);
+    assert.deepEqual(stack, render(pitches, 4096));
+    assert.ok(!stack.subarray(0, 1024).some(Boolean));
+    for (const pitch of pitches) {
+      const without = render(pitches.filter((n) => n !== pitch));
+      assert.ok(stack.some((s, i) => Math.abs(s - without[i]) > 0.01));
+    }
+  }
+});
+
 test("validation and lane reuse preserve expressive notes", () => {
   const score = (n) => validate({ ...demo(), tracks: [[n], [], [], []] });
   const a = score([127.5, 60, 0.75, 0.4]);

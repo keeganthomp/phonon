@@ -134,7 +134,11 @@ export function ModelPicker(props: { studio: Studio }) {
     >
       <div class="tray">
         <h2>
-          {audioOnly ? "Audio model" : "Model"}
+          {audioOnly
+            ? "Audio model"
+            : props.studio.pendingPrompt()
+              ? "Select to send prompt"
+              : "Model"}
           <button aria-label="Close" onClick={close}>
             <I n="close" />
           </button>

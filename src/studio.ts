@@ -28,6 +28,7 @@ export function createStudio() {
     [undo, U] = sig<Score[]>([]),
     [redo, R] = sig<Score[]>([]),
     [busy, wait] = sig(""),
+    [pendingPrompt, setPendingPrompt] = sig(""),
     [audioIntent, setAudioIntent] = sig<"Talk" | "Capture">(),
     [loop, repeat] = sig(true);
   const refs = {} as {
@@ -50,7 +51,8 @@ export function createStudio() {
     clearTimeout(timer);
     timer = window.setTimeout(() => say(""), 3700);
   };
-  function open(dialog: string) {
+  function open(dialog: string, prompt = "") {
+    setPendingPrompt(prompt);
     setAudioIntent(undefined);
     setPopup(dialog);
   }
@@ -65,10 +67,12 @@ export function createStudio() {
   }
   function selectModel(chosen: Provider) {
     const intent = audioIntent();
+    const prompt = pendingPrompt();
     if (intent && !receivesAudio(chosen)) return;
     models.choose(chosen);
     open(intent ?? "");
-    if (!intent && q()) refs.input.focus();
+    if (prompt) void send(prompt, prompt !== q());
+    else if (!intent && q()) refs.input.focus();
   }
   const error = (e: any) => message(e.message || String(e));
   let writeTimer = 0;
@@ -100,11 +104,13 @@ export function createStudio() {
         R([]);
       }
       set(score);
+      const silent = !score.tracks.some((track) => track.length);
+      if (silent) play(false);
       if (action === "audition") {
         started = true;
         play(true);
       }
-      if (action === "load" || action === "audition") jump();
+      if (silent || action === "load" || action === "audition") jump();
       else update(score, playing());
       save();
       const at = performance.now();
@@ -187,12 +193,15 @@ export function createStudio() {
     if (text === "stop") jump();
     message(shouldPlay ? "Playing" : text === "stop" ? "Stopped" : "Paused");
   }
+  const firstMusic = (before: Score, next: Score) =>
+    !before.tracks.some((t) => t.length) && next.tracks.some((t) => t.length);
+
   async function send(s = q(), preset = false) {
     if (!s.trim() || sessionLocked()) return;
     const chosen = provider();
     if (!chosen) {
       if (!preset || !q()) write(s);
-      open("Model");
+      open("Model", s);
       return;
     }
     open("");
@@ -200,14 +209,25 @@ export function createStudio() {
     const before = p();
     try {
       wait(chosen.model + " · Editing…");
+      // Unlock Web Audio in the initiating gesture while the model works.
+      const audio = prepare().then(
+        () => true,
+        () => false,
+      );
       const next = await agent(before, s, chosen);
       if (before !== p() || chosen !== provider())
         throw Error("Project changed. Try again.");
       if ("transport" in next) return await transport(next.transport);
-      apply(next);
-      message(chosen.model + " · " + s);
+      const audition = firstMusic(before, next);
+      const ready = audition && (await audio);
+      apply(next, ready ? "audition" : "edit");
+      message(
+        audition && !ready
+          ? "Music ready. Tap Play to listen."
+          : chosen.model + " · " + s,
+      );
     } catch (e) {
-      if (!preset) write(s);
+      if (!preset || !q()) write(s);
       error(e);
     } finally {
       wait("");
@@ -223,7 +243,10 @@ export function createStudio() {
     },
     provider,
     commit(score, lanes, model) {
-      apply(score, lanes.length ? "audition" : "edit");
+      apply(
+        score,
+        lanes.length || firstMusic(p(), score) ? "audition" : "edit",
+      );
       const summary = lanes
         .map((lane) => {
           const count = score.tracks[lane].length;
@@ -448,6 +471,7 @@ export function createStudio() {
     error,
     capture,
     audioIntent,
+    pendingPrompt,
     requestAudio,
     selectModel,
   };

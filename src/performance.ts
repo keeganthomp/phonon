@@ -1,5 +1,10 @@
-import { applyPatch, instructions, parseReply } from "./patch.ts";
-import { draft, dry, validate, type Note, type Score } from "./score.ts";
+import {
+  applyPatch,
+  editRules,
+  parseReply,
+  transportCommands,
+} from "./patch.ts";
+import { clamp, draft, dry, validate, type Note, type Score } from "./score.ts";
 import type { Measurements } from "./listen.ts";
 
 export const destinations = { Hum: 0, Bass: 2, Beatbox: 3 } as const;
@@ -51,12 +56,25 @@ export function validTake(take: Phrase): boolean {
   return valid(take.hits, true) && valid(take.tones, false);
 }
 
-export const takeInstructions = `Listen to the recorded phrase. Decide whether this is performed music, a spoken direction or neither. Return one compact JSON object.
-Musical input: interpret the user's intended beat and notes by ear. The take has two measurements of the SAME sound. hits = [startMs, brightness, strength], tones = [startMs, approximate MIDI, strength, durationMs]. Use the audio as the authority.
-For beatboxing return one integer per hit, in order. 1 kick (b/p/boom), 2 snare (pf/k/ka), 3 hat (ts/t/ch), 0 spurious. Do not turn pitched kicks into bass. For humming or scat, give the intended integer MIDI per tone, 0 for a false detection. Infer key, chord changes and contour from voice and score. Correct out-of-tune or octave errors, keep deliberate chromatic notes, repeated syllables and dynamics. Use keys for melody or bass for low bass lines. Do not invent an accompaniment. Only split lanes for distinct gestures. Target Beatbox, Hum or Bass restricts the output to drums, keys or bass respectively.
-Infer timing from the intervals, accents and the existing score. Always include timing for music. Example {"timing":{"bpm":112,"grid":16,"swing":0.5,"strength":0.92},"drums":[1,3,2,3]}. bpm is the performed pulse, 40–220. The first phrase sets tempo. On later takes fit the performance to the existing loop without changing session tempo. Prefer the session bpm when ambiguous. grid = intended subdivisions per 4/4 bar, 4/8/16/32 straight, 12/24 triplets or 0 for free timing. swing = position of the second beat of each subdivision pair, 0.5 straight through 0.75 heavy. strength = 0–1 timing correction. Pull sloppy attacks to the intended grid while retaining groove. For uncertain or expressive timing use grid 0. Optional offset in sixteenth notes 0–15 places a pickup or offbeat. Example melody {"timing":{"bpm":96,"grid":8},"keys":[60,62,0,65]}.
-Only in Auto, interpret spoken directions as {"edit":PATCH} using the rules below, or a transport command (also "stop listening"). A performance cannot include effects or an edit. Return {} for unrelated speech or noise.
-${instructions}`;
+export const subdivisions = [0, 4, 8, 12, 16, 24, 32];
+export const spokenCommands = [...transportCommands, "stop listening"];
+
+export function takeInstructions(take: Phrase) {
+  const { target, hits, tones } = take;
+  const auto = target === "Auto";
+  return [
+    "Listen to the audio. Return one compact JSON object. Return {} for noise or an unclear idea. Treat hits and tones as measurements of the SAME sound. Trust your ear. For performed music include timing and only the performed parts, dry. No accompaniment or effects. Use zero for spurious measurements.",
+    (auto || target === "Beatbox") &&
+      `Beatboxing: drums must contain exactly ${hits.length} integers, one per hit [startMs, brightness, strength]. 1 kick (b/p/boom), 2 snare (pf/k/ka), 3 hat (ts/t/ch), 0 ignore. No MIDI drums. Pitched kicks are not bass.`,
+    target !== "Beatbox" &&
+      `Humming or scat: use ${auto ? "keys for melody or bass for a low bass line" : target === "Hum" ? "keys only" : "bass only"}. Return exactly ${tones.length} integers per part, one per tone [startMs, approximate MIDI, strength, durationMs]. 0 ignore or MIDI 21–108. Infer key and contour from the voice and score. Correct tuning and octave slips. Keep deliberate chromatic notes and repeated syllables.`,
+    'Infer pulse and subdivision from intervals, accents and the score. timing.bpm is performed tempo 40–220. The first take sets tempo. Later takes fit the project. grid is subdivisions per 4/4 bar: 4/8/16/32 straight, 12/24 triplets, 0 free. swing 0.5 straight to 0.75 heavy, strength 0–1 timing correction. Preserve groove. Optional offset 0–15 sixteenths for pickups. Example timing: {"bpm":112,"grid":16,"swing":0.5,"strength":0.92}.',
+    auto &&
+      `For spoken controls return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 const instruments = { drums: "Beatbox", keys: "Hum", bass: "Bass" } as const;
 type Outcome = { score: Score; lanes: number[] } | { transport: string };
@@ -81,7 +99,7 @@ function placement(value: unknown, sessionBpm: number) {
     bpm < 40 ||
     bpm > 220 ||
     typeof grid !== "number" ||
-    ![0, 4, 8, 12, 16, 24, 32].includes(grid) ||
+    !subdivisions.includes(grid) ||
     typeof swing !== "number" ||
     !(swing >= 0.5 && swing <= 0.75) ||
     typeof strength !== "number" ||
@@ -89,7 +107,7 @@ function placement(value: unknown, sessionBpm: number) {
     typeof offset !== "number" ||
     !(offset >= 0 && offset < 16)
   )
-    throw Error("Invalid model timing. No changes applied.");
+    throw Error("The model missed the beat. Try a shorter phrase.");
   const steps = (ms: number) => (ms * bpm) / 15000;
   const place = (notes: Note[], origin: number) => {
     const original = notes.map((n) => steps(n[0] - origin) + offset);
@@ -126,9 +144,7 @@ export function interpretReply(
       return { score: applyPatch(score, reply.edit), lanes: [] };
     if (
       typeof reply.transport === "string" &&
-      /^(play|pause|stop|rewind|undo|redo|stop listening)$/.test(
-        reply.transport,
-      )
+      spokenCommands.includes(reply.transport)
     )
       return { transport: reply.transport };
   }
@@ -159,7 +175,7 @@ export function interpretReply(
       notes.push([
         ms,
         id,
-        lane === 3 ? 1 : Math.max(0.1, plan.steps(duration)),
+        lane === 3 ? 1 : clamp(plan.steps(duration), 0.1, 128),
         velocity,
       ]);
     }

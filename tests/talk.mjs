@@ -148,3 +148,20 @@ test("live worklet stress with 10,000 rendered blocks, independent lane changes,
     overBudget: times.filter((t) => t >= 128 / 48).length,
   });
 });
+
+test("targeted fast takes send after 400 ms of quiet without clipping slower phrases", () => {
+  function tail(focused, gap) {
+    const gate = new PhraseGate(48000, true);
+    const block = new Float32Array(960);
+    const push = (rms) => gate.push(block, rms, 96, 96, focused);
+    for (let i = 0; i < 4; i++) {
+      if (i) for (let k = 0; k < gap; k++) assert.equal(push(0), undefined);
+      for (let j = 0; j < 4; j++) assert.equal(push(0.2), undefined);
+    }
+    for (let i = 1; i <= 45; i++) if (push(0)) return i * 20;
+    assert.fail("No phrase");
+  }
+  assert.equal(tail(true, 8), 400);
+  assert.equal(tail(false, 8), 620);
+  assert.equal(tail(true, 27), 620);
+});

@@ -4,6 +4,7 @@ import { api } from "../server/api.mjs";
 import { agent, connect, perform } from "../src/models.ts";
 import { audioClip } from "../src/wave.ts";
 import { interpretReply, takeInstructions } from "../src/performance.ts";
+import { protocolVersion } from "../src/patch.ts";
 import { demo } from "./fixture.js";
 
 const key = "test-only-provider-key";
@@ -182,7 +183,7 @@ test("each route enforces its byte cap without a declared size", async () => {
       method: "POST",
       headers: {
         "oai-authenticated-user-id": "owner",
-        "x-phonon": "1",
+        "x-phonon": protocolVersion,
         "content-type": "application/json",
       },
       body: " ".repeat(limit - 1) + "é",
@@ -227,7 +228,10 @@ for (const vendor of Object.keys(ids))
       const text = (data.input?.[0].content ?? data.contents[0].parts)[0].text;
       assert.deepEqual(JSON.parse(text), { score, take });
       if (vendor === "gemini") {
-        assert.equal(data.systemInstruction.parts[0].text, takeInstructions);
+        assert.equal(
+          data.systemInstruction.parts[0].text,
+          takeInstructions(take),
+        );
         assert.deepEqual(data.contents, [
           {
             role: "user",
@@ -241,7 +245,7 @@ for (const vendor of Object.keys(ids))
           thinkingLevel: "MINIMAL",
         });
       } else {
-        assert.equal(data.instructions, takeInstructions);
+        assert.equal(data.instructions, takeInstructions(take));
         assert.equal(data.store, false);
         assert.deepEqual(data.input, [
           {
@@ -274,7 +278,10 @@ test("malformed, missing, unwanted or mismatched audio never reaches a model", a
     (
       await fetch("/api/take", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Phonon": "1" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Phonon": protocolVersion,
+        },
         body: JSON.stringify({ ...payload, ...change }),
       })
     ).status;
@@ -293,4 +300,102 @@ test("malformed, missing, unwanted or mismatched audio never reaches a model", a
   state.user = "visitor";
   assert.equal(await send({}), 401);
   assert.equal(state.upstream.length, 1);
+});
+
+test("outdated tabs get a refresh instruction before credentials or music leave the studio", async (t) => {
+  const state = studio(t);
+  for (const path of ["models", "edit", "take"]) {
+    const response = await fetch("/api/" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Phonon": "1" },
+      body: JSON.stringify({
+        vendor: "gemini",
+        score: { wet: 0.3, bright: 0.6 },
+      }),
+    });
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /Refresh/);
+  }
+  assert.equal(state.upstream.length, 0);
+});
+
+test("Helium edits go from prompt through the session to a playable layered loop in one generation", async (t) => {
+  const { emptyScore } = await import("../src/score.ts");
+  const pattern = {
+    tracks: {
+      3: [
+        [0, 1, 1],
+        [0, 3, 1],
+        [4, 2, 1],
+      ],
+    },
+    repeat: 16,
+  };
+  const state = studio(t, JSON.stringify(pattern));
+  const result = await agent(
+    emptyScore(),
+    "Start a house beat",
+    await select("gemini"),
+  );
+  assert.equal(state.upstream.length, 2);
+  const { generationConfig } = JSON.parse(state.upstream[1].options.body);
+  const { anyOf } = generationConfig.responseJsonSchema;
+  assert.ok(!anyOf.some((schema) => schema.properties.effects));
+  const tracks = anyOf[0].properties.tracks;
+  assert.equal(tracks.additionalProperties, false);
+  assert.deepEqual(tracks.properties[3].items.prefixItems[1].enum, [1, 2, 3]);
+  assert.equal(tracks.properties[0].items.prefixItems[1].minimum, 21);
+  assert.equal(result.tracks[3].length, 24);
+  assert.deepEqual(result.tracks[3].slice(-3), [
+    [112, 1, 1],
+    [112, 3, 1],
+    [116, 2, 1],
+  ]);
+  assert.deepEqual(result.effects, emptyScore().effects);
+});
+
+test("Helium receives a target-specific grammar matching the measured phrase", async (t) => {
+  const raw = '{"timing":{"bpm":100,"grid":8},"drums":[1,3,2,3]}';
+  const state = studio(t, raw);
+  const p = await select("gemini");
+  const phrase = {
+    ...take,
+    target: "Beatbox",
+    hits: [30, 255, 540, 790].map((ms) => [ms, 1, 0.8]),
+  };
+  const before = demo();
+  const result = interpretReply(
+    before,
+    phrase,
+    await perform(before, phrase, p, clip),
+  );
+  const config = () => JSON.parse(state.upstream.at(-1).options.body);
+  const { systemInstruction, generationConfig } = config();
+  assert.ok(!systemInstruction.parts[0].text.includes("transport"));
+  const { anyOf } = generationConfig.responseJsonSchema;
+  const { timing, drums } = anyOf[0].properties;
+  assert.deepEqual(timing.required, ["bpm", "grid"]);
+  assert.deepEqual(drums.items.enum, [0, 1, 2, 3]);
+  assert.equal(drums.minItems, 4);
+  assert.equal(drums.maxItems, 4);
+  assert.ok(
+    anyOf.every((s) =>
+      Object.keys(s.properties).every((k) => ["timing", "drums"].includes(k)),
+    ),
+  );
+  assert.deepEqual(result.lanes, [3]);
+  assert.deepEqual(
+    result.score.tracks[3].map((n) => n[1]),
+    [1, 3, 2, 3],
+  );
+  await perform(before, { ...phrase, target: "Auto" }, p, clip);
+  const commands = config().generationConfig.responseJsonSchema.anyOf;
+  assert.ok(
+    commands.some((s) =>
+      s.properties.transport?.enum.includes("stop listening"),
+    ),
+  );
+  assert.ok(commands.some((s) => s.properties.edit));
+  assert.equal(commands[0].properties.keys.minItems, 1);
+  assert.equal(commands[0].properties.drums.maxItems, 4);
 });

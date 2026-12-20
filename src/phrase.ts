@@ -18,7 +18,13 @@ export class PhraseGate {
   get active() {
     return this.size > 0;
   }
-  push(block: Float32Array, rms: number, bpm: number, windowBpm = bpm) {
+  push(
+    block: Float32Array,
+    rms: number,
+    bpm: number,
+    windowBpm = bpm,
+    focused = false,
+  ) {
     const audible =
       rms >
       Math.max(
@@ -47,17 +53,23 @@ export class PhraseGate {
       this.voiced += block.length;
     } else this.quiet += block.length;
     if (this.size >= (1920 / windowBpm + 0.19) * this.sr) return this.finish();
-    if (this.automatic && this.quiet >= Math.round(this.tail(bpm) * this.sr))
+    if (
+      this.automatic &&
+      this.quiet >= Math.round(this.tail(bpm, focused) * this.sr)
+    )
       return this.finish();
   }
-  private tail(bpm: number) {
+  private tail(bpm: number, focused: boolean) {
     // Leave a breath for spoken edits and up to a beat for sparse rhythms.
     // Once a cadence emerges, use its longest rest with timing slack.
     const steady =
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
     const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
-    return Math.min(0.85, Math.max(0.62, wait));
+    // A targeted take has no spoken commands. Finish a clear, fast cadence
+    // sooner, while leaving the same headroom for slow phrases and speech.
+    const minimum = focused && this.gaps >= 3 ? 0.4 : 0.62;
+    return Math.min(0.85, Math.max(minimum, wait));
   }
   finish() {
     const length =
