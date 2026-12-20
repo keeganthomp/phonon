@@ -25,6 +25,8 @@ const drumIds = kit.map((_, i) => i + 1);
 const tempo = range(40, 220);
 const amount = range(0, 1);
 const midi = range(21, 108, "integer");
+const drum = choice(drumIds);
+const anyPitch = { anyOf: [drum, midi] };
 
 // Bound each note, not the outer array. Enumerating 128 copies of a nested
 // tuple in the decoding grammar can exceed the provider's complexity limit.
@@ -53,7 +55,7 @@ const edit = object(
     synth,
     tracks: object({
       ...Object.fromEntries(pitchedLanes.map((i) => [i, lane(midi)])),
-      3: lane(choice(drumIds)),
+      3: lane(drum),
     }),
     repeat: choice(periods),
   },
@@ -74,6 +76,32 @@ const timing = object(
 );
 const sound = object({ delay: amount, reverb: amount, filter: amount });
 
+function adjustment(score, active) {
+  const pitched = active.some((i) => i !== 3);
+  const pitch = !active.includes(3) ? midi : pitched ? anyPitch : drum;
+  const last = Math.max(...score.tracks.map((t) => t.length));
+  const adjust = object(
+    {
+      lane: choice(active),
+      notes: {
+        type: "array",
+        items: range(1, last, "integer"),
+        minItems: 1,
+      },
+      match: pitch,
+      pitch,
+      shift: range(-128, 128),
+      gain: range(0.01, 4),
+      ...(pitched && {
+        transpose: range(-87, 87, "integer"),
+        stretch: range(0.01, 128),
+      }),
+    },
+    "lane",
+  );
+  return object({ adjust }, "adjust");
+}
+
 function changes(score) {
   const lanes = {};
   score?.tracks.forEach((track, i) => {
@@ -87,9 +115,14 @@ function changes(score) {
       ...(lanes[4] && { synth }),
     }),
   ];
-  if (Object.keys(lanes).length)
-    options.push(object({ effects: object(lanes) }, "effects"));
   const from = pitchedLanes.filter((i) => lanes[i]);
+  const active = Object.keys(lanes).map(Number);
+  if (active.length) {
+    options.push(
+      object({ effects: object(lanes) }, "effects"),
+      adjustment(score, active),
+    );
+  }
   const to = pitchedLanes.filter((i) => !lanes[i]);
   // Only expose moves that cannot overwrite a part. Keep them separate
   // from arrangement edits so changing an instrument cannot change notes.
@@ -118,7 +151,7 @@ function transport(commands) {
 
 // Every label refers to a measured event, including rests (label zero).
 // A targeted recording cannot issue commands or touch another track.
-export function responseSchema({ score, take }) {
+export function responseSchema({ score, take, previous }) {
   if (!take)
     return { anyOf: [...changes(score), transport(transportCommands)] };
   const { target, hits, tones } = take;
@@ -163,11 +196,7 @@ export function responseSchema({ score, take }) {
       prefixItems: [
         choice(auto ? Object.values(destinations) : [destinations[target]]),
         range(0, take.durationMs - 1, "integer"),
-        auto
-          ? { anyOf: [choice(drumIds), midi] }
-          : target === "Beatbox"
-            ? choice(drumIds)
-            : midi,
+        auto ? anyPitch : target === "Beatbox" ? drum : midi,
         range(1, take.durationMs, "integer"),
         range(0.01, 1),
       ],
@@ -179,7 +208,14 @@ export function responseSchema({ score, take }) {
     object(music, "timing", ...(starts.length > 1 ? ["startMs"] : [])),
     object({}),
   ];
-  if (auto)
+  if (previous) {
+    const lanes = previous.tracks.flatMap((t, i) => (t.length ? [i] : []));
+    if (
+      lanes.length &&
+      (auto || (lanes.length === 1 && lanes[0] === destinations[target]))
+    )
+      anyOf.push(adjustment(previous, lanes));
+  } else if (auto)
     anyOf.push(
       object({ edit: { anyOf: changes(score) } }, "edit"),
       transport(spokenCommands),

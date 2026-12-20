@@ -1,4 +1,5 @@
 import {
+  type Note,
   type Score,
   dry,
   validate,
@@ -12,7 +13,7 @@ import {
 } from "./score.ts";
 
 // Increment when an older tab cannot safely apply a new score or reply.
-export const protocolVersion = "4";
+export const protocolVersion = "5";
 export const periods = [16, 32, 64];
 export const transportCommands = [
   "play",
@@ -26,12 +27,13 @@ export const transportCommands = [
 const indexed = (values: string[], start = 0) =>
   values.map((name, i) => `${i + start} ${name}`).join(", ");
 export const drumMap = indexed(kit, 1);
-export const editRules = `Change only requested fields. bpm 40–220. levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
-Choose the instrument by intent. Keys style: 0 piano, 1 synth keys, 2 bells. Use track 4 for synth melodies, leads, plucks or brass. Its independent synth setting is ${indexed(synthNames)}. For a new layer, keep existing parts.
-Optional focus is the last active track. Resolve "that" to focus unless the user names another part. To change a pitched part's instrument, keep every note. For "make that a pluck" on Synth send {"synth":1}. With focus 0 and empty Synth send {"move":[0,4],"synth":1}. move:[from,to] transfers a pitched lane to an empty pitched lane, clearing the source. Combine move only with synth or style. Never regenerate notes for a sound change or overwrite an occupied destination. Clear a lane only on an explicit move or removal.
-Replace only changed lanes with [start,pitch,length,velocity] events in sixteenth notes. 4/4, 16 steps per bar. For the first music set bars to the musical loop length (1–8, usually 1 or 2). Keep later parts locked to the existing loop unless asked to extend it. Start 0 to under bars*16, length 0.1–128, optional velocity above 0 to 1. Keep fractional starts and accents. Integer MIDI 21–108 for pitched tracks. Drums use ONLY ${drumMap}. Chords and different drum sounds can share a start. No duplicate pitch at the same start. [] clears a lane.
-For a loop, write the shortest pattern ONCE and set repeat to its length in steps (16, 32 or 64). This tiles changed tracks through the active loop. At most 128 events per lane after repeating. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}. Omit repeat for a one-off phrase.
-New music is dry. Only for an explicit follow-up effect request on existing tracks, send a separate effects-only edit like {"effects":{"0":{"reverb":0.18}}}. delay, reverb and filter (low-pass amount) are each 0–1. Zero bypasses. Never infer effects from mood or genre.`;
+export const adjustRules = `For precise edits use only {"adjust":{"lane":0,"notes":[3],"transpose":-1}} (third note down a semitone). Select notes by 1-based time order (ties in listed order) OR match every occurrence of a pitch/drum ID. Set pitch to a new ID, shift by signed steps, multiply velocity by gain. Pitched only: transpose by semitones instead of pitch, stretch multiplies length. Example {"adjust":{"lane":3,"match":2,"shift":0.1,"gain":0.8}}.`;
+export const editRules = `Change only requested fields. bpm 40–220, levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
+Keys style: 0 piano, 1 synth keys, 2 bells. Track 4 synth: ${indexed(synthNames)}. "That" means focus unless named. To change sound keep all notes: "make that a pluck" on Synth → {"synth":1}, on Keys → {"move":[0,4],"synth":1}. move:[from,to] transfers between pitched tracks only to an empty destination, combinable only with synth or style. Keep unrelated layers. Clear only by explicit removal ([]) or move.
+${adjustRules}
+New patterns: replace only changed tracks with [start,pitch,length,velocity] in sixteenth steps (16 per bar). First loop sets bars 1–8. Keep later parts locked unless asked. 0≤start<bars*16, length 0.1–128, optional velocity >0 to 1. Preserve fractional starts and accents. Integer MIDI 21–108 or drums: ${drumMap}. Allow chords, no duplicate pitch at same start.
+For loops write shortest pattern once and repeat by step count 16, 32 or 64. Max 128 events per lane after tiling. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}.
+Start dry. Only for explicit follow-up effects on existing parts use a separate edit e.g. {"effects":{"0":{"reverb":0.18}}}. delay, reverb and filter (low-pass) 0–1, zero bypasses.`;
 
 export const instructions = `Return one compact JSON object. No extra parts or decoration. Use {} if unclear. For playback return {"transport":"play"} with ${transportCommands.join(", ")}. For a musical change return the edit itself.
 ${editRules}`;
@@ -104,8 +106,67 @@ export function arrange(before: Score, result: Score, period?: number) {
   return validate(result, before);
 }
 
+const byTime = (a: Note, b: Note) => a[0] - b[0];
+function adjust(score: Score, change: unknown) {
+  if (!isMap(change)) invalid();
+  const { lane, notes, match, ...changes } = change;
+  const controls = ["pitch", "transpose", "shift", "stretch", "gain"];
+  const edits = Object.entries(changes);
+  if (
+    typeof lane !== "number" ||
+    !Number.isInteger(lane) ||
+    !score.tracks[lane]?.length ||
+    (notes === undefined) === (match === undefined) ||
+    !edits.length ||
+    edits.some(([k, v]) => !controls.includes(k) || !Number.isFinite(v))
+  )
+    invalid();
+  const params = changes as Partial<Record<string, number>>;
+  const { pitch, transpose, shift, stretch, gain } = params;
+  if (
+    (transpose !== undefined &&
+      (!Number.isInteger(transpose) || pitch !== undefined)) ||
+    (lane === 3 && (transpose !== undefined || stretch !== undefined)) ||
+    (gain !== undefined && (gain < 0.01 || gain > 4)) ||
+    (stretch !== undefined && (stretch < 0.01 || stretch > 128))
+  )
+    invalid();
+  // Resolve every selector before shifting events past one another.
+  const events = score.tracks[lane].toSorted(byTime);
+  const selected =
+    match === undefined
+      ? notes
+      : events.flatMap((n, i) => (n[1] === match ? [i + 1] : []));
+  if (
+    !Array.isArray(selected) ||
+    !selected.length ||
+    selected.length > events.length ||
+    new Set(selected).size !== selected.length ||
+    selected.some((i) => !Number.isInteger(i) || i < 1 || i > events.length)
+  )
+    throw Error(
+      `Check the note selection on ${names[lane]}. No changes applied.`,
+    );
+  for (const i of selected) {
+    const note: Note = [...events[i - 1]];
+    if (pitch !== undefined) note[1] = pitch;
+    if (transpose !== undefined) note[1] += transpose;
+    if (shift !== undefined) note[0] += shift;
+    if (stretch !== undefined) note[2] *= stretch;
+    if (gain !== undefined) note[3] = Math.min(1, (note[3] ?? 1) * gain);
+    events[i - 1] = note;
+  }
+  const tracks = score.tracks.slice();
+  tracks[lane] = shift ? events.sort(byTime) : events;
+  return validate({ ...score, tracks }, score);
+}
+
 export function applyPatch(score: Score, raw: unknown): Score {
   const patch = parseReply(raw);
+  if (Object.hasOwn(patch, "adjust")) {
+    if (Object.keys(patch).length !== 1) invalid();
+    return adjust(score, patch.adjust);
+  }
   if (Object.hasOwn(patch, "effects")) {
     if (Object.keys(patch).length !== 1 || !isMap(patch.effects)) invalid();
     const effects = score.effects.slice();

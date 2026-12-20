@@ -7,7 +7,11 @@ export class PhraseGate {
   private quiet = 0;
   private gaps = 0;
   private longestGap = 0;
-  private floor = 0.0015;
+  private onset = 0;
+  private shortest = Infinity;
+  private longest = 0;
+  // Start conservatively, then let a quiet room admit much softer humming.
+  private floor = 0.0025;
   private voiced = 0;
   private readonly sr: number;
   private readonly automatic: boolean;
@@ -28,7 +32,7 @@ export class PhraseGate {
     const audible =
       rms >
       Math.max(
-        this.active ? 0.004 : 0.008,
+        this.active ? 0.0025 : 0.004,
         this.floor * (this.active ? 1.8 : 3.2),
       );
     if (this.automatic && !this.active && !audible) {
@@ -45,8 +49,13 @@ export class PhraseGate {
     this.blocks.push(block);
     this.size += block.length;
     if (audible) {
+      if (!this.voiced) this.onset = this.size;
       if (this.quiet >= 0.04 * this.sr) {
         this.gaps++;
+        const interval = (this.size - this.onset) / this.sr;
+        this.onset = this.size;
+        this.shortest = Math.min(this.shortest, interval);
+        this.longest = Math.max(this.longest, interval);
         this.longestGap = Math.max(this.longestGap, this.quiet / this.sr);
       }
       this.quiet = 0;
@@ -66,9 +75,15 @@ export class PhraseGate {
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
     const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
-    // A targeted take has no spoken commands. Finish a clear, fast cadence
-    // sooner, while leaving the same headroom for slow phrases and speech.
-    const minimum = focused && this.gaps >= 3 ? 0.4 : 0.62;
+    // After six evenly spaced attacks, leave room for a skipped hit and
+    // a little lateness. Keep the full speech tail for irregular phrases.
+    let minimum = 0.62;
+    if (focused && this.gaps >= 3) minimum = 0.4;
+    else if (this.gaps >= 5 && this.longest - this.shortest <= 0.045)
+      minimum = Math.min(
+        minimum,
+        Math.max(0.4, this.longest + this.longestGap + 0.06),
+      );
     return Math.min(0.85, Math.max(minimum, wait));
   }
   finish() {
@@ -94,5 +109,7 @@ export class PhraseGate {
     this.pre = [];
     this.blocks = [];
     this.size = this.voiced = this.quiet = this.gaps = this.longestGap = 0;
+    this.shortest = Infinity;
+    this.longest = this.onset = 0;
   }
 }

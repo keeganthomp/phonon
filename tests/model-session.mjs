@@ -546,3 +546,61 @@ test("a follow-up can move the focused part without rewriting its notes or chang
   assert.deepEqual(result.tracks[0], []);
   assert.deepEqual(result.tracks.slice(1, 4), p.tracks.slice(1, 4));
 });
+
+test("a retry sends only the previous isolated performance and can correct a specific note", async (t) => {
+  const raw = '{"adjust":{"lane":0,"notes":[1],"transpose":-1}}';
+  const state = studio(t, raw);
+  const p = await select("gemini");
+  const base = demo();
+  const previous = {
+    ...base,
+    bars: 1,
+    tracks: [[[0, 57, 3, 0.8]], [], [], [], []],
+  };
+  const answer = await perform(base, take, p, clip, {
+    correction: "one semitone lower",
+    previous,
+  });
+  const body = JSON.parse(state.upstream.at(-1).options.body);
+  const context = JSON.parse(body.contents[0].parts[0].text);
+  assert.deepEqual(context.previous.tracks, previous.tracks);
+  assert.ok(!context.previous.effects);
+  const choices = body.generationConfig.responseJsonSchema.anyOf;
+  assert.ok(
+    choices.every((s) => !s.properties.transport && !s.properties.edit),
+  );
+  assert.deepEqual(
+    choices.find((s) => s.properties.adjust).properties.adjust.properties.lane
+      .enum,
+    [0],
+  );
+  const next = interpretReply(base, take, answer, previous);
+  assert.deepEqual(next.score.tracks[0][0], [0, 56, 3, 0.8]);
+  assert.equal(next.score.tracks[3], base.tracks[3]);
+  assert.equal(state.upstream.length, 2);
+});
+
+for (const vendor of Object.keys(ids))
+  test(
+    vendor +
+      " first take omits default BPM and loop length and supplies timing evidence",
+    async (t) => {
+      const state = studio(t, labels);
+      const { emptyScore } = await import("../src/score.ts");
+      const before = emptyScore();
+      const p = await select(vendor);
+      const phrase = {
+        ...take,
+        target: "Auto",
+        hits: [0, 249, 501, 750].map((at) => [at, 0.7, 1]),
+      };
+      await perform(before, phrase, p, clip);
+      const body = JSON.parse(state.upstream.at(-1).options.body);
+      const parts = body.input?.[0].content ?? body.contents[0].parts;
+      const context = JSON.parse(parts[0].text);
+      assert.ok(!("bpm" in context.score));
+      assert.ok(!("bars" in context.score));
+      assert.match(parts.at(-1).text, /120 BPM at grid 8/);
+      assert.deepEqual(before, emptyScore());
+    },
+  );

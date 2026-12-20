@@ -1,0 +1,164 @@
+import { createSignal, For, onCleanup, Show } from "solid-js";
+import { renderWave } from "./audio";
+import { I } from "./Icon";
+import { colors } from "./palette";
+import { trackName, noteName } from "./score.ts";
+import type { Studio } from "./studio";
+import { Targets } from "./Targets";
+
+export function Review(props: { studio: Studio }) {
+  const { capture, open, playing, toggle, requestAudio } = props.studio;
+  const clip = capture.review()!;
+  const part = clip.result;
+  const lanes =
+    part?.tracks.flatMap((notes, i) => (notes.length ? [i] : [])) ?? [];
+  const [target, choose] = createSignal(clip.take.target);
+  const [result, setResult] = createSignal("");
+  const [active, select] = createSignal("");
+  const [error, report] = createSignal("");
+  const original = "data:audio/wav;base64," + clip.audio;
+  const audio = new Audio();
+  let feedback!: HTMLInputElement;
+  let closed = false;
+  audio.onended = () => select("");
+  if (part) {
+    renderWave(part)
+      .then((blob) => {
+        if (!closed) setResult(URL.createObjectURL(blob));
+      })
+      .catch(() => report("Couldn’t render this preview."));
+  }
+  onCleanup(() => {
+    closed = true;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    if (result()) URL.revokeObjectURL(result());
+  });
+  async function preview(url: string) {
+    audio.pause();
+    if (active() === url) return select("");
+    select(url);
+    if (playing()) await toggle();
+    if (closed || active() !== url) return;
+    try {
+      audio.src = url;
+      await audio.play();
+    } catch {
+      if (!closed && active() === url) {
+        select("");
+        report("Can’t play this preview.");
+      }
+    }
+  }
+  const drums = () =>
+    target() === "Beatbox" || (target() === "Auto" && lanes[0] === 3);
+  return (
+    <>
+      <button
+        onclick={() => preview(original)}
+        class="preview"
+        aria-pressed={active() === original}
+      >
+        <I n="mic" />
+        {active() === original ? "Stop original" : "Hear original"}
+        <small>{(clip.take.durationMs / 1000).toFixed(1)} s</small>
+      </button>
+      <Show when={part}>
+        {(score) => (
+          <>
+            <button
+              onclick={() => preview(result())}
+              class="preview"
+              disabled={!result()}
+              aria-pressed={!!result() && active() === result()}
+            >
+              <I n="listen" />
+              {result() && active() === result()
+                ? "Stop result"
+                : "Hear result"}
+              <small>
+                {Number(score().bpm.toFixed(1))} BPM · {score().bars}{" "}
+                {score().bars === 1 ? "bar" : "bars"}
+              </small>
+            </button>
+            <For each={lanes}>
+              {(i) => {
+                const notes = score().tracks[i];
+                return (
+                  <div class="heard">
+                    <span style={{ color: colors[i] }}>
+                      {trackName(score(), i)}
+                    </span>
+                    {notes
+                      .slice(0, 8)
+                      .map(([, pitch]) => noteName(i, pitch))
+                      .join(" · ")}
+                    {notes.length > 8 && " …"}
+                  </div>
+                );
+              }}
+            </For>
+          </>
+        )}
+      </Show>
+      <Show when={error()}>
+        <p role="alert">{error()}</p>
+      </Show>
+      <Show when={clip.failure}>
+        <p role="alert">
+          {clip.failure} Your take is still here.
+          {clip.skipped && " The next phrase wasn’t sent."}
+        </p>
+      </Show>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const correction = feedback.value;
+          open("");
+          capture.retry(correction, target());
+        }}
+      >
+        <label for="feedback">
+          {clip.failure ? "Add a note (optional)" : "What should change?"}
+        </label>
+        <input
+          id="feedback"
+          ref={feedback}
+          value={clip.correction ?? ""}
+          maxlength="500"
+          placeholder={
+            drums() ? "The second hit was a snare" : "Hold the last note longer"
+          }
+        />
+        <div class="examples targets" role="group" aria-label="Track for retry">
+          <Targets selected={target()} choose={choose} />
+        </div>
+        <p>
+          Send the take, score, prior result and feedback to{" "}
+          {clip.provider.model}. API charges may apply.
+        </p>
+        <button class="begin">Try again</button>
+      </form>
+      <button
+        onclick={() => {
+          capture.feedback(feedback.value, target());
+          requestAudio("Review take", true);
+        }}
+      >
+        Change model
+        <Show when={clip.elapsed}>
+          {(ms) => <small>{(ms() / 1000).toFixed(2)} s response</small>}
+        </Show>
+      </button>
+      <button
+        onclick={() => {
+          open("");
+          capture.discard();
+        }}
+      >
+        Forget recording
+      </button>
+    </>
+  );
+}

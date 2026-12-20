@@ -17,7 +17,7 @@ fn sine(phase: u32) -> f32 {
 
 // Packed by schedule.ts. Zero pitch marks padding at the end of a lane.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Event {
     start: f32,
     pitch: f32,
@@ -207,6 +207,9 @@ pub struct Engine {
     next: usize,
     clock: f64,
     steps: f64,
+    dt: f32,
+    step_seconds: f32,
+    style: u32,
     synth: u32,
     noise: Noise,
     effects: [Effects; LANES],
@@ -232,6 +235,9 @@ impl Engine {
             next: 0,
             clock: 0.,
             steps: 0.,
+            dt: 0.,
+            step_seconds: 0.,
+            style: 0,
             synth: 0,
             noise: Noise::new(0),
             effects: [const { Effects::new() }; LANES],
@@ -293,8 +299,10 @@ impl Engine {
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                if self.voices[slot].lane() == index {
-                    self.active &= !(1 << slot);
+                // Editing a future note must not cut an unchanged held note.
+                let voice = &mut self.voices[slot];
+                if voice.lane() == index && !self.grid[index].contains(&voice.note) {
+                    voice.release_early(self.dt);
                 }
             }
             self.effects[index].clear();
@@ -307,7 +315,7 @@ impl Engine {
         }
     }
 
-    fn trigger_before(&mut self, end: f64, cursors: &mut [usize; LANES], sec: f32, dt: f32) -> f64 {
+    fn trigger_before(&mut self, end: f64, cursors: &mut [usize; LANES]) -> f64 {
         let mut next = f64::INFINITY;
         for (lane, cursor) in cursors.iter_mut().enumerate() {
             while let Some(&event) = self.grid[lane].get(*cursor) {
@@ -315,23 +323,34 @@ impl Engine {
                     next = next.min(event.time());
                     break;
                 }
-                self.trigger(lane, event, sec, dt);
+                self.trigger(lane, event);
                 *cursor += 1;
             }
         }
         next
     }
 
-    fn trigger(&mut self, lane: usize, event: Event, sec: f32, dt: f32) {
+    fn trigger(&mut self, lane: usize, event: Event) {
         if lane == DRUMS && event.pitch == 3. {
             let mut mask = self.active;
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                self.voices[slot].close_hat(dt);
+                self.voices[slot].close_hat(self.dt);
             }
         }
-        self.voices[self.next] = Voice::new(lane, event, sec, dt, self.synth);
+        // A long pad can outlive hundreds of hats. Steal only at full capacity.
+        if self.active & (1 << self.next) != 0 && self.active != u64::MAX {
+            self.next = self.active.trailing_ones() as usize;
+        }
+        self.voices[self.next] = Voice::new(
+            lane,
+            event,
+            self.step_seconds,
+            self.dt,
+            self.style,
+            self.synth,
+        );
         self.active |= 1 << self.next;
         self.next = (self.next + 1) % self.voices.len();
     }
@@ -344,7 +363,18 @@ impl Engine {
             self.mix_ready = true;
         }
         let dt = 1. / sr;
+        self.dt = dt;
+        self.style = style;
         let sec = 15. / bpm;
+        if sec != self.step_seconds {
+            let mut mask = self.active;
+            while mask != 0 {
+                let slot = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                self.voices[slot].retime(dt, sec / self.step_seconds);
+            }
+            self.step_seconds = sec;
+        }
         let phase_step = bpm as f64 / (15. * sr as f64);
         let steps = self.loop_steps();
         let slew = 150. * dt;
@@ -361,7 +391,7 @@ impl Engine {
         for i in 0..n {
             self.clock += phase_step;
             if next < self.clock {
-                next = self.trigger_before(self.clock.min(steps), &mut cursors, sec, dt);
+                next = self.trigger_before(self.clock.min(steps), &mut cursors);
             }
             // Snap only sub-sample accumulation error at the bar line.
             if self.clock >= steps - 1e-8 {
@@ -370,7 +400,7 @@ impl Engine {
                     self.clock = 0.;
                 }
                 cursors.fill(0);
-                next = self.trigger_before(self.clock, &mut cursors, sec, dt);
+                next = self.trigger_before(self.clock, &mut cursors);
             }
             let noise = self.noise.tick(bands);
             let mut lanes = [0f32; LANES];
@@ -380,7 +410,7 @@ impl Engine {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
                 let v = &mut self.voices[slot];
-                if let Some(sample) = v.tick(dt, style, &noise) {
+                if let Some(sample) = v.tick(dt, &noise) {
                     lanes[v.lane()] += sample;
                 } else {
                     self.active &= !(1_u64 << slot);
@@ -460,6 +490,14 @@ mod wasm {
     pub unsafe extern "C" fn bars(count: u32) {
         let e = &mut *std::ptr::addr_of_mut!(E);
         e.bars(count);
+    }
+
+    // One-shot playback consumes whole frames only. A partial frame at
+    // the loop boundary could otherwise trigger the next downbeat.
+    #[no_mangle]
+    pub unsafe extern "C" fn remaining(sr: f32, bpm: f32) -> usize {
+        let e = &*std::ptr::addr_of!(E);
+        ((e.loop_steps() - e.clock + 1e-8) * 15. * sr as f64 / bpm as f64) as usize
     }
 
     #[no_mangle]

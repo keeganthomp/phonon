@@ -276,7 +276,7 @@ em {
 button[aria-pressed="true"] {
   color: var(--paper);
 }
-button[aria-pressed="false"] {
+.buttons button[aria-pressed="false"] {
   color: #71716e;
 }
 .roll {
@@ -1034,7 +1034,7 @@ aside .route {
 .routing button:disabled {
   opacity: 0.65;
 }
-aside .preview small {
+aside > button small {
   margin-left: auto;
   color: var(--dim);
   font: 12px var(--mono);
@@ -1079,4 +1079,29 @@ aside form .begin {
   font:
     13px/1.6 Inter,
     sans-serif;
+}
+aside .preview[aria-pressed="true"] {
+  background: #ffffff0b;
+}
+aside .preview[aria-pressed="true"] svg {
+  color: var(--red);
+}
+aside .heard {
+  padding: 3px 10px 8px;
+  color: var(--dim);
+  font: 12px/1.6 var(--mono);
+}
+aside .heard span {
+  margin-right: 10px;
+}
+aside .targets {
+  padding-top: 0;
+  justify-content: space-between;
+  gap: 1px;
+  margin-bottom: 12px;
+}
+aside .targets button {
+  padding: 10px 1px;
+  width: auto;
+  justify-content: center;
 }

@@ -40,6 +40,7 @@ class Music extends AudioWorkletProcessor {
       for (let i = 0; i < d.mix.length; i++) this.e.lane(i, ...d.mix[i]);
       this.p = d.p;
       this.play = d.play;
+      this.loop = d.loop;
       this.port.postMessage(true);
     };
   }
@@ -57,15 +58,32 @@ class Music extends AudioWorkletProcessor {
     }
     const out = outputs[0][0],
       p = this.p;
-    const clock = this.e.render(out.length, this.rate, p.bpm, p.style);
-    if (this.fade === 1 && out.length === this.quantum.length)
+    // Stop on the audio thread even if the UI is stalled or a meter message
+    // is outstanding. Fade across blocks, never into the next downbeat.
+    const left = this.loop ? Infinity : this.e.remaining(this.rate, p.bpm);
+    const frames = Math.min(left, out.length);
+    const clock = this.e.render(frames, this.rate, p.bpm, p.style);
+    if (
+      this.fade === 1 &&
+      out.length === this.quantum.length &&
+      (left - frames) * this.fadeStep >= 1
+    )
       out.set(this.quantum);
     else
-      for (let i = 0; i < out.length; i++) {
+      for (let i = 0; i < frames; i++) {
         this.fade += this.fadeStep;
         if (this.fade > 1) this.fade = 1;
-        out[i] = this.audio[i] * this.fade + this.offset * (1 - this.fade);
+        out[i] =
+          (this.audio[i] * this.fade + this.offset * (1 - this.fade)) *
+          Math.min(1, (left - i - 1) * this.fadeStep);
       }
+    if (left <= out.length) {
+      out.fill(0, frames);
+      this.last = 0;
+      this.play = false;
+      this.port.postMessage(null);
+      return true;
+    }
     this.last = out[out.length - 1];
     for (let k = 0; k < this.peaks.length; k++)
       if (this.peaks[k] > this.meter[k + 1]) this.meter[k + 1] = this.peaks[k];

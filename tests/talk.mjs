@@ -2,11 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
 import { PhraseGate } from "../src/phrase.ts";
-import { demo } from "./fixture.js";
+import { demo, worklet } from "./fixture.js";
 import { emptyScore } from "../src/score.ts";
 import { changes, grid, reuseLanes, schedule } from "../src/schedule.ts";
-import { readFileSync } from "node:fs";
-import vm from "node:vm";
 
 const drumPattern = JSON.stringify({
   tracks: {
@@ -98,33 +96,6 @@ test("10,000 rapid updates coalesce, preserve seek and leave the last change aud
   for (const { offset, values } of mail[1].patches) data.set(values, offset);
   assert.deepEqual(data, grid(c));
 });
-function worklet(onMeter, onUpdate) {
-  let Processor;
-  const sampleRate = 48000;
-  const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
-  const port = {
-    postMessage(data) {
-      if (data !== true) onMeter(data);
-      else queue.acknowledge();
-    },
-  };
-  const queue = schedule((data) => {
-    onUpdate?.(data);
-    port.onmessage({ data });
-  });
-  vm.runInNewContext(readFileSync("src/worklet.js", "utf8"), {
-    registerProcessor: (name, cls) => {
-      if (name === "music") Processor = cls;
-    },
-    AudioWorkletProcessor: class {
-      port = port;
-    },
-    sampleRate,
-  });
-  const node = new Processor({ processorOptions: { mod: wasm } });
-  return { node, port, queue, sampleRate };
-}
-
 test("a live timbre change sends no notes and updates the sound and meter for Synth", () => {
   // The note starts after the edit but before the second meter packet.
   const initial = applyPatch(emptyScore(), {

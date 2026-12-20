@@ -1,4 +1,4 @@
-import { emptyScore, kit, type Score } from "./score.ts";
+import { emptyScore, noteName, type Score } from "./score.ts";
 
 export type CheckLane = 0 | 3;
 export function reference(lane: CheckLane) {
@@ -12,14 +12,9 @@ export function reference(lane: CheckLane) {
   return p;
 }
 
-const pitches = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ");
 function describe(p: Score, lane: CheckLane) {
   const notes = p.tracks[lane];
-  const names = notes
-    .slice(0, 12)
-    .map(([, id]) =>
-      lane === 3 ? kit[id - 1] : pitches[id % 12] + (Math.floor(id / 12) - 1),
-    );
+  const names = notes.slice(0, 12).map(([, id]) => noteName(lane, id));
   if (notes.length > 12) names.push("…");
   return names.join(" · ") || (lane === 3 ? "No drums" : "No keys");
 }

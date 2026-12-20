@@ -1,9 +1,16 @@
 import { render } from "solid-js/web";
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
-import { destinations, takes } from "./performance.ts";
-import { names, steps, hasMusic, kit, synthNames } from "./score.ts";
+import { Targets } from "./Targets";
+import {
+  names,
+  steps,
+  hasMusic,
+  noteName,
+  pitchScale,
+  trackName,
+} from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
 import "./style.css";
@@ -45,6 +52,10 @@ function App() {
   const length = () => steps(p());
   const empty = () => !hasMusic(p());
   const columns = () => (p().bars === 1 ? 4 : p().bars);
+  const roll = names.map((_, lane) => {
+    const notes = createMemo(() => p().tracks[lane]);
+    return { notes, scale: createMemo(() => pitchScale(lane, notes())) };
+  });
   const route = () => provider()?.model + " · Audio";
   const effects = (lane: number) =>
     Object.entries(p().effects[lane])
@@ -81,14 +92,14 @@ function App() {
         <nav>
           <button
             title="Undo"
-            disabled={!undo().length || locked()}
+            disabled={!undo().length || locked() || active()}
             onclick={() => travel(true)}
           >
             <I n="undo" />
           </button>
           <button
             title="Redo"
-            disabled={!redo().length || locked()}
+            disabled={!redo().length || locked() || active()}
             onclick={() => travel(false)}
           >
             <I n="redo" />
@@ -114,13 +125,13 @@ function App() {
         />
         <div class="status">
           <i />
-          {working() && !active() && !capture.queued()
+          {working() && !active() && !(listening() && capture.queued())
             ? "Interpreting"
             : listening()
               ? opening()
                 ? "Connecting"
                 : capture.queued()
-                  ? "Phrase queued"
+                  ? "Mic paused"
                   : active() || manual()
                     ? "Recording"
                     : "Listening"
@@ -205,7 +216,7 @@ function App() {
         <div class="roll">
           <div class="labels">
             <For each={names}>
-              {(name, i) => (
+              {(_, i) => (
                 <div
                   style={{ "--track": colors[i()] }}
                   classList={{ muted: !p().levels[i()] }}
@@ -216,11 +227,7 @@ function App() {
                   >
                     {effects(i()) ? "FX" : "0" + (i() + 1)}
                   </small>
-                  {i() === 0
-                    ? ["Keys", "Pulse", "Bells"][p().style]
-                    : i() === destinations.Synth && p().tracks[i()].length
-                      ? synthNames[p().synth]
-                      : name}
+                  {trackName(p(), i())}
                   <i ref={(el) => (meters[i()] = el)} />
                 </div>
               )}
@@ -251,18 +258,18 @@ function App() {
                 <span>{i + 1}</span>
               ))}
             </div>
-            <For each={names}>
-              {(_, i) => (
+            <For each={roll}>
+              {({ notes, scale }, i) => (
                 <div
                   ref={(el) => (lanes[i()] = el)}
                   style={{ "--track": colors[i()] }}
                   class="lane"
                   classList={{ muted: !p().levels[i()] }}
                 >
-                  <For each={p().tracks[i()]}>
+                  <For each={notes()}>
                     {(n) => (
                       <i
-                        title={i() === 3 ? kit[n[1] - 1] : undefined}
+                        title={noteName(i(), n[1])}
                         style={{
                           opacity: 0.42 + 0.58 * (n[3] ?? 1),
                           left: (n[0] * 100) / length() + "%",
@@ -274,12 +281,7 @@ function App() {
                               100) /
                               length() +
                             "%",
-                          top:
-                            (i() === 3
-                              ? [74, 45, 14, 35, 4, 61, 26][n[1] - 1]
-                              : 71 -
-                                ((n[1] - [67, 53, 29, 0, 67][i()] + 120) % 24) *
-                                  2.5) + "%",
+                          top: scale()(n[1]) + "%",
                         }}
                       />
                     )}
@@ -306,11 +308,13 @@ function App() {
                     when={empty() && !sessionLocked() && studio.audioModel()}
                     fallback={
                       <span>
-                        {listening()
-                          ? "Microphone on"
-                          : empty()
-                            ? "Voice or text"
-                            : p().bars + (p().bars === 1 ? " bar" : " bars")}
+                        {capture.queued()
+                          ? "Mic paused"
+                          : listening()
+                            ? "Microphone on"
+                            : empty()
+                              ? "Voice or text"
+                              : p().bars + (p().bars === 1 ? " bar" : " bars")}
                       </span>
                     }
                   >
@@ -411,7 +415,7 @@ function App() {
                 <button
                   class="send"
                   title="Send"
-                  disabled={!q().trim() || !!busy()}
+                  disabled={!q().trim() || locked()}
                 >
                   <I n="send" />
                 </button>
@@ -432,21 +436,32 @@ function App() {
               </div>
               <span title={route()}>
                 {capture.queued()
-                  ? "Queued · Wait for playback"
+                  ? "Queued · Mic paused"
                   : active()
                     ? "Pause to finish"
                     : working()
                       ? "Interpreting…"
                       : "Hum, speak or beatbox"}
               </span>
-              <button
-                title="Undo last edit"
-                disabled={!undo().length || locked()}
-                onclick={() => travel(true)}
+              <Show
+                when={active()}
+                fallback={
+                  <button
+                    title="Undo last edit"
+                    disabled={!undo().length || locked()}
+                    onclick={() => travel(true)}
+                  >
+                    <I n="undo" /> Undo
+                  </button>
+                }
               >
-                <I n="undo" />
-                Undo
-              </button>
+                <button
+                  title="Finish this phrase and keep listening"
+                  onclick={capture.sendPhrase}
+                >
+                  <I n="send" /> Send now
+                </button>
+              </Show>
             </div>
           </Show>
         </div>
@@ -463,25 +478,11 @@ function App() {
               </For>
             }
           >
-            <For each={["Auto", ...takes] as const}>
-              {(m) => {
-                const lane = m === "Auto" ? -1 : destinations[m];
-                return (
-                  <button
-                    class="target"
-                    style={{
-                      "--track":
-                        m === "Auto" ? "var(--paper)" : colors[destinations[m]],
-                    }}
-                    aria-pressed={capture.target() === m}
-                    disabled={working() || active()}
-                    onclick={() => capture.setTarget(m)}
-                  >
-                    {m === "Auto" ? "Auto" : names[lane]}
-                  </button>
-                );
-              }}
-            </For>
+            <Targets
+              selected={capture.target()}
+              choose={capture.setTarget}
+              disabled={working() || active()}
+            />
           </Show>
         </div>
       </section>

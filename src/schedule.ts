@@ -101,13 +101,14 @@ export function reuseLanes(prev: Score, next: Score) {
     return prev;
   return { ...next, tracks, effects };
 }
-type State = { score: Score; play: boolean; seek?: number };
+type State = { score: Score; play: boolean; seek?: number; loop: boolean };
 type Update = {
   patches: ReturnType<typeof changes>;
   mix: ReturnType<typeof mix>;
   p: Pick<Score, "bpm" | "style" | "bars" | "synth">;
   play: boolean;
   seek?: number;
+  loop: boolean;
 };
 // Scope this queue to one audio context. If UI edits outrun the audio thread,
 // retain only the newest state and any outstanding seek.
@@ -117,7 +118,7 @@ export function schedule(post: (message: Update) => void) {
     pending: State | undefined;
   function flush() {
     if (inFlight || !pending) return;
-    const { score, play, seek } = pending;
+    const { score, play, seek, loop } = pending;
     const { bpm, style, bars, synth } = score;
     pending = undefined;
     inFlight = true;
@@ -126,13 +127,14 @@ export function schedule(post: (message: Update) => void) {
       mix: mix(score, previous),
       play,
       seek,
+      loop,
       patches: changes(score, previous),
     });
     previous = score;
   }
   return {
-    submit(score: Score, play: boolean, seek?: number) {
-      pending = { score, play, seek: seek ?? pending?.seek };
+    submit(score: Score, play: boolean, seek?: number, loop = true) {
+      pending = { score, play, seek: seek ?? pending?.seek, loop };
       flush();
     },
     acknowledge() {

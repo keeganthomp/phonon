@@ -4,13 +4,14 @@ import {
   emptyScore,
   readScore,
   names,
+  trackName,
   hasMusic,
   steps,
   type Score,
 } from "./score.ts";
 import { init, update, micLevel } from "./audio";
 import { createCapture } from "./capture";
-import type { Take } from "./performance.ts";
+import type { Take, Target } from "./performance.ts";
 import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
@@ -39,7 +40,7 @@ export function createStudio() {
     [busy, wait] = sig(""),
     [pendingPrompt, setPendingPrompt] = sig(""),
     [audioIntent, setAudioIntent] = sig<AudioIntent>(),
-    [loop, repeat] = sig(true);
+    [loop, setLoop] = sig(true);
   const refs = {} as {
     art: HTMLDivElement;
     bars?: HTMLDivElement;
@@ -148,7 +149,7 @@ export function createStudio() {
         pos() >= steps(score)
       )
         jump();
-      else update(score, playing());
+      else syncAudio();
       save();
       const at = performance.now();
       score.tracks.forEach((_, i) => {
@@ -174,31 +175,37 @@ export function createStudio() {
   function travel(back: boolean) {
     const from = back ? undo() : redo(),
       to = back ? redo() : undo();
-    if (!from.length || capture.manual()) return;
+    if (!from.length || capture.manual() || capture.active()) return;
     message(back ? "Undone" : "Redone");
     (back ? U : R)(from.slice(0, -1));
     (back ? R : U)([...to, p()]);
     apply(from.at(-1)!, "history");
   }
+  function syncAudio(at?: number) {
+    update(p(), playing(), at, loop());
+  }
+  function repeat(value: boolean) {
+    setLoop(value);
+    syncAudio();
+  }
   function jump(n = 0) {
     sampled = performance.now();
     peaks.fill(0);
     seek(n);
-    update(p(), playing(), n);
+    syncAudio(n);
   }
   const prepare = () =>
     init((meter) => {
       if (!playing()) return;
-      const n = meter[0];
-      sampled = performance.now();
-      for (let i = 0; i < names.length; i++)
-        peaks[i] = Math.max(peaks[i], meter[i + 1]);
-      if (!loop() && pos() > steps(p()) - 4 && n < 4) {
+      if (!meter) {
         play(false);
         jump();
         return;
       }
-      seek(n);
+      sampled = performance.now();
+      for (let i = 0; i < names.length; i++)
+        peaks[i] = Math.max(peaks[i], meter[i + 1]);
+      seek(meter[0]);
     });
   async function toggle() {
     if (capture.manual() || capture.opening() || !hasMusic(p())) return;
@@ -206,11 +213,7 @@ export function createStudio() {
       await prepare();
       sampled = performance.now();
       play(!playing());
-      update(
-        p(),
-        playing(),
-        !started || (playing() && pos() === 0) ? pos() : undefined,
-      );
+      syncAudio(!started || (playing() && pos() === 0) ? pos() : undefined);
       started = true;
     } catch (e) {
       error(e);
@@ -280,7 +283,7 @@ export function createStudio() {
       jump();
     },
     provider,
-    commit(score, lanes, model) {
+    commit(score, lanes, model, part = score) {
       apply(
         score,
         lanes.length || auditionEdit(p(), score, playing(), pos())
@@ -289,9 +292,9 @@ export function createStudio() {
       );
       const summary = lanes
         .map((lane) => {
-          const count = score.tracks[lane].length;
+          const count = part.tracks[lane].length;
           return (
-            names[lane] +
+            trackName(score, lane) +
             " · " +
             count +
             (lane === 3 ? " hit" : " note") +
@@ -301,7 +304,7 @@ export function createStudio() {
         .join(" + ");
       message(
         summary
-          ? summary + " · " + score.bars + (score.bars === 1 ? " bar" : " bars")
+          ? summary + " · " + part.bars + (part.bars === 1 ? " bar" : " bars")
           : model + " · Updated",
         colors[lanes[0]],
       );
@@ -326,7 +329,7 @@ export function createStudio() {
     rename(name);
     apply(score, "load");
   }
-  let mode: Take | "project" = "project";
+  let mode: Target | "project" = "project";
   async function load() {
     const file = refs.file;
     const f = file.files?.[0];
@@ -370,7 +373,7 @@ export function createStudio() {
       wait("");
     }
   }
-  function pick(m: Take | "project") {
+  function pick(m: Target | "project") {
     mode = m;
     const file = refs.file;
     file.accept = m === "project" ? ".phonon,.json" : "audio/*";
@@ -401,7 +404,7 @@ export function createStudio() {
           lastLevel = now;
           const strip = refs.bars;
           history.copyWithin(0, 1);
-          history[history.length - 1] = micLevel();
+          history[history.length - 1] = capture.queued() ? 0 : micLevel();
           for (let i = 0; i < history.length; i++)
             (strip.children[i] as HTMLElement).style.transform =
               "scaleY(" + (0.09 + history[i] * 0.91) + ")";

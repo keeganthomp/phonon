@@ -19,6 +19,33 @@ function contour(input: Float32Array, sr: number) {
   const scores = new Float32Array(maxLag + 2);
   const length = Math.round(rate * 0.025);
   const energyAt = new Float64Array(length + maxLag + 2);
+  // The normalized correlation is 1 - squared distance / total energy.
+  // If the first ~10 ms already exceed the error budget, the remaining
+  // samples cannot bring this lag back into contention.
+  const screen = Math.floor(rate / 400) * 4;
+  function distance(i: number, end: number, lag: number) {
+    let error = 0;
+    for (; i <= end - 4; i += 4) {
+      const a = signal[i] - signal[i + lag],
+        b = signal[i + 1] - signal[i + lag + 1],
+        c = signal[i + 2] - signal[i + lag + 2],
+        d = signal[i + 3] - signal[i + lag + 3];
+      error += a * a + b * b + c * c + d * d;
+    }
+    for (; i < end; i++) {
+      const x = signal[i] - signal[i + lag];
+      error += x * x;
+    }
+    return error;
+  }
+  function similarity(start: number, lag: number, threshold = -2) {
+    const energy = energyAt[length] + energyAt[length + lag] - energyAt[lag];
+    if (!energy) return 0;
+    const cut = start + screen;
+    const first = distance(start, cut, lag);
+    if (first > energy * (1 - threshold)) return -2;
+    return 1 - (first + distance(cut, start + length, lag)) / energy;
+  }
   return (center: number) => {
     const start = Math.round(center / stride) - ((length + maxLag) >> 1);
     if (start < 0 || start + length + maxLag >= signal.length) return 0;
@@ -31,18 +58,7 @@ function contour(input: Float32Array, sr: number) {
     let best = 0.69,
       lag = 0;
     for (let l = minLag - 1; l <= maxLag + 1; l++) {
-      let corr = 0;
-      let i = start;
-      const end = start + length;
-      for (; i <= end - 4; i += 4)
-        corr +=
-          signal[i] * signal[i + l] +
-          signal[i + 1] * signal[i + l + 1] +
-          signal[i + 2] * signal[i + l + 2] +
-          signal[i + 3] * signal[i + l + 3];
-      for (; i < end; i++) corr += signal[i] * signal[i + l];
-      const energy = energyAt[length] + energyAt[length + l] - energyAt[l];
-      scores[l] = energy ? (2 * corr) / energy : 0;
+      scores[l] = similarity(start, l, best);
       // Prefer the shortest good period over an octave error.
       if (l <= minLag) continue;
       const v = scores[l - 1];
@@ -53,9 +69,11 @@ function contour(input: Float32Array, sr: number) {
       }
     }
     if (!lag) return 0;
-    const a = scores[lag - 1],
+    // Interpolation needs exact scores even for rejected neighbors.
+    const a =
+        scores[lag - 1] < -1 ? similarity(start, lag - 1) : scores[lag - 1],
       b = scores[lag],
-      c = scores[lag + 1];
+      c = scores[lag + 1] < -1 ? similarity(start, lag + 1) : scores[lag + 1];
     const period = lag + (0.5 * (a - c)) / (a - 2 * b + c);
     return 69 + 12 * Math.log2(rate / (period * 440));
   };
@@ -93,9 +111,9 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     peak = Math.max(peak, envelope[i]);
   }
   if (!Number.isFinite(peak) || peak <= 0.0025) return;
-  // Estimate the floor only when the phrase has a quiet portion. Uniform
-  // sustained tones must still be heard.
-  const floor = envelope.slice().sort()[Math.floor(0.15 * count)];
+  // Use at most 100 ms of quiet frames for the floor. A fixed fraction
+  // of a long take can mistake softer sung syllables for room noise.
+  const floor = envelope.slice().sort()[Math.min(10, Math.floor(0.05 * count))];
   const gate = Math.max(
     0.001,
     peak * 0.02,
@@ -172,36 +190,70 @@ function pitched(
   const { hop, active, attacks } = frames;
   const pitch = contour(input, sr);
   const spans: [number, number, number][] = [];
-  const fragment: number[] = [];
-  let start = 0,
-    end = 0,
-    nextAttack = 0;
+  const ticks = new Uint16Array(active.length);
+  const pitches = new Float32Array(active.length);
+  const sums = new Float64Array(active.length + 1);
+  const changes = new Float32Array(active.length);
+  let size = 0;
+
+  function add(a: number, b: number) {
+    const start = ticks[a],
+      end = ticks[b - 1];
+    const segment = pitches.subarray(a, b).sort();
+    // A brief pitch sweep without a stable center is not a separate tone.
+    if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
+      return;
+    const note = Math.round(segment[segment.length >> 1]);
+    const previous = spans.at(-1);
+    // Bridge brief losses of pitch lock, preserving deliberate rests.
+    if (previous && previous[1] === note && start - previous[2] <= 5)
+      previous[2] = end;
+    else spans.push([start, note, end]);
+  }
+  function jump(i: number, radius: number) {
+    const a = Math.max(0, i - radius),
+      b = Math.min(size, i + radius);
+    return (sums[b] - sums[i]) / (b - i) - (sums[i] - sums[a]) / (i - a);
+  }
   function flush() {
-    if (fragment.length >= 4) {
-      fragment.sort((a, b) => a - b);
-      const note = Math.round(fragment[fragment.length >> 1]);
-      const previous = spans.at(-1);
-      // Bridge brief losses of pitch lock, preserving deliberate rests.
-      if (previous && previous[1] === note && start - previous[2] <= 5)
-        previous[2] = end;
-      else spans.push([start, note, end]);
+    // Compare the pitches on both sides of a possible transition. The
+    // short window locates sharp steps, the longer one averages vibrato.
+    for (let i = 4; i <= size - 4; i++) {
+      const fast = jump(i, 2),
+        slow = jump(i, 18);
+      const support = Math.min(1, i / 9, (size - i) / 9);
+      // Compress large, slow jumps so they cannot mask faster notes.
+      const stable = Math.sign(slow) * Math.sqrt(Math.abs(slow));
+      changes[i] = Math.max(
+        Math.abs(fast),
+        support * Math.abs(0.8 * stable + 0.2 * fast),
+      );
     }
-    fragment.length = 0;
+    // Keep only the strongest transition within 50 ms on either side.
+    let start = 0;
+    outer: for (let i = 4; i <= size - 4; i++) {
+      if (changes[i] < 0.75) continue;
+      for (let j = Math.max(4, i - 5); j <= Math.min(size - 4, i + 5); j++)
+        if (changes[j] > changes[i]) continue outer;
+      add(start, i);
+      start = i;
+      i += 5;
+    }
+    if (size - start >= 4) add(start, size);
+    size = 0;
   }
   for (const i of active) {
     if (spans.length >= 128) break;
     const midi = pitch(i * hop);
     if (!midi) continue;
-    if (
-      fragment.length &&
-      (i - end > 3 || Math.abs(midi - fragment[fragment.length >> 1]) > 0.77)
-    )
-      flush();
-    if (!fragment.length) start = i;
-    fragment.push(midi);
-    end = i;
+    if (size && i - ticks[size - 1] > 3) flush();
+    ticks[size] = i;
+    pitches[size] = midi;
+    sums[size + 1] = sums[size] + midi;
+    size++;
   }
   flush();
+  let nextAttack = 0;
   // An uninterrupted pitch can still have multiple distinct articulations.
   const tones: typeof spans = [];
   for (const [from, note, to] of spans) {
@@ -262,7 +314,11 @@ export function measure(
       attack < hits.length && attacks[attack].frame <= start
         ? hits[attack][0]
         : ms(start * hop);
-    return [at, note, velocity(rms), ms((end + 1) * hop) - at];
+    // Pin a partial final frame to its last audible sample.
+    let stop = (end + 1) * hop;
+    if (envelope[end + 1] < gate)
+      while (stop > end * hop && Math.abs(samples[stop - 1]) < gate) stop--;
+    return [at, note, velocity(rms), ms(stop) - at];
   });
   return { hits, tones };
 }

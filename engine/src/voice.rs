@@ -57,7 +57,7 @@ impl Noise {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Instrument {
-    Keys,
+    Keys(u8),
     Pad,
     Bass,
     Lead,
@@ -77,7 +77,7 @@ use Instrument::*;
 pub(super) struct Voice {
     instrument: Instrument,
     lane: u8,
-    velocity: f32,
+    pub note: Event,
     frame: u32,
     step: u32,
     phase: u32,
@@ -88,9 +88,9 @@ pub(super) struct Voice {
 
 impl Voice {
     pub const EMPTY: Self = Self {
-        instrument: Keys,
+        instrument: Keys(0),
         lane: 0,
-        velocity: 0.,
+        note: Event::EMPTY,
         frame: 0,
         step: 0,
         phase: 0,
@@ -99,7 +99,7 @@ impl Voice {
         brightness: 0.,
     };
 
-    pub fn new(lane: usize, note: Event, sec: f32, dt: f32, synth: u32) -> Self {
+    pub fn new(lane: usize, note: Event, sec: f32, dt: f32, style: u32, synth: u32) -> Self {
         // Drum pitches are 1-based in the score. Values are release seconds.
         const KIT: [(Instrument, f32); 7] = [
             (Kick, 0.42),
@@ -111,7 +111,7 @@ impl Voice {
             (Rim, 0.115),
         ];
         let (instrument, release) = match lane {
-            0 => (Keys, 0.24),
+            0 => (Keys(style as u8), 0.24),
             1 => (Pad, 0.46),
             2 => (Bass, 0.055),
             DRUMS => KIT[(note.pitch as usize).clamp(1, KIT.len()) - 1],
@@ -130,7 +130,7 @@ impl Voice {
         Self {
             instrument,
             lane: lane as u8,
-            velocity: note.velocity,
+            note,
             step: (rate * CYCLE) as u32,
             length: if drum { 0. } else { note.len * sec },
             release,
@@ -144,37 +144,54 @@ impl Voice {
         self.lane as usize
     }
 
-    pub fn close_hat(&mut self, dt: f32) {
+    // The gate follows the beat. Keep oscillator phase and release in real time.
+    pub fn retime(&mut self, dt: f32, ratio: f32) {
         let t = self.frame as f32 * dt;
-        if self.instrument == OpenHat && t + 0.004 < self.release {
-            self.velocity *= (1. - t / self.release).powi(2);
+        if t < self.length {
+            self.length = t + (self.length - t) * ratio;
+        }
+    }
+
+    pub fn close_hat(&mut self, dt: f32) {
+        if self.instrument == OpenHat {
+            self.release_early(dt);
+        }
+    }
+
+    pub fn release_early(&mut self, dt: f32) {
+        let t = self.frame as f32 * dt;
+        if t + 0.004 < self.length + self.release {
+            self.note.velocity *= self.envelope(t);
             self.length = t;
             self.release = 0.004;
         }
     }
 
+    fn envelope(&self, t: f32) -> f32 {
+        if t <= self.length {
+            1.
+        } else {
+            (1. - (t - self.length) / self.release).powi(2)
+        }
+    }
+
     #[inline]
-    pub fn tick(&mut self, dt: f32, style: u32, noise: &Bands) -> Option<f32> {
+    pub fn tick(&mut self, dt: f32, noise: &Bands) -> Option<f32> {
         let t = self.frame as f32 * dt;
         if t >= self.length + self.release {
             return None;
         }
-        let env = if t <= self.length {
-            1.
-        } else {
-            (1. - (t - self.length) / self.release).powi(2)
-        };
         let sample = if self.lane() != DRUMS {
-            self.pitched(t, style, noise)
+            self.pitched(t, noise)
         } else {
             self.drum(t, dt, noise)
         };
         self.frame += 1;
         self.phase = self.phase.wrapping_add(self.step);
-        Some(sample * self.velocity * env)
+        Some(sample * self.note.velocity * self.envelope(t))
     }
 
-    fn pitched(&self, t: f32, style: u32, noise: &Bands) -> f32 {
+    fn pitched(&self, t: f32, noise: &Bands) -> f32 {
         let p = self.phase;
         let partial = |n| sine(p.wrapping_mul(n));
         let root = sine(p);
@@ -219,7 +236,7 @@ impl Voice {
                 let bell = 0.35 * partial(4) + 0.24 * partial(5) + 0.16 * partial(6);
                 0.21 * pressure * (root + bright * bloom * (body + bloom * bell))
             }
-            _ => {
+            Keys(style) => {
                 let attack = (t * 360.).min(1.);
                 let bite = bright / (1. + 13. * t);
                 let tone = match style {
@@ -254,11 +271,12 @@ impl Voice {
                 };
                 0.245 * tone * attack
             }
+            _ => unreachable!(),
         }
     }
 
     fn drum(&self, t: f32, dt: f32, n: &Bands) -> f32 {
-        let v = self.velocity;
+        let v = self.note.velocity;
         match self.instrument {
             Kick => {
                 // Smooth pitch drop to 49 Hz with a separate beater transient.

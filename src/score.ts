@@ -27,6 +27,34 @@ export const kit = [
   "low tom",
   "rimshot",
 ];
+const keys = ["Keys", "Pulse", "Bells"];
+const pitches = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ");
+const drumRows = [74, 45, 14, 35, 4, 61, 26];
+
+export function trackName(score: Score, lane: number) {
+  if (lane === 0) return keys[score.style];
+  if (lane === 4 && score.tracks[lane].length) return synthNames[score.synth];
+  return names[lane];
+}
+export function noteName(lane: number, pitch: number) {
+  return lane === 3
+    ? kit[pitch - 1]
+    : pitches[pitch % 12] + (Math.floor(pitch / 12) - 1);
+}
+// Percent from the top of the roll. A minimum octave keeps a single
+// semitone from looking like a leap. Drums stay on fixed kit rows.
+export function pitchScale(lane: number, notes: Note[]) {
+  if (lane === 3) return (id: number) => drumRows[id - 1];
+  let low = notes[0]?.[1] ?? 60,
+    high = low;
+  for (const [, pitch] of notes) {
+    low = Math.min(low, pitch);
+    high = Math.max(high, pitch);
+  }
+  const center = (high + low) / 2;
+  const scale = 64 / Math.max(12, high - low);
+  return (pitch: number) => 43 + (center - pitch) * scale;
+}
 export const hasMusic = (p: Score) => p.tracks.some((t) => t.length > 0);
 export const steps = (p: Score) => p.bars * 16;
 // Find the visible span of a part without changing its notes or its tempo.

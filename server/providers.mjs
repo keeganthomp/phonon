@@ -1,5 +1,6 @@
 import { sectionCue } from "../src/performance.ts";
 import { parseReply } from "../src/patch.ts";
+import { hasMusic } from "../src/score.ts";
 import { responseSchema } from "./schema.mjs";
 
 // Never accept an endpoint from a caller. Credentials belong to one provider.
@@ -246,7 +247,14 @@ export async function complete(
   checkProvider(provider, key);
   if (!isTextModel(provider, model))
     fail(400, "Choose a supported text model.");
-  const text = typeof input === "string" ? input : JSON.stringify(input);
+  // Empty project defaults used to bias the first recording toward 96 BPM
+  // and eight bars. Leave those decisions to the selected audio model.
+  const cue = input?.take && sectionCue(input.take);
+  const context =
+    input?.take && input.score && !hasMusic(input.score)
+      ? { ...input, score: { ...input.score, bpm: undefined, bars: undefined } }
+      : input;
+  const text = typeof context === "string" ? context : JSON.stringify(context);
   let parts;
   if (provider === "openai") {
     const content =
@@ -261,6 +269,7 @@ export async function complete(
                   type: "input_audio",
                   audio_url: "data:audio/wav;base64," + audio,
                 },
+                ...(cue ? [{ type: "input_text", text: cue }] : []),
               ],
             },
           ];
@@ -282,7 +291,6 @@ export async function complete(
     const inputParts = [{ text }];
     if (audio !== undefined)
       inputParts.push({ inlineData: { mimeType: "audio/wav", data: audio } });
-    const cue = input?.take && sectionCue(input.take);
     if (cue) inputParts.push({ text: cue });
     const result = await request(
       gemini + "/" + encodeURIComponent(model) + ":generateContent",

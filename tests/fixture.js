@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { schedule } from "../src/schedule.ts";
 import { emptyScore } from "../src/score.ts";
 
 export function demo() {
@@ -31,4 +34,30 @@ export function demo() {
     if (b % 2) tracks[3].push([t + 11, 1, 1], [t + 15, 3, 1]);
   });
   return score;
+}
+
+export function worklet(onMeter = () => {}, onUpdate, sampleRate = 48000) {
+  let Processor;
+  const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+  const port = {
+    postMessage(data) {
+      if (data !== true) onMeter(data);
+      else queue.acknowledge();
+    },
+  };
+  const queue = schedule((data) => {
+    onUpdate?.(data);
+    port.onmessage({ data });
+  });
+  vm.runInNewContext(readFileSync("src/worklet.js", "utf8"), {
+    registerProcessor: (name, cls) => {
+      if (name === "music") Processor = cls;
+    },
+    AudioWorkletProcessor: class {
+      port = port;
+    },
+    sampleRate,
+  });
+  const node = new Processor({ processorOptions: { mod: wasm } });
+  return { node, port, queue, sampleRate };
 }

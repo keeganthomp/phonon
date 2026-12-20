@@ -152,6 +152,7 @@ async function generate(
         take: Phrase;
         audio: string;
         correction?: string;
+        previous?: Score;
         focus?: number;
       },
   signal?: AbortSignal,
@@ -215,14 +216,15 @@ export function perform(
   {
     signal,
     correction,
+    previous,
     onRetry,
     focus,
-  }: ModelOptions & { correction?: string } = {},
+  }: ModelOptions & { correction?: string; previous?: Score } = {},
 ) {
   if (!receivesAudio(c) || !audio) throw Error("Choose an audio model.");
   return generate(
     c,
-    { score, take, audio, correction, focus },
+    { score, take, audio, correction, previous, focus },
     signal,
     onRetry,
   );

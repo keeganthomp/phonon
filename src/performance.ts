@@ -1,4 +1,5 @@
 import {
+  adjustRules,
   applyPatch,
   arrange,
   drumMap,
@@ -98,58 +99,110 @@ export function phraseStarts({ hits, tones, target }: Phrase) {
   return starts;
 }
 
-// Put the measured sections beside the sound so a short spoken cue does
-// not hide a longer tune. Nothing is classified or trimmed here.
-export function sectionCue(take: Phrase) {
-  const starts = phraseStarts(take);
-  if (starts.length < 2) return;
-  const summary = starts.map((ms, i) => {
-    const events = take.tones.filter(
-      (t) => t[0] >= ms && t[0] < (starts[i + 1] ?? Infinity),
-    );
-    const intervals = events.slice(1).map((t, j) => t[0] - events[j][0]);
-    return (
-      ms +
-      "ms: " +
-      events.length +
-      " tones, intervals in ms [" +
-      intervals.join(",") +
-      "]"
-    );
+// Give the model arithmetic for repeated spacing, never a chosen tempo.
+// Whole multiples allow rests. Reject irregular gaps rather than forcing a grid.
+function spacing(events: number[][]) {
+  if (events.length < 4) return;
+  const gaps = events.slice(1).map(([ms], i) => ms - events[i][0]);
+  const unit = gaps.toSorted((a, b) => a - b)[Math.floor(gaps.length / 4)];
+  if (unit < 70) return;
+  let units = 0;
+  for (const gap of gaps) {
+    const n = Math.round(gap / unit);
+    if (n < 1 || n > 8 || Math.abs(gap - n * unit) > unit * 0.16) return;
+    units += n;
+  }
+  const ms = (events.at(-1)![0] - events[0][0]) / units;
+  const equivalents = [4, 8, 16].flatMap((grid) => {
+    const bpm = Math.round(240000 / (grid * ms));
+    return bpm >= 40 && bpm <= 220 ? [bpm + " BPM at grid " + grid] : [];
   });
-  return (
-    "Listen to each section through the END. " +
-    summary.join(". ") +
-    ". If spoken words introduce a rhythm or tune, use the words as the instrument direction. Select the music startMs and return timing and measured labels, including zeros for speech. Never use edit to transcribe a performance. If it is all music use startMs 0. Only speech without music may issue an edit or transport."
-  );
+  if (equivalents.length)
+    return Math.round(ms) + "ms = " + equivalents.join(" or ");
 }
 
-export function takeInstructions(take: Phrase) {
+export function sectionCue(take: Phrase) {
+  const starts = phraseStarts(take);
+  const lines: string[] = [];
+  function describe(from: number, to: number) {
+    const within = ([ms]: number[]) => ms >= from && ms < to;
+    const tones = take.tones.filter(within);
+    const hits = take.hits.filter(within);
+    const tune = take.target !== "Beatbox" && spacing(tones);
+    const rhythm =
+      (take.target === "Beatbox" || take.target === "Auto") && spacing(hits);
+    const facts = [
+      tune && "tones " + tune,
+      rhythm && rhythm !== tune && "hits " + rhythm,
+    ].filter(Boolean);
+    if (facts.length || to !== Infinity || from)
+      lines.push(
+        from +
+          "ms: " +
+          tones.length +
+          " tones, " +
+          hits.length +
+          " hits" +
+          (facts.length ? ". Repeated spacing: " + facts.join(". ") : ""),
+      );
+  }
+  if (starts.length > 1) {
+    describe(0, Infinity);
+    if (lines.length) lines[0] = "Whole clip " + lines[0];
+    starts.forEach((ms, i) => describe(ms, starts[i + 1] ?? Infinity));
+    lines.push(
+      "Listen through the END. If words introduce music, follow the direction, choose the music startMs and label speech with zeros.",
+    );
+  } else describe(0, Infinity);
+  if (lines.length)
+    return (
+      lines.join("\n") +
+      "\nUse the audio and accents to choose the pulse. The same spacing can have different subdivisions."
+    );
+}
+
+export function takeInstructions(take: Phrase, correcting = false) {
   const { target, hits, tones } = take;
   const auto = target === "Auto";
   const starts = phraseStarts(take);
   return [
-    "Listen to the audio. Return one compact JSON object. Return {} for noise or an unclear idea. Hits and tones are two measurements of the same audio. A sung syllable can produce a hit and a tone. Label it once. Separate parts only when you hear distinct sounds. Omit unused parts. When a correction is provided, reinterpret this same performance following that feedback. For music return a timing object (bpm, bars, grid and optional swing, strength, offset) alongside the performed parts as top-level arrays. No accompaniment or effects.",
+    "Listen to the whole clip. Return one compact JSON object, {} if unclear. For music return timing and top-level part arrays. No accompaniment, fills or effects. Hits and tones measure the SAME sound. Label each sound once. Omit unused parts.",
     starts.length > 1 &&
-      `There are breaks before these events (ms): ${starts.slice(1).join(", ")}. For a performance select startMs FIRST. Use 0 for music throughout, including rests. For spoken directions followed by music choose the first musical section after speech from that list. Keep full-length label arrays with zeros before startMs. Count bars and infer beat intervals only from the music.`,
+      `Select startMs FIRST. Use 0 for music throughout (including rests). For speech introducing music, choose the musical section start from [${starts.slice(1).join(",")}]. Label speech with zeros and infer timing from music only.`,
     (auto || target === "Beatbox") &&
-      `Beatboxing: drums must contain exactly ${hits.length} integers, one per hit [startMs, brightness, strength]. ${drumMap}, 0 ignore. Prefer kick for b/p/boom, snare for pf/k/ka, hats for ts/t/ch. Use the others only when clearly performed. No MIDI drums. Pitched kicks are not bass.`,
+      `drums: exactly ${hits.length} integers for hits [ms,brightness,strength]. 0 ignore, ${drumMap}. Prefer kick for b/p/boom, snare for pf/k/ka, hats for ts/t/ch. Pitched kicks are drums. Keep consistent labels on repeats.`,
     auto &&
-      "Choose the instrument from sound, articulation, musical role and any spoken direction. Speech introducing a performance describes its sound. Ignore the speech events and transcribe the performance. Use keys for natural sung or piano melodies, bass for a deliberate low bass line, pads for sustained airy textures, synth for electronic leads, plucks or brass. Respect the user's requested instrument first. A melody is one part, even if it crosses registers. Avoid replacing an unrelated part.",
+      "Follow any spoken instrument direction first. Otherwise infer from articulation and role: keys for sung melodies, bass for deliberate low lines, pads for airy sustains, synth for electronic leads, plucks or brass. Keep a melody on one track across registers. Preserve unrelated parts.",
     (auto || target === "Synth") &&
-      "For a performed synth part, use synth for pitches and voice for the sound (0 lead, 1 pluck, 2 brass). Only set voice with a synth performance.",
+      "Only with synth pitches set voice (0 lead, 1 pluck, 2 brass).",
     target !== "Beatbox" &&
-      `Humming or scat${auto ? "" : " into " + (target === "Hum" ? "keys" : target.toLowerCase()) + " only"}. Return exactly ${tones.length} integers per part, one per tone [startMs, approximate MIDI, strength, durationMs]. 0 ignore or MIDI 21–108. Infer key and contour from the voice and score. Correct tuning and octave slips. Keep deliberate chromatic notes and repeated syllables.`,
-    "Measurements can miss quiet attacks, merge syllables or count noise. Listen through FIRST. Use 0 to suppress errors. Only to supply missing sounds or replace a zeroed measurement, include extra rows [lane,startMs,pitch,durationMs,velocity]. Lane 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Use absolute times in the clip and velocity 0.01–1. Honor the target. Preserve pickups, rests, slides between notes, fast doubles and accents. Do not add a fill.",
-    "Infer pulse and subdivision from repeated intervals and accents. If every track is empty, ignore the default score tempo and bar count. A beat lasting T ms gives 60000/T BPM. Check how the performed onsets fit this pulse before snapping. timing.bpm is performed tempo 40–220. Set timing.bars to the length of THIS phrase in 4/4 (1 to 8 bars). A single measure loops in one bar. Exclude the pause at the end. Prefer the shortest complete loop and do not double the downbeat at a loop boundary. Later takes fit the project. grid is subdivisions per 4/4 bar: 4/8/16/32 straight, 12/24 triplets, 0 free. swing 0.5 straight to 0.75 heavy, strength 0–1 timing correction. Preserve groove. The first selected event starts at step zero. Use offset 0–15 sixteenths only for an intentional pickup, never for mic pre-roll.",
+      `Pitched parts${auto ? "" : " (" + (target === "Hum" ? "keys" : target.toLowerCase()) + " only)"}: exactly ${tones.length} integers each for tones [ms,approximate MIDI,strength,durationMs]. 0 ignore or MIDI 21–108. Infer key and contour from audio and score. Correct drifting pitch and octave slips. Keep chromatic steps and repeated syllables. Vibrato is one note.`,
+    "Preserve rests, doubles and accents. Zero false detections. For missed sounds or to replace zeroed events only, supply extra rows [lane,absoluteMs,pitch,durationMs,velocity 0.01–1]. Lanes 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Respect take.target.",
+    "timing: infer bpm 40–220 from performed pulse (60000/beatMs), accents and onset fit. bars 1–8 = shortest complete 4/4 loop for THIS phrase. Exclude trailing silence or a repeated downbeat. First take sets tempo. Overdubs fit the project. grid per bar: 4/8/16/32 straight, 12/24 triplets, 0 free. Optional swing 0.5–0.75, strength 0–1 for snapping. Preserve groove. First event starts at zero. Use offset 0–15 sixteenths only for a pickup, never mic pre-roll.",
+    correcting &&
+      `The user is correcting previous, their last interpretation. Each previous track contains [start,pitch,length,velocity] in sixteenths. For a local correction on the same part, return a top-level adjust only, applied to previous. ${adjustRules} For another instrument or a new interpretation, transcribe the recording with the requested changes. Respect the current target and preserve everything else. Do not issue edits or transport.`,
     auto &&
-      `Only for speech WITHOUT a musical performance, for spoken controls return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
+      !correcting &&
+      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-type Outcome = { score: Score; lanes: number[] } | { transport: string };
+type Outcome =
+  { score: Score; lanes: number[]; partBars?: number } | { transport: string };
+
+// The session may have tiled a single performed bar across a longer arrangement.
+// Use only the performed part for comparison and feedback.
+export function isolate(score: Score, lanes: number[], bars: number): Score {
+  return {
+    ...score,
+    bars,
+    tracks: score.tracks.map((notes, i) =>
+      lanes.includes(i) ? notes.filter(([at]) => at < bars * 16) : [],
+    ),
+  };
+}
 
 // The model specifies the pulse, subdivision, feel and pitch. The renderer
 // applies the plan to measured onsets with no independent tempo or key guess.
@@ -188,7 +241,7 @@ function placement(value: unknown, sessionBpm: number) {
   )
     throw Error("The model missed the beat. Try a shorter phrase.");
   const steps = (ms: number) => (ms * bpm) / 15000;
-  const place = (notes: Note[], origin: number) => {
+  const place = (notes: Note[], origin: number, pitched: boolean) => {
     const original = notes.map((n) => steps(n[0] - origin) + offset);
     const positions = original.map((t) => {
       if (!grid || !strength) return t;
@@ -209,6 +262,22 @@ function placement(value: unknown, sessionBpm: number) {
         t === positions[i - 1] || t === positions[i + 1] ? original[i] : t;
       if (notes[i][0] >= 128)
         throw Error("Take exceeds eight bars. Try a shorter phrase.");
+    }
+    // Move a connected release with the following attack. Snapping just
+    // the starts can turn a single sung line into chords and holes.
+    if (pitched && grid && strength) {
+      for (let i = 1; i < notes.length; i++) {
+        const prev = notes[i - 1];
+        const gap = original[i] - original[i - 1] - prev[2];
+        if (
+          Math.abs(gap) > steps(20) ||
+          original[i - 2] === original[i - 1] ||
+          original[i] === original[i + 1] ||
+          original[i] === original[i - 1]
+        )
+          continue;
+        prev[2] = clamp(notes[i][0] - prev[0] - gap, 0.1, 128);
+      }
     }
   };
   return { bpm, bars, steps, place };
@@ -242,9 +311,27 @@ export function interpretReply(
   score: Score,
   take: Phrase,
   raw: string,
+  previous?: Score,
 ): Outcome {
   const reply = parseReply(raw);
-  if (take.target === "Auto" && Object.keys(reply).length === 1) {
+  if (previous && Object.hasOwn(reply, "adjust")) {
+    const adjusted = applyPatch(previous, reply);
+    const result = draft(score);
+    const lanes: number[] = [];
+    if (!hasMusic(score)) result.bpm = adjusted.bpm;
+    for (const [lane, notes] of adjusted.tracks.entries()) {
+      if (!notes.length) continue;
+      if (take.target !== "Auto" && destinations[take.target] !== lane)
+        throw Error("The model chose another track. Take unchanged.");
+      lanes.push(lane);
+      result.tracks[lane] = notes;
+      result.levels[lane] = adjusted.levels[lane];
+      result.effects[lane] = dry();
+      if (lane === destinations.Synth) result.synth = adjusted.synth;
+    }
+    return finishTake(score, result, lanes, adjusted.bars, true);
+  }
+  if (!previous && take.target === "Auto" && Object.keys(reply).length === 1) {
     if (Object.hasOwn(reply, "edit"))
       return { score: applyPatch(score, reply.edit), lanes: [] };
     if (
@@ -353,13 +440,24 @@ export function interpretReply(
   for (const lane of lanes) {
     const notes = result.tracks[lane];
     notes.sort((a, b) => a[0] - b[0]);
-    plan.place(notes, start);
+    plan.place(notes, start, lane !== 3);
     bars = Math.max(bars, occupiedBars(notes, !plan.bars));
   }
+  return finishTake(score, result, lanes, bars, !!plan.bars);
+}
+
+function finishTake(
+  score: Score,
+  result: Score,
+  lanes: number[],
+  bars: number,
+  repeat: boolean,
+): Outcome {
   const layered = score.tracks.some((t, i) => t.length && !lanes.includes(i));
   result.bars = layered ? Math.max(score.bars, bars) : bars;
   return {
-    score: arrange(score, result, plan.bars ? bars * 16 : undefined),
+    score: arrange(score, result, repeat ? bars * 16 : undefined),
     lanes,
+    partBars: bars,
   };
 }

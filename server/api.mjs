@@ -91,7 +91,7 @@ export async function api(request, env) {
       409,
     );
   if (!env.PHONON_SESSION_SECRET)
-    return failure("Model service is unavailable.", 503);
+    return failure("This studio has no session secret. Contact the host.", 503);
 
   if (Number(request.headers.get("content-length")) > limit)
     return failure("Request too large.", 413);
@@ -151,9 +151,13 @@ export async function api(request, env) {
       )
         return failure("Use a prompt between 1 and 3,000 characters.");
     }
-    let score;
+    let score, previous;
     try {
       score = validate(data.score);
+      if (recording && correction && data.previous) {
+        const { bars, bpm, tracks, style, synth } = validate(data.previous);
+        previous = { bars, bpm, tracks, style, synth };
+      }
     } catch {
       return failure("Reopen your project or undo the last edit.");
     }
@@ -166,8 +170,8 @@ export async function api(request, env) {
           vendor,
           key,
           model,
-          takeInstructions(take),
-          { score, take, correction, focus },
+          takeInstructions(take, !!previous),
+          { score, take, correction, previous, focus },
           audio,
         )
       : await complete(vendor, key, model, instructions, {

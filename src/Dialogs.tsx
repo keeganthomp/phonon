@@ -1,5 +1,6 @@
-import { For, Show, onCleanup, createSignal } from "solid-js";
+import { For, Show } from "solid-js";
 import { I } from "./Icon";
+import { Review } from "./Review";
 import { ModelCheck } from "./ModelCheck";
 import { ModelPicker } from "./ModelPicker";
 import { download, wav } from "./audio";
@@ -13,98 +14,6 @@ const examples = [
   "Add a short delay to Keys",
   "Add a syncopated bass line",
 ];
-
-function Review(props: { studio: Studio }) {
-  const { capture, open, playing, toggle } = props.studio;
-  const clip = capture.review()!;
-  let feedback!: HTMLInputElement;
-  const audio = new Audio("data:audio/wav;base64," + clip.audio);
-  const [hearing, setHearing] = createSignal(false);
-  audio.onended = () => setHearing(false);
-  onCleanup(() => {
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
-  });
-  async function preview() {
-    if (!audio.paused) {
-      audio.pause();
-      setHearing(false);
-      return;
-    }
-    if (playing()) await toggle();
-    try {
-      audio.currentTime = 0;
-      await audio.play();
-      setHearing(true);
-    } catch {
-      props.studio.error(Error("Can’t play that recording."));
-    }
-  }
-  return (
-    <>
-      <button onclick={preview} class="preview">
-        <I n="mic" />
-        {hearing() ? "Stop original" : "Hear original"}
-        <small>{(clip.take.durationMs / 1000).toFixed(1)} s</small>
-      </button>
-      <Show when={clip.failure}>
-        <p role="alert">{clip.failure} Your take is still here.</p>
-      </Show>
-      <Show when={clip.elapsed}>
-        {(ms) => (
-          <p>
-            {clip.provider.model} · {(ms() / 1000).toFixed(2)} s response
-          </p>
-        )}
-      </Show>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const correction = feedback.value;
-          open("");
-          capture.retry(correction);
-        }}
-      >
-        <label for="feedback">
-          {clip.failure ? "Add a note (optional)" : "What should change?"}
-        </label>
-        <input
-          id="feedback"
-          ref={feedback}
-          value={clip.correction ?? ""}
-          maxlength="500"
-          placeholder={
-            clip.take.target === "Hum" || clip.take.target === "Bass"
-              ? "Keep the last note longer"
-              : "The second hit was a snare"
-          }
-        />
-        <p>
-          Resend the original audio and your feedback to {clip.provider.model}.
-          API charges may apply.
-        </p>
-        <button class="begin">Try again</button>
-      </form>
-      <button
-        onclick={() => {
-          capture.feedback(feedback.value);
-          props.studio.requestAudio("Review take", true);
-        }}
-      >
-        Change model
-      </button>
-      <button
-        onclick={() => {
-          open("");
-          capture.discard();
-        }}
-      >
-        Forget recording
-      </button>
-    </>
-  );
-}
 
 export function Dialogs(props: { studio: Studio }) {
   const {
@@ -216,6 +125,9 @@ export function Dialogs(props: { studio: Studio }) {
                             score. API charges may apply. You can review the
                             last take in this tab.
                           </p>
+                          <button onclick={() => pick("Auto")}>
+                            Import audio · Auto
+                          </button>
                           <For each={takes}>
                             {(m) => (
                               <div class="choice">

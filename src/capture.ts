@@ -4,6 +4,7 @@ import WorkerClass from "./transcribe.worker?worker&inline";
 import { PhraseGate } from "./phrase.ts";
 import { emptyScore, type Score } from "./score.ts";
 import {
+  isolate,
   interpretReply,
   type Take,
   type Target,
@@ -24,6 +25,8 @@ type Review = Prepared & {
   elapsed?: number;
   failure?: string;
   correction?: string;
+  result?: Score;
+  skipped?: boolean;
 };
 type Packet = { samples: Float32Array; sr: number; to: Target };
 type Actions = {
@@ -32,7 +35,7 @@ type Actions = {
   focus: (score: Score) => number | undefined;
   transport: (text: string) => Promise<void>;
   provider: () => Provider | undefined;
-  commit: (score: Score, lanes: number[], model: string) => void;
+  commit: (score: Score, lanes: number[], model: string, part?: Score) => void;
   message: (s: string) => void;
   pause: () => void;
 };
@@ -49,7 +52,8 @@ async function submit(
     take,
     provider,
     audio,
-  }: Prepared & { base: Score; provider: Provider },
+    result,
+  }: Prepared & { base: Score; provider: Provider; result?: Score },
   signal: AbortSignal,
   onRetry: RetryNotice,
   correction?: string,
@@ -60,6 +64,7 @@ async function submit(
   const raw = await perform(base, take, provider, audio, {
     signal,
     correction,
+    previous: correction ? result : undefined,
     onRetry,
     focus,
   });
@@ -187,6 +192,7 @@ export function createCapture(actions: Actions) {
         current,
         provider: chosen,
         correction,
+        result: "base" in source ? source.result : undefined,
       };
       remember(clip);
       const { raw, elapsed } = await submit(
@@ -197,7 +203,12 @@ export function createCapture(actions: Actions) {
         actions.focus(score),
       );
       if (stale()) return;
-      const reply = interpretReply(score, take, raw);
+      const reply = interpretReply(
+        score,
+        take,
+        raw,
+        correction ? clip.result : undefined,
+      );
       if ("transport" in reply) {
         remember(undefined);
         if (reply.transport === "stop listening") {
@@ -205,19 +216,32 @@ export function createCapture(actions: Actions) {
           actions.message("Mic off");
         } else await actions.transport(reply.transport);
       } else {
-        actions.commit(reply.score, reply.lanes, chosen.model);
+        const part = reply.partBars
+          ? isolate(reply.score, reply.lanes, reply.partBars)
+          : undefined;
+        actions.commit(reply.score, reply.lanes, chosen.model, part);
         remember(
           reply.lanes.length ||
             reply.score.tracks.some(
               (lane, i) => lane.length && lane !== score.tracks[i],
             )
-            ? { ...clip, current: actions.score(), elapsed }
+            ? {
+                ...clip,
+                current: actions.score(),
+                elapsed,
+                result: part,
+                correction: undefined,
+              }
             : undefined,
         );
       }
     } catch (error) {
       if (!stale() && clip && clip === review() && error instanceof Error)
-        remember({ ...clip, failure: error.message });
+        remember({
+          ...clip,
+          failure: error.message,
+          skipped: !!queue() || active(),
+        });
       throw error;
     } finally {
       if (pending === controller) {
@@ -232,10 +256,14 @@ export function createCapture(actions: Actions) {
     try {
       await interpret(source, correction);
     } catch (error) {
-      if (current === session)
+      if (current === session) {
+        // A queued "change that" must never target an unrelated earlier part.
+        // Close the mic and keep the failed take available for explicit retry.
+        cancel();
         actions.message(
           error instanceof Error ? error.message : "Try another take.",
         );
+      }
     } finally {
       if (current === session) {
         const next = queue();
@@ -256,12 +284,16 @@ export function createCapture(actions: Actions) {
     if (working()) enqueue(packet);
     else void resolvePhrase(packet);
   }
+  function sendPhrase() {
+    const samples = gate?.finish();
+    mark(false);
+    if (samples) ready(samples);
+    return !!samples;
+  }
   function finish() {
     if (opening()) return cancel();
     // Close the mic without aborting an already submitted phrase.
-    const samples = gate?.finish();
-    if (samples) ready(samples);
-    else if (!working()) actions.message("Mic off");
+    if (!sendPhrase() && !working()) actions.message("Mic off");
     release();
   }
   function packet(block: Float32Array, rms: number) {
@@ -342,13 +374,15 @@ export function createCapture(actions: Actions) {
     working,
     queued: () => !!queue(),
     begin,
+    sendPhrase,
     finish,
     cancel,
     notice,
     review,
-    feedback(correction: string) {
+    feedback(correction: string, target: Target) {
       const clip = review();
-      if (clip) remember({ ...clip, correction });
+      if (clip)
+        remember({ ...clip, correction, take: { ...clip.take, target } });
     },
     retarget(provider: Provider) {
       const r = review();
@@ -356,10 +390,13 @@ export function createCapture(actions: Actions) {
         remember({ ...r, provider, elapsed: undefined, failure: undefined });
     },
     discard: () => remember(undefined),
-    retry(correction: string) {
+    retry(correction: string, target: Target) {
       const r = review();
       if (r && !mode() && !working())
-        void resolvePhrase(r, correction.trim() || undefined);
+        void resolvePhrase(
+          { ...r, take: { ...r.take, target } },
+          correction.trim() || undefined,
+        );
     },
     async check(
       samples: Float32Array,
@@ -390,6 +427,6 @@ export function createCapture(actions: Actions) {
       return { score: reply.score, elapsed };
     },
     music: (samples: Float32Array, sr: number, to: Target) =>
-      interpret({ samples, sr, to }),
+      resolvePhrase({ samples, sr, to }),
   };
 }

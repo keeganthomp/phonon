@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { demo } from "./fixture.js";
 import { emptyScore, dry } from "../src/score.ts";
-import { interpretReply, validTake } from "../src/performance.ts";
+import {
+  interpretReply,
+  validTake,
+  isolate,
+  sectionCue,
+} from "../src/performance.ts";
 import { PhraseGate } from "../src/phrase.ts";
 import { perform } from "../src/models.ts";
 
@@ -332,4 +337,151 @@ test("a spoken direction and a six-note hum share one take without singing the w
   assert.throws(() => play({ startMs: 1111 }));
   assert.throws(() => play({ synth: pitch.slice(10) }));
   assert.equal(play({ startMs: 0, synth: pitch }).tracks[4].length, 15);
+});
+
+test("snapped singing preserves connected releases, rests and deliberate chords", () => {
+  const melody = {
+    ...take,
+    hits: [],
+    durationMs: 1500,
+    tones: [
+      [100, 60, 1, 298],
+      [398, 62, 0.9, 170],
+      [568, 64, 0.8, 310],
+      [1100, 67, 0.7, 300],
+    ],
+  };
+  const play = (timing, extra) =>
+    interpretReply(
+      emptyScore(),
+      melody,
+      JSON.stringify({
+        keys: [60, 62, 64, 67],
+        timing: { bpm: 120, bars: 1, grid: 8, ...timing },
+        extra,
+      }),
+    ).score.tracks[0];
+  for (const strength of [0.2, 0.5, 1]) {
+    const notes = play({ strength });
+    for (let i = 0; i < 2; i++)
+      assert.ok(Math.abs(notes[i][0] + notes[i][2] - notes[i + 1][0]) < 1e-9);
+    assert.equal(notes[2][2], 2.48);
+    assert.equal(notes[3][2], 2.4);
+  }
+  assert.deepEqual(
+    play({ grid: 0 }).map((n) => n[2]),
+    [2.384, 1.36, 2.48, 2.4],
+  );
+  assert.equal(play({}, [[0, 398, 65, 230, 0.8]])[0][2], 2.384);
+});
+
+test("Talk admits quiet humming after a quiet lead-in without opening on room noise", () => {
+  for (const rate of [16000, 44100, 48000]) {
+    const gate = new PhraseGate(rate, true);
+    const send = (rms) =>
+      gate.push(new Float32Array(rate / 50).fill(rms), rms, 120);
+    for (let i = 0; i < 50; i++) send(0.0006);
+    assert.ok(!gate.active);
+    for (let i = 0; i < 40; i++) send(0.00425);
+    assert.ok(gate.active);
+    assert.ok(gate.finish().length >= 0.8 * rate);
+    const room = new PhraseGate(rate, true);
+    for (let i = 0; i < 120; i++)
+      room.push(new Float32Array(rate / 50), 0.005 + (i % 5) * 0.0002, 96);
+    assert.ok(!room.active);
+  }
+});
+
+test("timing evidence after a spoken direction gives the model the actual pulse choices", () => {
+  const notes = [2025, 2332, 2621, 3230, 3516, 3831];
+  const mixed = {
+    ...take,
+    durationMs: 4525,
+    hits: [],
+    tones: [
+      [200, 52, 1, 340],
+      [710, 53, 0.8, 780],
+      ...notes.map((at, i) => [at, 55, 1, i === 2 ? 493 : 230]),
+    ],
+  };
+  const cue = sectionCue(mixed);
+  assert.match(cue, /2025ms: 6 tones.*100 BPM at grid 8/);
+  assert.match(cue, /50 BPM at grid 16/);
+  assert.equal(
+    sectionCue({
+      ...take,
+      target: "Beatbox",
+      hits: [
+        [0, 1, 1],
+        [123, 1, 1],
+        [382, 1, 1],
+        [540, 1, 1],
+      ],
+    }),
+    undefined,
+  );
+  const raw = JSON.stringify({
+    startMs: 2025,
+    timing: { bpm: 102, bars: 1, grid: 8 },
+    keys: [0, 0, 55, 55, 58, 60, 58, 55],
+  });
+  assert.equal(interpretReply(emptyScore(), mixed, raw).score.bpm, 102);
+});
+
+test("an isolated bar is corrected once and tiled into the session without touching other parts", () => {
+  const base = demo();
+  const original = interpretReply(
+    base,
+    take,
+    JSON.stringify({
+      timing: { bpm: 96, bars: 1, grid: 0 },
+      synth: [59, 62],
+      voice: 1,
+    }),
+  );
+  const previous = isolate(original.score, original.lanes, original.partBars);
+  assert.equal(previous.bars, 1);
+  assert.equal(previous.tracks.flat().length, 2);
+  assert.equal(previous.synth, 1);
+  const raw = '{"adjust":{"lane":4,"notes":[2],"stretch":1.5}}';
+  const fixed = interpretReply(base, take, raw, previous);
+  assert.deepEqual(fixed.lanes, [4]);
+  assert.equal(fixed.score.tracks[4].length, 2 * base.bars);
+  assert.equal(fixed.score.synth, 1);
+  for (let i = 0; i < 4; i++)
+    assert.equal(fixed.score.tracks[i], base.tracks[i]);
+  for (let i = 0; i < base.bars; i++) {
+    const [a, b] = fixed.score.tracks[4].slice(i * 2);
+    assert.deepEqual(a, original.score.tracks[4][2 * i]);
+    assert.equal(b[2], previous.tracks[4][1][2] * 1.5);
+    assert.equal(b[3], previous.tracks[4][1][3]);
+  }
+  assert.throws(() =>
+    interpretReply(base, { ...take, target: "Beatbox" }, raw, previous),
+  );
+  assert.throws(() =>
+    interpretReply(base, take, '{"edit":{"bpm":110}}', previous),
+  );
+  assert.throws(() => interpretReply(base, take, raw));
+  assert.deepEqual(base, demo());
+});
+
+test("fast steady Talk phrases finish sooner and tolerate a missing hit", () => {
+  for (const sr of [16000, 44100, 48000]) {
+    const gate = new PhraseGate(sr, true);
+    const block = new Float32Array(sr / 50);
+    const push = (loud) => gate.push(block, loud ? 0.12 : 0, 120);
+    function rhythm(intervals) {
+      for (const length of intervals)
+        for (let i = 0; i < length; i++) assert.equal(push(i < 4), undefined);
+      for (let i = 0; i < 4; i++) assert.equal(push(true), undefined);
+      let tail = 1;
+      while (!push(false)) assert.ok(++tail < 50);
+      return tail * 20;
+    }
+    assert.equal(rhythm([10, 10, 10, 10, 10, 10, 10]), 400);
+    assert.equal(rhythm([12, 12, 12, 12, 12, 12, 12]), 460);
+    assert.equal(rhythm([12, 12, 12, 12, 12, 24, 12]), 620);
+    assert.equal(rhythm([10, 11, 14, 10, 12, 10, 12]), 620);
+  }
 });

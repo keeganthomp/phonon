@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { measure } from "../src/listen.ts";
+
+const rates = [16000, 44100, 48000];
+const tau = 2 * Math.PI;
+
+// Continuous phase, changing vowel strength and a little breath noise.
+// Each transition slides for the first part of the new note.
+function sing(
+  sr,
+  pitches,
+  { duration = 0.37, slide = 0, depth = 0.5, accents } = {},
+) {
+  let phase = 0,
+    seed = 15820;
+  const samples = new Float32Array(
+    Math.round(sr * (duration * pitches.length + 0.2)),
+  );
+  for (let i = 0; i < samples.length; i++) {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    samples[i] = 0.002 * (seed / 2147483648 - 1);
+    const t = (i - Math.round(sr * 0.1)) / sr;
+    const k = Math.floor(t / duration);
+    if (pitches[k] === undefined) continue;
+    const u = t - k * duration;
+    const glide =
+      k && u < slide ? (pitches[k - 1] - pitches[k]) * (1 - u / slide) : 0;
+    const midi = pitches[k] + glide + depth * Math.sin(tau * 5.4 * t);
+    phase += (tau * 440 * 2 ** ((midi - 69) / 12)) / sr;
+    const gain = accents
+      ? accents[k] * (0.1 + 0.9 * Math.min(1, u / 0.03, (duration - u) / 0.03))
+      : 1;
+    const vowel =
+      Math.sin(phase) +
+      0.42 * Math.sin(2 * phase) +
+      0.2 * Math.sin(3 * phase) +
+      0.09 * Math.sin(4 * phase);
+    samples[i] += 0.32 * gain * (1 + 0.12 * Math.sin(tau * 6 * t)) * vowel;
+  }
+  return measure(samples, sr, 120).tones;
+}
+
+test("wide vibrato holds a single pitch and keeps deliberate semitone changes", () => {
+  for (const sr of rates) {
+    const held = sing(sr, [57], { duration: 1.2, depth: 0.7 });
+    assert.deepEqual(
+      held.map((t) => t[1]),
+      [57],
+    );
+    assert.ok(held[0][3] >= 1190);
+    const notes = [57, 58, 59, 60];
+    const run = sing(sr, notes, { depth: 0.55, duration: 0.29 });
+    assert.deepEqual(
+      run.map((t) => t[1]),
+      notes,
+    );
+    run.forEach(([at], i) => assert.ok(Math.abs(at - 100 - i * 290) <= 30));
+  }
+});
+
+test("legato slides retain the two endpoints without adding passing pitches", () => {
+  for (const sr of rates) {
+    const notes = [57, 60, 65, 62];
+    const run = sing(sr, notes, { slide: 0.08, depth: 0.5 });
+    assert.deepEqual(
+      run.map((t) => t[1]),
+      notes,
+    );
+    run.forEach(([at], i) =>
+      assert.ok(Math.abs(at - 100 - i * 370 - (i ? 40 : 0)) <= 30),
+    );
+  }
+});
+
+test("soft repeated vowels survive louder syllables in a continuous take", () => {
+  const accents = [1, 0.2, 0.85, 0.15];
+  for (const sr of rates) {
+    const run = sing(sr, [57, 57, 57, 57], {
+      accents,
+      depth: 0.3,
+      duration: 0.5,
+    });
+    assert.equal(run.length, 4);
+    run.forEach(([at, note, strength], i) => {
+      assert.equal(note, 57);
+      assert.ok(Math.abs(at - 100 - i * 500) <= 15);
+      assert.ok(Math.abs(strength - Math.sqrt(accents[i])) < 0.1);
+    });
+  }
+});

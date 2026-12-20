@@ -10,7 +10,7 @@ const mod = fetch(file)
 let ctx: AudioContext,
   ready: Promise<void>,
   output: ReturnType<typeof schedule> | undefined;
-export async function init(cb: (meter: Float64Array) => void) {
+export async function init(cb: (meter: Float64Array | null) => void) {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: "interactive" });
     const url = "data:text/javascript;base64," + btoa(js);
@@ -26,7 +26,7 @@ export async function init(cb: (meter: Float64Array) => void) {
             output?.acknowledge();
             return;
           }
-          node.port.postMessage(false);
+          if (data) node.port.postMessage(false);
           cb(data);
         };
         node.connect(ctx.destination);
@@ -36,8 +36,13 @@ export async function init(cb: (meter: Float64Array) => void) {
   await ctx.resume();
   await ready;
 }
-export function update(p: Score, play: boolean, seek?: number) {
-  output?.submit(p, play, seek);
+export function update(
+  p: Score,
+  play: boolean,
+  seek: number | undefined,
+  loop: boolean,
+) {
+  output?.submit(p, play, seek, loop);
 }
 export function download(blob: Blob, name: string) {
   const a = document.createElement("a");
@@ -52,7 +57,7 @@ export async function sample(p: Score, rate: number) {
   return samples;
 }
 
-export async function wav(p: Score, name: string) {
+export async function renderWave(p: Score) {
   const length = frameCount(p, 48000),
     d = pcmWave(length, 48000);
   await renderLoop(await mod, p, 48000, (out, i) => {
@@ -65,10 +70,10 @@ export async function wav(p: Score, name: string) {
         true,
       );
   });
-  download(
-    new Blob([d.buffer as ArrayBuffer], { type: "audio/wav" }),
-    name + ".wav",
-  );
+  return new Blob([d.buffer as ArrayBuffer], { type: "audio/wav" });
+}
+export async function wav(p: Score, name: string) {
+  download(await renderWave(p), name + ".wav");
 }
 let level = 0;
 export const micLevel = () => level;
