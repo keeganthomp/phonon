@@ -1,0 +1,28 @@
+{
+  "productName": "phonon",
+  "version": "0.4.0",
+  "identifier": "studio.phonon.desktop",
+  "build": {
+    "beforeDevCommand": "npm run icon && npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run icon && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "phonon",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 640,
+        "minHeight": 640
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/128x128.png"],
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

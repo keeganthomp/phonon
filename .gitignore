@@ -1,0 +1,45 @@
+# Build outputs
+node_modules/
+dist/
+build/
+target/
+src/core.wasm
+src-tauri/gen/
+src-tauri/icons/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Credentials and local deployment state
+.env
+.env.*
+.dev.vars*
+.npmrc
+.wrangler/
+.openai/
+.vercel/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.token
+*credentials*.json
+*secret*.json
+
+# User projects and captures
+*.phonon
+*.wav
+*.aif*
+*.flac
+*.m4a
+*.mp3
+*.ogg
+*.webm
+*.mp4
+*.mov
+*.zip
+*.tar*
+.DS_Store

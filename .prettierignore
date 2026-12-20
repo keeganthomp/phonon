@@ -1,0 +1,7 @@
+dist
+build
+target
+**/target
+src-tauri/gen
+src-tauri/icons
+package-lock.json

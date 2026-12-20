@@ -1,0 +1,317 @@
+//! Allocation-free synthesis for a fixed-size score and one audio context.
+
+use std::f32::consts::TAU;
+
+static SINE: [f32; 4097] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
+
+// Cycles are in Q0.32. Wrapping add handles phase rollover.
+#[inline(always)]
+fn sine(phase: u32) -> f32 {
+    let i = (phase >> 20) as usize;
+    let f = (phase & 0xfffff) as f32 / 1048576.;
+    SINE[i] + (SINE[i + 1] - SINE[i]) * f
+}
+
+#[derive(Clone, Copy)]
+struct Voice {
+    id: usize,
+    age: f32,
+    step: u32,
+    detune: u32,
+    second: u32,
+    len: f32,
+    tail: f32,
+    phase: u32,
+}
+
+pub struct Engine {
+    grid: [f32; 128 * 8],
+    voices: [Voice; 64],
+    active: u64,
+    next: usize,
+    clock: f64,
+    noise: u32,
+    delay: [f32; 24000],
+    head: usize,
+    previous: f32,
+    low: f32,
+    peaks: [f32; 4],
+    gains: [f32; 4],
+    targets: [f32; 4],
+    mix_ready: bool,
+    pub out: [f32; 4096],
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    pub const fn new() -> Self {
+        Self {
+            grid: [0.; 1024],
+            voices: [Voice {
+                id: 0,
+                age: 0.,
+                step: 0,
+                detune: 0,
+                second: 0,
+                len: 0.,
+                tail: 0.,
+                phase: 0,
+            }; 64],
+            active: 0,
+            next: 0,
+            clock: 0.,
+            noise: 5,
+            delay: [0.; 24000],
+            head: 0,
+            previous: 0.,
+            low: 0.,
+            peaks: [0.; 4],
+            gains: [1.; 4],
+            targets: [1.; 4],
+            mix_ready: false,
+            out: [0.; 4096],
+        }
+    }
+
+    fn trigger(&mut self, step: usize, sec: f32, dt: f32) {
+        for lane in 0..4 {
+            let i = 2 * (lane * 128 + step);
+            let note = self.grid[i];
+
+            if note < 1. {
+                continue;
+            }
+            let id = if lane == 3 { 3 + note as usize } else { lane };
+            for offset in if lane == 1 {
+                &[0., 7., 14.][..]
+            } else {
+                &[0.][..]
+            } {
+                let delta = 440. * 2f32.powf((note + offset - 69.) / 12.) * dt * 4294967296.;
+                self.voices[self.next] = Voice {
+                    id,
+                    age: 0.,
+                    step: delta as u32,
+                    detune: (delta * 1.005) as u32,
+                    second: 0,
+                    len: if lane < 3 { self.grid[i + 1] * sec } else { 0. },
+                    tail: match id {
+                        0 => 0.38,
+                        1 => 0.55,
+                        2 => 0.052,
+                        4 => 0.31,
+                        5 => 0.15,
+                        _ => 0.06,
+                    },
+                    phase: 0,
+                };
+                self.active |= 1 << self.next;
+                self.next = (self.next + 1) % self.voices.len();
+            }
+        }
+    }
+
+    pub fn render(&mut self, n: usize, sr: f32, bpm: f32, wet: f32, style: u32, brightness: f32) {
+        self.peaks = [0.; 4];
+        if !self.mix_ready {
+            self.gains = self.targets;
+            self.mix_ready = true;
+        }
+        let dt = 1. / sr;
+        let sec = 15. / bpm;
+        let phase_step = dt as f64 / sec as f64;
+        let delay_len = ((sr * 0.31) as usize).clamp(1, self.delay.len());
+        let mut step = self.clock.floor() as usize;
+        let mut start = self.clock.fract() == 0.;
+        for i in 0..n {
+            if start {
+                self.trigger(step, sec, dt);
+            }
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 17;
+            self.noise ^= self.noise << 5;
+            let noise = self.noise as i32 as f32 / 2147483648.;
+            let high = noise - self.previous;
+            self.previous = noise;
+            let mut lanes = [0f32; 4];
+            // Iterate active slots in mix order. Silence costs no voice scans.
+            let mut mask = self.active;
+            while mask != 0 {
+                let slot = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let v = &mut self.voices[slot];
+                let t = v.age;
+                let p = v.phase;
+                let tail = v.tail;
+                let end = v.len;
+                if t > end + tail {
+                    self.active &= !(1_u64 << slot);
+                    continue;
+                }
+                let release = if t <= end {
+                    1.
+                } else {
+                    (1. - (t - end) / tail).powi(2)
+                };
+                let sample = match v.id {
+                    0 => {
+                        let tone = match style {
+                            1 => {
+                                sine(p)
+                                    + 0.36 * sine(p.wrapping_mul(2))
+                                    + 0.19 * sine(p.wrapping_mul(3))
+                            }
+                            2 => sine(p.wrapping_add_signed(
+                                (1503843606. * sine(p.wrapping_mul(2)) / (1. + t * 9.)) as i32,
+                            )),
+                            _ => {
+                                sine(p)
+                                    + 0.28 * sine(p.wrapping_mul(2))
+                                    + 0.12 * sine(p.wrapping_mul(4)) / (1. + 30. * t)
+                            }
+                        };
+                        0.23 * tone * (t * 220.).min(1.)
+                            / (1. + t * if style == 1 { 0.6 } else { 3.6 })
+                    }
+                    1 => 0.075 * (sine(p) + 0.42 * sine(v.second)) * (t * 5.).min(1.),
+                    2 => 0.29 * (sine(p) + 0.22 * sine(p.wrapping_mul(2))) * (t * 140.).min(1.),
+                    4 => 0.64 * (TAU * (47. * t + 2.4 * (1. - (-58. * t).exp()))).sin(),
+                    5 => 0.32 * noise + 0.17 * (TAU * 183. * t).sin(),
+                    _ => 0.14 * high,
+                };
+                lanes[v.id.min(3)] += sample * release;
+                v.age += dt;
+                v.phase = p.wrapping_add(v.step);
+                v.second = v.second.wrapping_add(v.detune);
+            }
+            let mut mix = 0.;
+            for (k, level) in lanes.iter().enumerate() {
+                let delta = self.targets[k] - self.gains[k];
+                self.gains[k] += delta.clamp(-150. * dt, 150. * dt);
+                let value = level * self.gains[k];
+                self.peaks[k] = self.peaks[k].max(value.abs());
+                mix += value;
+            }
+            let echo = self.delay[self.head];
+            self.delay[self.head] = mix + echo * 0.36;
+            self.head += 1;
+            if self.head >= delay_len {
+                self.head = 0;
+            }
+            self.low += (mix + wet * echo - self.low) * brightness;
+            self.out[i] = self.low / (1. + 0.42 * self.low.abs());
+            self.clock += phase_step;
+            if self.clock >= 128. {
+                self.clock -= 128.;
+            }
+            let next = self.clock as usize;
+            start = next != step;
+            step = next;
+            if start && i + 1 == n {
+                self.trigger(step, sec, dt);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use super::*;
+
+    // Each wasm instance belongs to exactly one AudioWorklet or export renderer.
+    // Calls are synchronous, and the host never accesses the buffers during render.
+    static mut E: Engine = Engine::new();
+
+    #[no_mangle]
+    pub unsafe extern "C" fn peaks() -> *mut f32 {
+        std::ptr::addr_of_mut!(E.peaks).cast()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn levels() -> *mut f32 {
+        std::ptr::addr_of_mut!(E.targets).cast()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn grid() -> *mut f32 {
+        std::ptr::addr_of_mut!(E.grid).cast()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn seek(pos: f64) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        // Keep the resident score, reset only the state of synthesis.
+        e.active = 0;
+        e.delay.fill(0.);
+        e.next = 0;
+        e.head = 0;
+        e.noise = 5;
+        e.previous = 0.;
+        e.low = 0.;
+        e.mix_ready = false;
+        e.clock = pos;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn render(
+        n: usize,
+        sr: f32,
+        bpm: f32,
+        wet: f32,
+        style: u32,
+        bright: f32,
+    ) -> f64 {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.render(n, sr, bpm, wet, style, bright);
+        e.clock
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn output() -> *mut f32 {
+        std::ptr::addr_of_mut!(E.out).cast()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sine_accuracy() {
+        for p in (0..u32::MAX).step_by(65537) {
+            assert!(
+                (sine(p) - ((p as f64) * std::f64::consts::TAU / 4294967296.).sin() as f32).abs()
+                    < 0.000001
+            );
+        }
+    }
+
+    #[test]
+    fn stress() {
+        let mut e = Engine::new();
+        for (lane, pair) in e
+            .grid
+            .chunks_mut(256)
+            .zip([[69., 3.], [50., 8.], [40., 2.], [1., 1.]])
+        {
+            for row in lane.chunks_mut(2) {
+                row.copy_from_slice(&pair);
+            }
+        }
+        let mut times = Vec::new();
+        for _ in 0..6400 {
+            let now = std::time::Instant::now();
+            e.render(128, 48000., 160., 0.3, 2, 0.8);
+            times.push(now.elapsed());
+            assert!(e.out[..128].iter().all(|v| v.is_finite()));
+        }
+        times.sort();
+        println!("128 frame native p99 {:?}", times[6336]);
+        assert!((e.clock - 54.04444).abs() < 0.01);
+    }
+}

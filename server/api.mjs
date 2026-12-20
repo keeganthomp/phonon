@@ -1,0 +1,130 @@
+import { complete, listModels } from "./providers.mjs";
+import { instructions } from "../src/patch.ts";
+import { validate } from "../src/score.ts";
+
+const utf8 = new TextEncoder();
+const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const encode = (data) => btoa(String.fromCharCode(...new Uint8Array(data)));
+const reply = (value, status = 200) =>
+  Response.json(value, {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+const failure = (error, status = 400) => reply({ error }, status);
+
+// No per-user server state. Only the authenticated visitor on this site can
+// reuse the encrypted, provider-specific session handle, for up to eight hours.
+async function session(secret, user, vendor) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    bytes(secret),
+    "AES-GCM",
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const params = (iv) => ({
+    name: "AES-GCM",
+    iv,
+    additionalData: utf8.encode(JSON.stringify([user, vendor])),
+  });
+  return {
+    async seal(apiKey) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plain = utf8.encode(
+        JSON.stringify([Date.now() + 8 * 3600000, apiKey]),
+      );
+      return (
+        encode(iv) +
+        "." +
+        encode(await crypto.subtle.encrypt(params(iv), key, plain))
+      );
+    },
+    async open(ticket) {
+      try {
+        const [nonce, body] = ticket.split(".");
+        const plain = await crypto.subtle.decrypt(
+          params(bytes(nonce)),
+          key,
+          bytes(body),
+        );
+        const [expiry, apiKey] = JSON.parse(new TextDecoder().decode(plain));
+        if (Date.now() < expiry) return apiKey;
+      } catch {
+        /* Reject stale or invalid handles uniformly. */
+      }
+    },
+  };
+}
+
+export async function api(request, env) {
+  const user = request.headers.get("oai-authenticated-user-id");
+  if (!user) return failure("Sign in to your private Phonon studio.", 401);
+  const path = new URL(request.url).pathname;
+  if (path !== "/api/models" && path !== "/api/edit")
+    return failure("Unknown route.", 404);
+  const site = request.headers.get("sec-fetch-site");
+  if (
+    request.method !== "POST" ||
+    request.headers.get("x-phonon") !== "1" ||
+    !request.headers.get("content-type")?.startsWith("application/json") ||
+    (site && site !== "same-origin")
+  )
+    return failure("Request blocked.", 403);
+  if (!env.PHONON_SESSION_SECRET)
+    return failure("Model service is unavailable.", 503);
+
+  const limit = path === "/api/models" ? 2048 : 32768;
+  if (Number(request.headers.get("content-length")) > limit)
+    return failure("Request too large.", 413);
+  let data;
+  try {
+    if (!request.body) return failure("Invalid input.");
+    const buffer = new Uint8Array(limit);
+    let size = 0;
+    for await (const chunk of request.body) {
+      if (size + chunk.length > limit)
+        return failure("Request too large.", 413);
+      buffer.set(chunk, size);
+      size += chunk.length;
+    }
+    data = JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+  } catch {
+    return failure("Invalid input.");
+  }
+  const vendor = data?.vendor;
+  if (vendor !== "openai" && vendor !== "gemini")
+    return failure("Choose a provider.");
+  try {
+    const vault = await session(env.PHONON_SESSION_SECRET, user, vendor);
+    if (path === "/api/models") {
+      const models = await listModels(vendor, data.key);
+      return reply({ models, ticket: await vault.seal(data.key) });
+    }
+    const key = await vault.open(data.ticket);
+    if (!key) return failure("Session expired. Reconnect your provider.", 401);
+    if (
+      typeof data.request !== "string" ||
+      !data.request.trim() ||
+      data.request.length > 3000
+    )
+      return failure("Use a prompt between 1 and 3,000 characters.");
+    let score;
+    try {
+      score = validate(data.score);
+    } catch {
+      return failure("Invalid score.");
+    }
+    const raw = await complete(vendor, key, data.model, instructions, {
+      score,
+      request: data.request,
+    });
+    return reply({ raw });
+  } catch (e) {
+    if ([400, 401, 403, 429, 502, 504].includes(e.status))
+      return failure(e.message, e.status);
+    return failure("Unable to reach the model service.", 502);
+  }
+}
