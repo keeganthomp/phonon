@@ -284,3 +284,103 @@ test("the model gets comparable rhythm and pitch measurements for uneven syllabl
     /brightness ×100 in order .10,55,34,55,10,55,34,55/,
   );
 });
+
+test("breaths share one timeline and consonants cannot drown out sustained pitch", () => {
+  const melody = [52, 54, 55, 57, 57, 55, 54, 52];
+  const times = [100, 400, 700, 1000, 2500, 2800, 3100, 3400];
+  const tones = times.map((at, i) => [at, melody[i], 0.8, 250]);
+  tones.splice(3, 0, [951, 82, 0.2, 40]);
+  const hits = times.flatMap((t) => [
+    [t, 0.07, 0.82],
+    [t + 80, 0.5, 0.26],
+  ]);
+  const phrase = { ...take, tones, hits, durationMs: 3800 };
+  assert.ok(validTake(phrase));
+  const cue = sectionCue(phrase);
+  assert.equal(cue.match(/pulse/g)?.length, 1);
+  assert.match(cue, /pulse 100 BPM, 2 bars/);
+  assert.match(cue, /0,2,4,6,16,18,20,22/);
+  assert.match(cue, /52,54,55,57,57,55,54,52/);
+  assert.doesNotMatch(cue, /brightness|82/);
+  assert.deepEqual(phrase.tones[3], [951, 82, 0.2, 40]);
+  const fixed = sectionCue(phrase, 112);
+  assert.match(fixed, /Project pulse 112/);
+  assert.equal(fixed.match(/pulse/g)?.length, 1);
+});
+
+test("the timing guide preserves fast notes, octave jumps and a pitched kick in its own context", () => {
+  const tones = [
+    [200, 48, 0.6, 35],
+    [250, 60, 0.65, 40],
+    [500, 72, 0.25, 250],
+    [800, 62, 0.7, 300],
+  ];
+  const cue = sectionCue({ ...take, tones }, 100);
+  assert.match(cue, /48,60,72,62/);
+  assert.match(cue, /0,0.3,2,4/);
+  const hits = Array.from({ length: 8 }, (_, i) => [
+    i * 300,
+    i % 2 ? 0.58 : 0.12,
+    0.76,
+  ]);
+  const rhythm = sectionCue({
+    ...take,
+    hits,
+    tones: [
+      [50, 37, 0.51, 140],
+      [1250, 38, 0.54, 135],
+    ],
+  });
+  assert.match(rhythm, /8 attacks, 2 measurable tones/);
+  assert.match(rhythm, /0,2,4,6,8,10,12,14/);
+});
+
+test("the last suggested attack fits its bar after rounding up to a downbeat", () => {
+  const tones = [100, 850, 1550, 2495].map((at) => [at, 54, 0.77, 200]);
+  const cue = sectionCue({ ...take, tones }, 100);
+  assert.match(cue, /100 BPM, 2 bars/);
+  assert.match(cue, /0,5,10,16/);
+});
+
+test("loose timing retains elapsed time between attacks without forcing a grid", () => {
+  const times = [
+    0, 641, 1110, 1180, 1540, 1840, 2240, 2480, 2700, 2810, 3330, 3590, 4390,
+    4530, 4790,
+  ];
+  const tones = times.map((t) => [t, 55, 0.8, 70]);
+  const cue = sectionCue({ ...take, durationMs: 5000, tones });
+  assert.match(cue, /Loose timing/);
+  assert.match(cue, /Last attack \+4790 ms/);
+  const bpm = Number(cue.match(/pulse (\d+)/)[1]);
+  const grid = cue
+    .match(/positions \[([\d.,]+)\]/)[1]
+    .split(",")
+    .map(Number);
+  assert.equal(grid.length, times.length);
+  grid.forEach((step, i) =>
+    assert.ok(Math.abs((step * 15000) / bpm - times[i]) < 12),
+  );
+});
+
+test("a possible spoken lead-in offers the model the musical entrance without dropping pickups", () => {
+  const tones = [0, 200, 800, 1100, 1400, 1700].map((at, i) => [
+    at,
+    50 + i,
+    0.7,
+    180,
+  ]);
+  const cue = sectionCue({ ...take, tones });
+  assert.match(cue, /50,51,52,53,54,55/);
+  assert.match(cue, /spoken instructions before 800 ms.+52,53,54,55/s);
+  const fixed = sectionCue({ ...take, tones }, 100);
+  assert.match(fixed, /52,53,54,55.+positions \[0,2,4,6\]/);
+  tones[1][3] = 310;
+  assert.doesNotMatch(
+    sectionCue({ ...take, tones }),
+    /spoken instructions before/,
+  );
+  assert.doesNotMatch(
+    sectionCue({ ...take, tones, target: "Synth" }),
+    /instructions/,
+  );
+});

@@ -132,23 +132,28 @@ function spacing(events: number[][]) {
 
 export function sectionCue(take: Phrase, bpm?: number) {
   const starts = phraseStarts(take);
+  if (take.shape) {
+    // A breath can split a melody into sections. Keep the same time origin
+    // and tempo across all of them, including the rests.
+    const reference = timingReference(
+      take.target === "Beatbox" ? [] : take.tones,
+      take.target === "Auto" || take.target === "Beatbox" ? take.hits : [],
+      bpm,
+      starts.length === 2 ? starts[1] : undefined,
+    );
+    if (starts.length === 1) return reference;
+    return [
+      reference,
+      `Breaks before [${starts.slice(1)}] ms. Keep the rests. If a spoken direction introduces music, use the requested sound and return {lead,bpm,bars,tracks} for the music only. Exclude ALL speech notes, move the musical entrance to step 0 and omit edit and transport.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   const lines: string[] = [];
-  let measuredSection = false;
   function describe(from: number, to: number) {
     const within = ([ms]: number[]) => ms >= from && ms < to;
     const tones = take.tones.filter(within);
     const hits = take.hits.filter(within);
-    if (take.shape) {
-      const ruler = timingReference(
-        take.target === "Beatbox" ? [] : tones,
-        take.target === "Auto" || take.target === "Beatbox" ? hits : [],
-        bpm,
-      );
-      if (ruler) measuredSection = true;
-      if (ruler || from || to !== Infinity)
-        lines.push(from + "ms: " + (ruler ?? "no regular spacing"));
-      return;
-    }
     const tune = take.target !== "Beatbox" && spacing(tones);
     const rhythm =
       (take.target === "Beatbox" || take.target === "Auto") && spacing(hits);
@@ -168,24 +173,13 @@ export function sectionCue(take: Phrase, bpm?: number) {
       );
   }
   if (starts.length > 1) {
-    if (!take.shape) {
-      describe(0, Infinity);
-      if (lines.length) lines[0] = "Whole clip " + lines[0];
-    }
+    describe(0, Infinity);
+    if (lines.length) lines[0] = "Whole clip " + lines[0];
     starts.forEach((ms, i) => describe(ms, starts[i + 1] ?? Infinity));
-    // Slow attacks can each look like a separate section. In that case
-    // measure their spacing across the full phrase.
-    if (take.shape && !measuredSection) {
-      lines.length = 0;
-      describe(0, Infinity);
-    }
     lines.push(
-      take.shape
-        ? "Check for a spoken direction BEFORE the performance. If present, omit the entire spoken section and start the music section at step 0. Use the requested instrument."
-        : "Listen through the END. If words introduce music, follow the direction, choose the music startMs and label speech with zeros.",
+      "Listen through the END. If words introduce music, follow the direction, choose the music startMs and label speech with zeros.",
     );
   } else describe(0, Infinity);
-  if (take.shape) return lines.length ? lines.join("\n") : undefined;
   if (lines.length)
     return (
       lines.join("\n") +

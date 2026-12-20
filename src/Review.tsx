@@ -13,7 +13,11 @@ export function Review(props: { studio: Studio }) {
   const clip = capture.review()!;
   const part = clip.result;
   const lanes = part ? partLanes(part) : [];
-  const [target, choose] = createSignal(clip.take.target);
+  const [target, choose] = createSignal(
+    clip.attempt?.target ?? clip.take.target,
+  );
+  const failedSwitch =
+    clip.attempt?.shape !== undefined && clip.attempt.shape !== clip.take.shape;
 
   const [active, select] = createSignal("");
   const [error, report] = createSignal("");
@@ -136,7 +140,9 @@ export function Review(props: { studio: Studio }) {
       </Show>
       <Show when={clip.failure}>
         <p role="alert">
-          {clip.failure} Your recording is here until you leave this tab.
+          {clip.failure}{" "}
+          {failedSwitch && "Your last result is still selected. "}
+          Your recording is here until you leave this tab.
           {clip.skipped && " The next phrase wasn’t sent."}
         </p>
         <Show when={props.studio.retryChoice()}>
@@ -178,9 +184,11 @@ export function Review(props: { studio: Studio }) {
           Feedback can include the last result. API charges may apply.
         </p>
         <button classList={{ begin: !props.studio.retryChoice() }}>
-          {clip.failure
-            ? "Retry with " + modelName(clip.provider.model)
-            : "Try again"}
+          {failedSwitch
+            ? "Revise this result"
+            : clip.failure
+              ? "Retry with " + modelName(clip.provider.model)
+              : "Try again"}
         </button>
       </form>
       <button

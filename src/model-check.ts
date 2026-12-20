@@ -1,4 +1,4 @@
-import { emptyScore, noteName, type Score } from "./score.ts";
+import { emptyScore, noteName, trackName, type Score } from "./score.ts";
 
 export type CheckLane = 0 | 3;
 export function reference(lane: CheckLane) {
@@ -12,31 +12,34 @@ export function reference(lane: CheckLane) {
   return p;
 }
 
-function describe(p: Score, lane: CheckLane) {
+function describe(p: Score, lane: number) {
   const notes = p.tracks[lane];
   const names = notes.slice(0, 12).map(([, id]) => noteName(lane, id));
   if (notes.length > 12) names.push("…");
-  return names.join(" · ") || (lane === 3 ? "No drums" : "No keys");
+  return names.join(" · ") || "No notes";
 }
 
-export function compare(lane: CheckLane, result: Score) {
+export function compare(lane: CheckLane, result: Score, lead: number) {
   const source = reference(lane);
   const expected = source.tracks[lane];
   // Reference attacks are at least 250 ms apart. Match windows never overlap.
   const matches = expected.filter(([step, id]) =>
-    result.tracks[lane].some(
+    result.tracks[lead].some(
       ([at, note]) =>
         note === id &&
         Math.abs((15000 * at) / result.bpm - (15000 * step) / source.bpm) <= 80,
     ),
   ).length;
-  const count = result.tracks.reduce((n, t) => n + t.length, 0);
+  const backing = result.tracks.flatMap((notes, i) =>
+    i !== lead && notes.length ? [trackName(result, i)] : [],
+  );
   return {
     matches,
     expected: expected.length,
-    extra: count - matches,
+    extra: result.tracks[lead].length - matches,
     sent: describe(source, lane),
-    heard: describe(result, lane),
+    heard: describe(result, lead),
+    sound: [trackName(result, lead), ...backing].join(" + "),
     bpm: result.bpm,
     bars: result.bars,
   };

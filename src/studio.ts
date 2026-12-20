@@ -129,7 +129,7 @@ export function createStudio() {
       score = reuseLanes(before, score);
       if (action === "edit" && before === score)
         throw Error("No change. Try describing the sound another way.");
-      if (action !== "history") {
+      if (action !== "history" && before !== score) {
         if (action !== "load") {
           const touched = score.tracks.flatMap((lane, i) =>
             lane.length && partChanged(before, score, i) ? [i] : [],
@@ -272,7 +272,7 @@ export function createStudio() {
       if ("transport" in next) return await transport(next.transport);
       const audition = auditionEdit(before, next, playing(), pos());
       const ready = audition && (await audio);
-      apply(next, ready ? "audition" : "edit");
+      capture.edit(() => apply(next, ready ? "audition" : "edit"));
       message(
         audition && !ready
           ? "Music ready. Tap Play to listen."
@@ -328,7 +328,8 @@ export function createStudio() {
     });
     capture.retry(
       correction ?? clip.correction ?? "",
-      target ?? clip.take.target,
+      target ?? clip.attempt?.target ?? clip.take.target,
+      clip.attempt?.shape,
     );
   }
   const rec = capture.mode;

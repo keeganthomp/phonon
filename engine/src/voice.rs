@@ -6,7 +6,8 @@ const CYCLE: f32 = 4294967296.;
 
 #[inline]
 fn wave(cycles: f32) -> f32 {
-    sine((cycles.fract() * CYCLE) as u32)
+    // Convert to Q32.32, then drop whole cycles to wrap the phase.
+    sine((cycles * CYCLE) as u64 as u32)
 }
 
 // One deterministic excitation shared by the kit. Differences of one-pole

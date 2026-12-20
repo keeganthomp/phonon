@@ -23,14 +23,14 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
     try {
       const rate = 16000;
       const samples = await sample(reference(lane), rate);
-      const { score, elapsed } = await props.studio.capture.check(
+      const { score, lead, elapsed } = await props.studio.capture.check(
         samples,
         rate,
         props.provider,
         signal,
         report,
       );
-      result = { ...compare(lane, score), elapsed };
+      result = { ...compare(lane, score, lead), elapsed };
     } catch (e) {
       result = e instanceof Error ? e.message : "Couldn’t check this model.";
     }
@@ -42,8 +42,8 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
     <>
       <p class="route">{props.provider.model}</p>
       <p>
-        Each test sends a two-second synthetic loop at 120 BPM. Your mic stays
-        off and your project stays private. API charges may apply.
+        Each test uses Talk’s Auto mode with a two-second loop at 120 BPM. Your
+        mic stays off and your project stays private. API charges may apply.
       </p>
       <For each={[0, 3] as const}>
         {(lane) => {
@@ -88,7 +88,9 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                             Sent · {r.sent}
                             <br />
                           </Show>
-                          Heard · {r.heard}
+                          {r.sound}
+                          <br />
+                          Lead · {r.heard}
                           <br />
                           {Number(r.bpm.toFixed(1))} BPM · {r.bars}{" "}
                           {r.bars === 1 ? "bar" : "bars"}
@@ -102,7 +104,10 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
           );
         }}
       </For>
-      <p>Matches require the right sound within 80 ms of its start.</p>
+      <p>
+        Lead notes and drum hits count if they match within 80 ms. Backing parts
+        are excluded.
+      </p>
       <button onclick={() => props.studio.requestAudio("Check model", true)}>
         Change model
       </button>

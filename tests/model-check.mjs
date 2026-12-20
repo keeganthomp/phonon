@@ -34,6 +34,7 @@ for (const lane of [0, 3])
       });
       self.onmessage({ data: { samples, sr, bpm: 40, mode: "Auto" } });
       const { take, audio } = clip;
+      take.shape = true;
       assert.ok(validTake(take));
       assert.ok(validAudio(audio, 2000));
       const actual = lane === 3 ? take.hits : take.tones;
@@ -47,11 +48,13 @@ for (const lane of [0, 3])
           [60, 64, 67, 62],
         );
       const raw = JSON.stringify({
-        timing: { bars: 1, bpm: 120, grid: 8 },
-        [lane === 3 ? "drums" : "keys"]: notes.map((n) => n[1]),
+        bars: 1,
+        bpm: 120,
+        lead: lane,
+        tracks: { [lane]: notes },
       });
-      const { score } = interpretReply(base, take, raw);
-      const result = compare(lane, score);
+      const { score, lanes } = interpretReply(base, take, raw);
+      const result = compare(lane, score, lanes[0]);
       assert.equal(result.matches, lane === 3 ? 8 : 4);
       assert.equal(result.extra, 0);
       assert.equal(result.sent, result.heard);
@@ -59,7 +62,20 @@ for (const lane of [0, 3])
     },
   );
 
-test("model check counts misplaced, missing, doubled and off-track notes independently", () => {
+test("model check follows a melody to another instrument and excludes backing", () => {
+  const p = reference(0);
+  p.tracks[4] = p.tracks[0];
+  p.tracks[0] = [];
+  p.synth = 1;
+  p.tracks[2] = [[0, 36, 8]];
+  const result = compare(0, p, 4);
+  assert.equal(result.matches, 4);
+  assert.equal(result.extra, 0);
+  assert.equal(result.sound, "Pluck + Bass");
+  assert.equal(compare(0, p, 2).matches, 0);
+});
+
+test("model check counts misplaced, missing and doubled notes independently", () => {
   const p = reference(0);
   p.tracks[0] = [
     [0, 60, 1],
@@ -68,12 +84,12 @@ test("model check counts misplaced, missing, doubled and off-track notes indepen
     [8, 66, 1],
   ];
   p.tracks[2] = [[12, 62, 1]];
-  const result = compare(0, p);
+  const result = compare(0, p, 0);
   assert.equal(result.matches, 1);
-  assert.equal(result.extra, 4);
+  assert.equal(result.extra, 3);
   assert.equal(result.expected, 4);
   assert.equal(result.heard, "C4 · C4 · E4 · F♯4");
   const d = reference(3);
   d.bpm = 60;
-  assert.ok(compare(3, d).matches < 8);
+  assert.ok(compare(3, d, 3).matches < 8);
 });
