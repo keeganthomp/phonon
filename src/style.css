@@ -723,6 +723,9 @@ aside input {
   border-block: 1px solid var(--line);
 }
 .listening span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--paper);
   font-size: 14px;
   letter-spacing: -0.02em;
@@ -1008,4 +1011,9 @@ aside .begin:hover {
     opacity: 0.7;
     transform: translateY(36px);
   }
+}
+aside .route {
+  font: 13px var(--mono);
+  color: var(--paper);
+  overflow-wrap: anywhere;
 }

@@ -1,6 +1,6 @@
 // The worklet sends 20 ms of PCM per message. Segment by sample count, never
 // by UI timers, so a missed animation frame cannot split or truncate a take.
-type SpeechState = "off" | "waiting" | "partial" | "command";
+type SpeechState = "model" | "off" | "waiting" | "partial" | "command";
 export class PhraseGate {
   private pre: Float32Array[] = [];
   private blocks: Float32Array[] = [];
@@ -62,7 +62,8 @@ export class PhraseGate {
   private tail(bpm: number, speech: SpeechState) {
     if (speech === "command") return 0.06;
     if (speech === "partial") return 1;
-    const minimum = speech === "waiting" ? 0.44 : 0;
+    // A model hears speech as well as music. A short breath isn't a new request.
+    const minimum = speech === "model" ? 0.62 : speech === "waiting" ? 0.44 : 0;
     // Keep room for a beat until the performer establishes a cadence.
     // Once established, allow the longest observed rest plus timing slack.
     const steady =

@@ -1,16 +1,21 @@
 import type { Note, Score } from "./score.ts";
 
-// Layout shared with the Rust engine: 128 [note,length] pairs per lane.
+// Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
 // Only changed lanes cross the real-time boundary. The worklet owns its grid.
-const laneSize = 128 * 2;
+const laneSize = 128 * 4;
 export function changes(next: Score, previous?: Score) {
   const patches: { offset: number; values: Float32Array }[] = [];
   next.tracks.forEach((lane, i) => {
     if (lane === previous?.tracks[i]) return;
     const values = new Float32Array(laneSize);
-    for (const [step, note, length] of lane) {
-      values[2 * step] = note;
-      values[2 * step + 1] = length;
+    let cursor = 0;
+    for (const [step, note, length, velocity = 1] of lane.toSorted(
+      (a, b) => a[0] - b[0],
+    )) {
+      values[cursor++] = step;
+      values[cursor++] = note;
+      values[cursor++] = length;
+      values[cursor++] = velocity;
     }
     patches.push({ offset: i * laneSize, values });
   });
@@ -26,7 +31,11 @@ export function reuseLanes(prev: Score, next: Score) {
     a === b ||
     (a.length === b.length &&
       a.every(
-        ([s, n, d], i) => s === b[i][0] && n === b[i][1] && d === b[i][2],
+        ([s, n, d, v = 1], i) =>
+          s === b[i][0] &&
+          n === b[i][1] &&
+          d === b[i][2] &&
+          v === (b[i][3] ?? 1),
       ));
   const tracks = next.tracks.map((lane, i) =>
     equal(lane, prev.tracks[i]) ? prev.tracks[i] : lane,

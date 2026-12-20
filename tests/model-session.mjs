@@ -1,17 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api } from "../server/api.mjs";
-import { agent, connect } from "../src/models.ts";
+import { agent, connect, perform } from "../src/models.ts";
+import { audioClip } from "../src/wave.ts";
+import { interpretReply, takeInstructions } from "../src/performance.ts";
 import { demo } from "../src/score.ts";
 
 const key = "test-only-provider-key";
-const ids = { openai: "gpt-4.1-mini", gemini: "gemini-2.5-flash" };
+const ids = { openai: "gpt-6.3-astra", gemini: "gemini-helium" };
 const prompt = "Quiet the pads and slow the beat";
 const edit = '{"levels":{"1":0.3},"bpm":88}';
 
 // Run both sides of the HTTP boundary. Only the identity header and external
 // model responses are simulated. No network requests leave this process.
-function studio(t) {
+function studio(t, reply = edit) {
   const env = { PHONON_SESSION_SECRET: btoa("x".repeat(32)) };
   const state = {
     user: "owner",
@@ -57,7 +59,7 @@ function studio(t) {
       google
         ? {
             candidates: [
-              { finishReason: "STOP", content: { parts: [{ text: edit }] } },
+              { finishReason: "STOP", content: { parts: [{ text: reply }] } },
             ],
           }
         : {
@@ -65,7 +67,7 @@ function studio(t) {
             output: [
               {
                 type: "message",
-                content: [{ type: "output_text", text: edit }],
+                content: [{ type: "output_text", text: reply }],
               },
             ],
           },
@@ -170,18 +172,130 @@ test("failed key and HTTP errors are redacted, with no silent retry", async (t) 
   assert.equal(state.upstream.length, 3);
 });
 
-test("oversized bodies without a content length are rejected before processing", async () => {
-  const request = new Request("https://studio.test/api/models", {
-    method: "POST",
-    headers: {
-      "oai-authenticated-user-id": "owner",
-      "x-phonon": "1",
-      "content-type": "application/json",
+test("each route enforces its byte cap without a declared size", async () => {
+  for (const [path, limit] of [
+    ["models", 2048],
+    ["edit", 65536],
+    ["take", 2400000],
+  ]) {
+    const request = new Request("https://studio.test/api/" + path, {
+      method: "POST",
+      headers: {
+        "oai-authenticated-user-id": "owner",
+        "x-phonon": "1",
+        "content-type": "application/json",
+      },
+      body: " ".repeat(limit - 1) + "é",
+    });
+    const response = await api(request, {
+      PHONON_SESSION_SECRET: btoa("x".repeat(32)),
+    });
+    assert.equal(response.status, 413);
+  }
+});
+
+const take = {
+  target: "Hum",
+  durationMs: 1000,
+  tones: [[30, 57, 0.8, 650]],
+  hits: [],
+  transcript: "la",
+};
+const labels = '{"keys":[57]}';
+const clip = audioClip(new Float32Array(16000), 16000);
+
+for (const vendor of Object.keys(ids))
+  test(
+    vendor + " attaches WAV and event context once for a recorded take",
+    async (t) => {
+      const state = studio(t, labels);
+      const p = await select(vendor);
+      const score = demo();
+      const raw = await perform(score, take, p, clip);
+      assert.equal(raw, labels);
+      const { lanes, score: next } = interpretReply(score, take, raw);
+      assert.deepEqual(lanes, [0]);
+      assert.deepEqual(next.tracks[0], [
+        [0, 57, (650 * score.bpm) / 15000, 0.8],
+      ]);
+      assert.equal(state.client[1].url, "/api/take");
+      assert.ok(!state.client[1].options.body.includes(key));
+      assert.ok(!state.client[1].body.includes(clip));
+      assert.equal(state.upstream.length, 2);
+      const { body } = state.upstream[1].options;
+      assert.ok(!body.includes(p.ticket));
+      const data = JSON.parse(body);
+      const text = (data.input?.[0].content ?? data.contents[0].parts)[0].text;
+      assert.deepEqual(JSON.parse(text), { score, take });
+      if (vendor === "gemini") {
+        assert.equal(data.systemInstruction.parts[0].text, takeInstructions);
+        assert.deepEqual(data.contents, [
+          {
+            role: "user",
+            parts: [
+              { text },
+              { inlineData: { mimeType: "audio/wav", data: clip } },
+            ],
+          },
+        ]);
+        assert.deepEqual(data.generationConfig.thinkingConfig, {
+          thinkingLevel: "MINIMAL",
+        });
+      } else {
+        assert.equal(data.instructions, takeInstructions);
+        assert.equal(data.store, false);
+        assert.deepEqual(data.input, [
+          {
+            role: "user",
+            content: [
+              { type: "input_text", text },
+              {
+                type: "input_audio",
+                audio_url: "data:audio/wav;base64," + clip,
+              },
+            ],
+          },
+        ]);
+      }
     },
-    body: " ".repeat(2049),
-  });
-  const response = await api(request, {
-    PHONON_SESSION_SECRET: btoa("x".repeat(32)),
-  });
-  assert.equal(response.status, 413);
+  );
+
+test("non-audio model receives only the score and performance events", async (t) => {
+  const state = studio(t, labels);
+  const p = { ...(await select("openai")), model: "gpt-4.1-mini" };
+  const score = demo();
+  assert.equal(await perform(score, take, p), labels);
+  assert.deepEqual(
+    JSON.parse(JSON.parse(state.upstream[1].options.body).input),
+    { score, take },
+  );
+});
+
+test("malformed, missing, unwanted or mismatched audio never reaches a model", async (t) => {
+  const state = studio(t, labels);
+  const { vendor, model, ticket } = await select("openai");
+  const payload = { score: demo(), vendor, model, ticket, take, audio: clip };
+  const send = async (change) =>
+    (
+      await fetch("/api/take", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Phonon": "1" },
+        body: JSON.stringify({ ...payload, ...change }),
+      })
+    ).status;
+  for (const change of [
+    { audio: undefined },
+    { audio: null },
+    { audio: "bad" },
+    { audio: "data:audio/wav;base64," + clip },
+    { take: { ...take, target: "unknown" } },
+    { take: { ...take, durationMs: 2000 } },
+    { score: {} },
+    { model: "gpt-4.1-mini" },
+    { model: "gpt-4.1-mini", audio: null },
+  ])
+    assert.equal(await send(change), 400);
+  state.user = "visitor";
+  assert.equal(await send({}), 401);
+  assert.equal(state.upstream.length, 1);
 });

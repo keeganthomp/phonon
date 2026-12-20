@@ -70,13 +70,8 @@ function contour(input: Float32Array, sr: number) {
   };
 }
 
-function detect(
-  input: Float32Array,
-  sr: number,
-  bpm: number,
-  force?: "beat" | "pitch",
-): Interpretation {
-  const unsure: Interpretation = { mode: "Unsure", notes: [], confidence: 0 };
+// Keep detector times in frames until the consumer chooses a time base.
+function scan(input: Float32Array, sr: number, bpm: number) {
   if (
     !Number.isFinite(sr) ||
     sr < 8000 ||
@@ -85,11 +80,11 @@ function detect(
     bpm < 40 ||
     bpm > 220
   )
-    return unsure;
+    return;
   const hop = Math.round(sr * 0.01),
     count = Math.floor(input.length / hop),
     step = (sr * 15) / bpm / hop;
-  if (count < 4) return unsure;
+  if (count < 4) return;
   const envelope = new Float32Array(count),
     high = new Float32Array(count);
   let peak = 0;
@@ -105,7 +100,7 @@ function detect(
     high[i] = energy ? (Math.sqrt(edge / energy) * sr) / 48000 : 0;
     peak = Math.max(peak, envelope[i]);
   }
-  if (!(peak > 0.0025)) return unsure;
+  if (!Number.isFinite(peak) || peak <= 0.0025) return;
   // Estimate the floor only when the phrase has a quiet portion. Uniform
   // sustained tones must still be heard.
   const floor = envelope.slice().sort()[Math.floor(0.15 * count)];
@@ -114,7 +109,7 @@ function detect(
     peak * 0.065,
     floor < peak * 0.2 ? floor * 2.5 : 0,
   );
-  const onset: number[] = [];
+  const attacks: [number, number, number][] = [];
   const active: number[] = [];
   let first = -1,
     last = -Infinity,
@@ -125,43 +120,39 @@ function detect(
       if (first < 0) first = i;
       if (i - first >= 128 * step) break;
       active.push(i);
-      if (i - last >= 6 && (!onset.length || rms > baseline * 1.85)) {
+      if (i - last >= 6 && (!attacks.length || rms > baseline * 1.85)) {
         last = i;
-        onset.push(i);
+        let index = i;
+        for (let j = i + 1; j < Math.min(i + 4, count); j++)
+          if (envelope[j] > envelope[index]) index = j;
+        const brightness = high[index];
+        attacks.push([
+          i,
+          brightness < 0.15 ? 1 : brightness > 0.86 ? 3 : 2,
+          envelope[index],
+        ]);
       }
     }
     baseline = Math.max(baseline * 0.67, rms);
   }
-  if (first < 0) return unsure;
-  const drums: Note[] = [];
-  for (const i of onset) {
-    const s = Math.round((i - first) / step);
-    if (s >= 128 || drums.at(-1)?.[0] === s) continue;
-    let index = i;
-    for (let j = i + 1; j < Math.min(i + 4, count); j++)
-      if (envelope[j] > envelope[index]) index = j;
-    const brightness = high[index];
-    drums.push([s, brightness < 0.15 ? 1 : brightness > 0.86 ? 3 : 2, 1]);
-  }
-  if (force === "beat") return { mode: "Beatbox", notes: drums, confidence: 1 };
-  // Repeated short bursts unambiguously take the percussion path.
-  const short = active.length / Math.max(drums.length, 1) < 8;
-  const percussion = (): Interpretation => ({
-    mode: "Beatbox",
-    notes: drums,
-    confidence: Math.min(0.98, 0.6 + 0.08 * drums.length + (short ? 0.07 : 0)),
-  });
-  if (!force && short && drums.length >= 2) return percussion();
+  if (first < 0) return;
+  return { active, first, step, hop, envelope, attacks, peak, gate };
+}
+
+function pitched(
+  input: Float32Array,
+  sr: number,
+  frames: NonNullable<ReturnType<typeof scan>>,
+  allowDrift: boolean,
+) {
+  const { hop, active } = frames;
   const pitch = contour(input, sr);
   const pitches: number[] = [],
-    tones: Note[] = [];
+    spans: [number, number, number][] = [];
   let voiced = 0,
     fragment: number[] = [],
     start = 0,
-    end = 0,
-    pitchOrigin = -1,
-    toneStart = 0,
-    toneEnd = -Infinity;
+    end = 0;
   function flush() {
     if (fragment.length >= 4) {
       // Reject gliding speech-like fragments before snapping pitches to keys.
@@ -169,34 +160,17 @@ function detect(
       const drift = Math.abs(
         median(fragment.slice(0, edge)) - median(fragment.slice(-edge)),
       );
-      if (drift > 0.6 && force !== "pitch") {
+      if (drift > 0.6 && !allowDrift) {
         fragment = [];
         return;
       }
-      if (pitchOrigin < 0) pitchOrigin = start;
       const note = Math.round(median(fragment));
-      const s = Math.round((start - pitchOrigin) / step);
-      if (s < 128) {
-        const previous = tones.at(-1);
-        // A short loss of pitch lock inside one note is not a second attack.
-        // Longer pauses (including a consonant between syllables) still retrigger.
-        let current: Note;
-        if (!previous || previous[1] !== note || start - toneEnd > 5) {
-          if (previous && previous[0] === s) tones.pop();
-          else if (previous)
-            previous[2] = Math.min(previous[2], s - previous[0]);
-          toneStart = start;
-          current = [s, note, 1];
-          tones.push(current);
-        } else current = previous;
-        current[2] = clamp(
-          Math.round((end - toneStart + 2) / step),
-          1,
-          128 - current[0],
-        );
-        toneEnd = end;
-        pitches.push(...fragment);
-      }
+      const previous = spans.at(-1);
+      // Bridge brief losses of pitch lock, preserving deliberate rests.
+      if (previous && previous[1] === note && start - previous[2] <= 5)
+        previous[2] = end;
+      else spans.push([start, note, end]);
+      pitches.push(...fragment);
     }
     fragment = [];
   }
@@ -214,6 +188,92 @@ function detect(
     end = i;
   }
   flush();
+  return { pitches, spans, voiced };
+}
+
+export type Measurements = { hits: number[][]; tones: number[][] };
+
+// Absolute milliseconds in the take, including the mic's pre-roll. The model
+// can label an attack without having to estimate its timing or dynamics.
+export function measure(
+  samples: Float32Array,
+  sr: number,
+  bpm: number,
+): Measurements {
+  const frames = scan(samples, sr, bpm);
+  if (!frames) return { hits: [], tones: [] };
+  const { attacks, hop, envelope, peak, gate } = frames;
+  const ms = (sample: number) => Math.round((sample * 1000) / sr);
+  const velocity = (rms: number) =>
+    clamp(Math.round(100 * Math.sqrt(rms / peak)), 1, 100) / 100;
+  const hits = attacks.slice(0, 128).map(([frame, kit, rms]) => {
+    // Locate the leading edge inside the 10 ms analysis window.
+    let sample = frame * hop;
+    const limit = sample + hop;
+    const threshold = Math.max(gate, rms * 0.15);
+    while (sample < limit && Math.abs(samples[sample]) < threshold) sample++;
+    return [ms(sample), kit, velocity(rms)];
+  });
+  const { spans } = pitched(samples, sr, frames, true);
+  let attack = 0;
+  const tones = spans.slice(0, 128).map(([start, note, end]) => {
+    let energy = 0;
+    for (let i = start; i <= end; i++) energy += envelope[i] ** 2;
+    const rms = Math.sqrt(energy / (end - start + 1));
+    // A stable pitch can arrive a frame or two after the syllable begins.
+    while (attack < hits.length && attacks[attack][0] < start - 2) attack++;
+    const at =
+      attack < hits.length && attacks[attack][0] <= start
+        ? hits[attack][0]
+        : ms(start * hop);
+    return [at, note, velocity(rms), ms((end + 1) * hop) - at];
+  });
+  return { hits, tones };
+}
+
+function detect(
+  input: Float32Array,
+  sr: number,
+  bpm: number,
+  force?: "beat" | "pitch",
+): Interpretation {
+  const unsure: Interpretation = { mode: "Unsure", notes: [], confidence: 0 };
+  const frames = scan(input, sr, bpm);
+  if (!frames) return unsure;
+  const { first, step, active, attacks } = frames;
+  const drums: Note[] = [];
+  for (const [i, kit] of attacks) {
+    const s = Math.round((i - first) / step);
+    if (s < 128 && drums.at(-1)?.[0] !== s) drums.push([s, kit, 1]);
+  }
+  if (force === "beat") return { mode: "Beatbox", notes: drums, confidence: 1 };
+  // Repeated short bursts unambiguously take the percussion path.
+  const short = active.length / Math.max(drums.length, 1) < 8;
+  const percussion = (): Interpretation => ({
+    mode: "Beatbox",
+    notes: drums,
+    confidence: Math.min(0.98, 0.6 + 0.08 * drums.length + (short ? 0.07 : 0)),
+  });
+  if (!force && short && drums.length >= 2) return percussion();
+  const { spans, pitches, voiced } = pitched(
+    input,
+    sr,
+    frames,
+    force === "pitch",
+  );
+  const tones: Note[] = [];
+  for (const [start, note, end] of spans) {
+    const s = Math.round((start - spans[0][0]) / step);
+    if (s >= 128) break;
+    const previous = tones.at(-1);
+    if (previous && previous[0] === s) tones.pop();
+    else if (previous) previous[2] = Math.min(previous[2], s - previous[0]);
+    tones.push([
+      s,
+      note,
+      clamp(Math.round((end - start + 2) / step), 1, 128 - s),
+    ]);
+  }
   const tonal = pitches.length / active.length;
 
   if (

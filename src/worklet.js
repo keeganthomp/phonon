@@ -2,7 +2,11 @@ class Music extends AudioWorkletProcessor {
   constructor(o) {
     super();
     this.e = new WebAssembly.Instance(o.processorOptions.mod).exports;
-    this.grid = new Float32Array(this.e.memory.buffer, this.e.grid(), 1024);
+    this.grid = new Float32Array(
+      this.e.memory.buffer,
+      this.e.grid(),
+      this.e.grid_len(),
+    );
     this.audio = new Float32Array(this.e.memory.buffer, this.e.output(), 4096);
     this.quantum = this.audio.subarray(0, 128);
     this.fadeStep = 250 / sampleRate;

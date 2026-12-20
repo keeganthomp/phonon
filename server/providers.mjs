@@ -103,17 +103,39 @@ export async function listModels(provider, key) {
   return models.sort((a, b) => order(a) - order(b) || compare(b, a));
 }
 
-export async function complete(provider, key, model, instructions, input) {
+export async function complete(
+  provider,
+  key,
+  model,
+  instructions,
+  input,
+  audio,
+) {
   checkProvider(provider, key);
   if (!isTextModel(provider, model))
     fail(400, "Choose a supported text model.");
   const text = typeof input === "string" ? input : JSON.stringify(input);
   let parts;
   if (provider === "openai") {
+    const content =
+      audio === undefined
+        ? text
+        : [
+            {
+              role: "user",
+              content: [
+                { type: "input_text", text },
+                {
+                  type: "input_audio",
+                  audio_url: "data:audio/wav;base64," + audio,
+                },
+              ],
+            },
+          ];
     const result = await request(openai + "/responses", key, {
       model,
       instructions,
-      input: text,
+      input: content,
       store: false,
       max_output_tokens: maxTokens,
       text: { format: { type: "json_object" } },
@@ -125,15 +147,21 @@ export async function complete(provider, key, model, instructions, input) {
           : [],
       );
   } else {
+    const inputParts = [{ text }];
+    if (audio !== undefined)
+      inputParts.push({ inlineData: { mimeType: "audio/wav", data: audio } });
     const result = await request(
       gemini + "/" + encodeURIComponent(model) + ":generateContent",
       key,
       {
         systemInstruction: { parts: [{ text: instructions }] },
-        contents: [{ role: "user", parts: [{ text }] }],
+        contents: [{ role: "user", parts: inputParts }],
         generationConfig: {
           responseMimeType: "application/json",
           maxOutputTokens: maxTokens,
+          ...(model === "gemini-helium" && {
+            thinkingConfig: { thinkingLevel: "MINIMAL" },
+          }),
         },
       },
     );

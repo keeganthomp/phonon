@@ -1,3 +1,4 @@
+import { providerName, receivesAudio } from "./models.ts";
 import { ModelPicker } from "./ModelPicker";
 import { For, Show } from "solid-js";
 import { I } from "./Icon";
@@ -104,38 +105,71 @@ export function Dialogs(props: { studio: Studio }) {
                 </button>
               </Show>
               <Show when={popup() === "Talk"}>
-                <p>
-                  Hum or scat for keys, go low for bass, or beatbox for drums.
-                  Pause and phonon plays it back. Each phrase replaces one
-                  track. Headphones work best.
-                </p>
                 <Show
-                  when={speechAvailable}
+                  when={provider()}
+                  keyed
                   fallback={
-                    <p>
-                      Spoken edits are unavailable in this browser. Music
-                      detection works on this device.
-                    </p>
+                    <>
+                      <p>
+                        Hum, scat or beatbox. Pause to hear the result. Choose a
+                        model beside the prompt for model interpretation.
+                      </p>
+                      <Show when={speechAvailable}>
+                        <p>
+                          Use “mute drums” or “undo”. Your browser may send
+                          audio to its speech service.
+                        </p>
+                        <button
+                          class="begin"
+                          onclick={() => start("Talk", true)}
+                        >
+                          <I n="mic" /> Start Talk
+                        </button>
+                      </Show>
+                      <button
+                        classList={{ begin: !speechAvailable }}
+                        onclick={() => start("Talk")}
+                      >
+                        Music only · on device
+                      </button>
+                    </>
                   }
                 >
-                  <p>
-                    Say “mute drums” or “undo”. Your browser may send mic audio
-                    to its speech service.
-                    {provider()
-                      ? " Say “phonon” first to send an edit to your selected model."
-                      : ""}
-                  </p>
-                  <button class="begin" onclick={() => start("Talk", true)}>
-                    <I n="mic" />
-                    Start Talk
-                  </button>
+                  {(chosen) => (
+                    <>
+                      <p class="route">{chosen.model}</p>
+                      <p>
+                        Speak, hum or beatbox. Pause to hear the result. Use
+                        headphones to keep the loop out of your mic.
+                      </p>
+                      <p>
+                        {receivesAudio(chosen)
+                          ? "Each finished phrase sends audio, timing and your score to " +
+                            providerName(chosen) +
+                            "."
+                          : "This model receives measured notes, timing and your score, without audio." +
+                            (speechAvailable
+                              ? " For spoken edits, your browser may send audio to its speech service and share the transcript with the model."
+                              : " Spoken edits are unavailable here.")}{" "}
+                        API charges may apply.
+                      </p>
+                      <button
+                        class="begin"
+                        onclick={() =>
+                          start(
+                            "Talk",
+                            !receivesAudio(chosen) && speechAvailable,
+                          )
+                        }
+                      >
+                        <I n="mic" /> Talk with {providerName(chosen)}
+                      </button>
+                      <button onclick={() => open("Model")}>
+                        Change model or use Local
+                      </button>
+                    </>
+                  )}
                 </Show>
-                <button
-                  classList={{ begin: !speechAvailable }}
-                  onclick={() => start("Talk")}
-                >
-                  Music only · on device
-                </button>
               </Show>
               <Show when={popup() === "Capture"}>
                 <button onclick={() => open("Talk")}>
@@ -145,6 +179,17 @@ export function Dialogs(props: { studio: Studio }) {
                 <p>
                   Choose what to record at {p().bpm} BPM. Each take replaces one
                   track. You can undo it.
+                  <Show when={provider()} keyed>
+                    {(c) =>
+                      " Recording or importing sends " +
+                      (receivesAudio(c) ? "audio, timing" : "notes, timing") +
+                      " and your score to " +
+                      providerName(c) +
+                      " (" +
+                      c.model +
+                      "). API charges may apply."
+                    }
+                  </Show>
                 </p>
                 <For each={["Hum", "Beatbox", "Bass"] as const}>
                   {(m) => (

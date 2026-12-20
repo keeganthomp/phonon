@@ -5,15 +5,29 @@ import type { Interpretation } from "./listen.ts";
 import { PhraseGate } from "./phrase.ts";
 import { speechInput, spokenIntent, type Spoken } from "./speech.ts";
 import { type Score, draft, validate } from "./score.ts";
+import {
+  destinations,
+  interpretReply,
+  type Take,
+  type Target,
+  type Phrase,
+} from "./performance.ts";
+import { perform, receivesAudio, type Provider } from "./models.ts";
 
-export const destinations = { Hum: 0, Bass: 2, Beatbox: 3 } as const;
-export type Take = keyof typeof destinations;
-export type Target = Take | "Auto";
+type Prepared = { take: Phrase; audio?: string };
+type Packet = {
+  samples: Float32Array;
+  sr: number;
+  to: Target;
+  text: string;
+  isFinal: boolean;
+};
 type Actions = {
   prepare: () => Promise<void>;
   score: () => Score;
   command: (intent: Spoken) => Promise<void>;
-  commit: (score: Score, lane: number, count: number) => void;
+  provider: () => Provider | undefined;
+  commit: (score: Score, lanes: number[], model?: string) => void;
   message: (s: string) => void;
   pause: () => void;
 };
@@ -30,9 +44,15 @@ export function createCapture(actions: Actions) {
     sr: number,
     bpm: number,
     mode: Target,
+    provider?: Provider,
   ) {
+    const route = !provider
+      ? "local"
+      : receivesAudio(provider)
+        ? "audio"
+        : "measures";
     const w = (worker ??= new WorkerClass());
-    return new Promise<Interpretation>((resolve, reject) => {
+    return new Promise<Interpretation | Prepared>((resolve, reject) => {
       w.onmessage = (e) => {
         w.onmessage = w.onerror = null;
         resolve(e.data);
@@ -41,9 +61,11 @@ export function createCapture(actions: Actions) {
         destroyWorker();
         reject(Error("Can't read that take. Try again."));
       };
-      w.postMessage({ samples, sr, bpm, mode }, [samples.buffer]);
+      w.postMessage({ samples, sr, bpm, mode, route }, [samples.buffer]);
     });
   }
+  let pending: AbortController | undefined;
+  const [queue, enqueue] = createSignal<Packet>();
   const [mode, setMode] = createSignal<Take | "Talk" | "">("");
   const [target, setTarget] = createSignal<Target>("Auto");
   const [speech, setSpeech] = createSignal(false);
@@ -79,6 +101,9 @@ export function createCapture(actions: Actions) {
   }
   function cancel() {
     session++;
+    pending?.abort();
+    pending = undefined;
+    enqueue(undefined);
     work(false);
     release();
   }
@@ -90,13 +115,46 @@ export function createCapture(actions: Actions) {
     samples: Float32Array,
     sr: number,
     to: Target,
-    version = session,
+    text = "",
   ) {
     const score = actions.score();
-    const result = await transcribe(samples, sr, score.bpm, to).finally(() => {
-      if (!input) destroyWorker();
-    });
-    if (session !== version || actions.score() !== score) return;
+    const chosen = actions.provider();
+    const current = session;
+    const stale = () =>
+      session !== current ||
+      actions.score() !== score ||
+      actions.provider() !== chosen;
+    const result = await transcribe(samples, sr, score.bpm, to, chosen).finally(
+      () => {
+        if (!input) destroyWorker();
+      },
+    );
+    if (stale()) return;
+    if ("take" in result) {
+      if (!chosen) return;
+      const { take, audio } = result;
+      if (text && !audio) take.transcript = text.slice(0, 3000);
+      pending = new AbortController();
+      const raw = await perform(
+        score,
+        take,
+        chosen,
+        audio,
+        pending.signal,
+      ).finally(() => {
+        if (session === current) pending = undefined;
+      });
+      if (stale()) return;
+      const reply = interpretReply(score, take, raw);
+      if ("transport" in reply) {
+        if (reply.transport === "stop listening") {
+          cancel();
+          actions.message("Mic off");
+        } else
+          await actions.command({ kind: "transport", text: reply.transport });
+      } else actions.commit(reply.score, reply.lanes, chosen.model);
+      return;
+    }
     if (
       result.mode === "Unsure" ||
       !result.notes.length ||
@@ -111,18 +169,17 @@ export function createCapture(actions: Actions) {
       for (const note of result.notes) while (note[1] > 48) note[1] -= 12;
     x.tracks[lane] = result.notes;
     x.levels[lane] = 0.9;
-    actions.commit(validate(x, score), lane, result.notes.length);
+    actions.commit(validate(x, score), [lane]);
   }
-  async function resolvePhrase(
-    samples: Float32Array,
-    sr: number,
-    to: Target,
-    text: string,
-    isFinal: boolean,
-  ) {
+  async function resolvePhrase(packet: Packet) {
+    const { samples, sr, to, text, isFinal } = packet;
     const current = session;
     work(true);
     try {
+      if (actions.provider()) {
+        await music(samples, sr, to, text);
+        return;
+      }
       const intent = spokenIntent(text);
       if (intent.kind !== "ignore") {
         if (!isFinal) {
@@ -142,24 +199,33 @@ export function createCapture(actions: Actions) {
         )
       ) {
         actions.message("No edit made. Try “mute drums”.");
-      } else await music(samples, sr, to, current);
+      } else await music(samples, sr, to);
     } catch (error) {
       if (current === session)
         actions.message(
           error instanceof Error ? error.message : "Try another take.",
         );
     } finally {
-      if (current === session) work(false);
+      if (current === session) {
+        const next = queue();
+        if (next) {
+          enqueue(undefined);
+          void resolvePhrase(next);
+        } else work(false);
+      }
     }
   }
   function ready(samples: Float32Array, sr: number, to: Target) {
     const text = words(),
       confirmed = final;
     resetText();
-    void resolvePhrase(samples, sr, to, text, confirmed);
+    const packet = { samples, sr, to, text, isFinal: confirmed };
+    if (working()) enqueue(packet);
+    else void resolvePhrase(packet);
   }
   function finish() {
-    if (opening()) {
+    if (opening() || (working() && actions.provider())) {
+      if (working()) actions.message("Pending take canceled");
       cancel();
       return;
     }
@@ -173,7 +239,8 @@ export function createCapture(actions: Actions) {
   }
   function packet(block: Float32Array, rms: number) {
     if (!gate || !input) return;
-    if (working()) return;
+    // Keep one next phrase while a model answers. Never overlap edits on a stale score.
+    if (queue() || (working() && !actions.provider())) return;
     const was = gate.active;
     // Speech recognition and silence detection share the same sample clock.
     // A final command can take effect without waiting for a music-length rest.
@@ -181,13 +248,15 @@ export function createCapture(actions: Actions) {
       block,
       rms,
       actions.score().bpm,
-      commandReady
-        ? "command"
-        : !speech() || final
-          ? "off"
-          : words()
-            ? "partial"
-            : "waiting",
+      actions.provider()
+        ? "model"
+        : commandReady
+          ? "command"
+          : !speech() || final
+            ? "off"
+            : words()
+              ? "partial"
+              : "waiting",
     );
     if (gate.active && !was) mark(true);
     if (!gate.active && was) {
@@ -247,7 +316,7 @@ export function createCapture(actions: Actions) {
     }
   }
   const hide = () => {
-    if (document.hidden && (mode() || opening())) cancel();
+    if (document.hidden && (mode() || opening() || working())) cancel();
   };
   document.addEventListener("visibilitychange", hide);
   window.addEventListener("pagehide", cancel);
@@ -268,6 +337,7 @@ export function createCapture(actions: Actions) {
     words,
     opening,
     working,
+    queued: () => !!queue(),
     begin,
     finish,
     music,

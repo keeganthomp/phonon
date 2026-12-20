@@ -1,7 +1,7 @@
 import { agent } from "../src/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { grid } from "../src/schedule.ts";
+import { grid, reuseLanes } from "../src/schedule.ts";
 import { demo, command, validate } from "../src/score.ts";
 import { analyze } from "../src/listen.ts";
 import { readFileSync } from "node:fs";
@@ -39,11 +39,76 @@ test("WASM render and seek", () => {
   const audio = new Float32Array(e.memory.buffer, e.output(), 128);
   for (const pos of [0, 10, 127]) {
     e.seek(pos);
-    new Float32Array(e.memory.buffer, e.grid(), 1024).set(grid(demo()));
+    new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(demo()));
     const clock = e.render(128, 48000, 96, 0.3, 0, 0.8);
     assert.ok(clock > pos);
     assert.ok(audio.every(Number.isFinite));
     if (!pos) assert.ok(audio.some((v) => v > 0.1));
+  }
+});
+test("WASM preserves two hits in a step and their accents across blocks and loop wraps", () => {
+  // 4096 frames per step. Both onsets land exactly on worklet boundaries.
+  function render(hits, block, seek = 0) {
+    const e = new WebAssembly.Instance(
+      new WebAssembly.Module(readFileSync("src/core.wasm")),
+    ).exports;
+    const p = validate({ ...demo(), tracks: [[], [], [], hits] });
+    new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
+    const out = new Float32Array(4096);
+    const chunk = new Float32Array(e.memory.buffer, e.output(), block);
+    e.seek(seek);
+    for (let i = 0; i < out.length; i += block) {
+      e.render(block, 49152, 180, 0, 0, 1);
+      out.set(chunk, i);
+    }
+    return out;
+  }
+  const hits = [
+    [0.875, 3, 1, 0.25],
+    [0.0625, 3, 1],
+  ];
+  const take = render(hits, 128);
+  assert.equal(take.findIndex(Boolean), 256);
+  assert.equal(
+    take.findIndex((x, i) => i >= 3250 && x !== 0),
+    3584,
+  );
+  assert.deepEqual(take, render(hits, 4096));
+  assert.deepEqual(
+    take,
+    render(
+      [
+        [127.1875, 3, 1],
+        [0, 3, 1, 0.25],
+      ],
+      128,
+      127.125,
+    ),
+  );
+  const full = render(
+    [
+      [0.875, 3, 1],
+      [0.0625, 3, 1],
+    ],
+    128,
+  );
+  const ratio = take[3584] / full[3584];
+  assert.ok(ratio >= 0.25 && ratio < 0.28);
+});
+
+test("validation, transposition and lane reuse preserve expressive notes", () => {
+  const score = (n) => validate({ ...demo(), tracks: [[n], [], [], []] });
+  const a = score([127.5, 60, 0.75, 0.4]);
+  const b = score([127.5, 60, 0.75, 0.8]);
+  assert.equal(reuseLanes(a, b).tracks[0][0][3], 0.8);
+  assert.deepEqual(command(a, "keys up an octave").tracks[0], [
+    [127.5, 72, 0.75, 0.4],
+  ]);
+  for (const velocity of [0, -1, 1.01, NaN, Infinity, null]) {
+    assert.throws(() => score([0, 60, 1, velocity]));
+  }
+  for (const step of [-0.1, 128, NaN, Infinity]) {
+    assert.throws(() => score([step, 60, 1]));
   }
 });
 test("provider contract and invalid reply", async (t) => {
@@ -66,7 +131,7 @@ test("live gain changes fade sustained notes and expose independent meters", () 
   ).exports;
   const levels = new Float32Array(e.memory.buffer, e.levels(), 4);
   const peaks = new Float32Array(e.memory.buffer, e.peaks(), 4);
-  const data = new Float32Array(e.memory.buffer, e.grid(), 1024);
+  const data = new Float32Array(e.memory.buffer, e.grid(), e.grid_len());
   data.set(grid(demo()));
   const render = () => e.render(128, 48000, 96, 0, 0, 1);
   render();

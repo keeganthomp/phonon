@@ -2,7 +2,8 @@ import { createModels, agent } from "./models.ts";
 import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
 import { demo, validate, command, names, type Score } from "./score.ts";
 import { init, update, micLevel } from "./audio";
-import { createCapture, type Take } from "./capture";
+import { createCapture } from "./capture";
+import type { Take } from "./performance.ts";
 import { reuseLanes } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
@@ -74,7 +75,9 @@ export function createStudio() {
       score = reuseLanes(before, score);
       if (action === "edit" && before === score)
         throw Error(
-          "No change. Try “110 BPM”, “mute pads” or connect a model.",
+          provider()
+            ? "No change. Try describing the sound another way."
+            : "No change. Try “110 BPM”, “mute pads” or connect a model.",
         );
       if (action !== "history") {
         U([...undo().slice(-49), before]);
@@ -159,29 +162,22 @@ export function createStudio() {
       error(e);
     }
   }
-  async function send(s = q(), local = false, spoken = false) {
+  async function send(s = q(), preset = false) {
     if (!s.trim() || busy() || capture.manual() || capture.opening()) return;
     open("");
-    if (!local && !spoken) write("");
+    if (!preset) write("");
     if (/^undo$/i.test(s)) return travel(true);
     if (/^redo$/i.test(s)) return travel(false);
     const before = p();
     try {
-      wait("Composing…");
       const chosen = provider();
-      const next =
-        !local &&
-        chosen &&
-        !/^(?:[0-9]+ bpm|mute (?:drums|pads|bass|keys)|unmute (?:drums|pads|bass|keys))$/i.test(
-          s.trim(),
-        )
-          ? await agent(before, s, chosen)
-          : command(before, s);
+      wait(chosen ? chosen.model + " · Editing…" : "Composing…");
+      const next = chosen ? await agent(before, s, chosen) : command(before, s);
       if (before !== p()) throw Error("Project changed. Try again.");
       apply(next);
-      message(s);
+      message(chosen ? chosen.model + " · " + s : s);
     } catch (e) {
-      if (!local && !spoken) write(s);
+      if (!preset) write(s);
       error(e);
     } finally {
       wait("");
@@ -195,12 +191,24 @@ export function createStudio() {
       play(false);
       jump();
     },
-    commit(score, lane, count) {
-      apply(score, "audition");
-      const unit = lane === 3 ? "hit" : "note";
+    provider,
+    commit(score, lanes, model) {
+      apply(score, lanes.length ? "audition" : "edit");
+      const summary = lanes
+        .map((lane) => {
+          const count = score.tracks[lane].length;
+          return (
+            names[lane] +
+            " · " +
+            count +
+            (lane === 3 ? " hit" : " note") +
+            (count === 1 ? "" : "s")
+          );
+        })
+        .join(" + ");
       message(
-        names[lane] + "  ·  " + count + " " + unit + (count === 1 ? "" : "s"),
-        colors[lane],
+        (model ? model + " · " : "") + (summary || "Updated"),
+        colors[lanes[0]],
       );
     },
     async command(intent) {
@@ -218,15 +226,15 @@ export function createStudio() {
         }
       } else if (intent.kind === "agent" && !provider())
         message("Connect a model to use freeform voice edits.");
-      else await send(text, intent.kind === "edit", true);
+      else await send(text, true);
     },
   });
   const rec = capture.mode;
   function start(m: Take | "Talk", speech = false) {
-    if (busy()) return;
+    if (locked()) return;
     open("");
     say("");
-    if (m === "Talk") setTalkPreference(speech);
+    if (m === "Talk" && !provider()) setTalkPreference(speech);
     void capture.begin(m, speech);
   }
   const locked = () =>
@@ -243,7 +251,11 @@ export function createStudio() {
     const file = refs.file;
     const f = file.files?.[0];
     if (!f) return;
-    wait("Opening…");
+    wait(
+      mode !== "project" && provider()
+        ? provider()!.model + " · Interpreting…"
+        : "Opening…",
+    );
     open("");
     try {
       if (mode === "project") {
@@ -295,7 +307,7 @@ export function createStudio() {
       score: p,
       playing,
       recording: capture.recording,
-      busy,
+      busy: () => busy() || (capture.working() ? "Interpreting" : ""),
       peaks,
       changed,
       frame(now, levels) {

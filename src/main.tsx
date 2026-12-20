@@ -2,7 +2,8 @@ import { render } from "solid-js/web";
 import { For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
-import { destinations } from "./capture";
+import { destinations } from "./performance.ts";
+import { receivesAudio } from "./models.ts";
 import { names } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
@@ -44,10 +45,17 @@ function App() {
   const { automatic, manual, opening, working, active, words, speech } =
     capture;
   const listening = () => !!rec() || opening();
+  const route = () => {
+    const chosen = provider();
+    if (!chosen) return "On device";
+    return chosen.model + (receivesAudio(chosen) ? " · Audio" : " · Notes");
+  };
+  const processing = () => working() && !!provider();
   const readout = () =>
     opening()
       ? "Opening mic…"
       : busy() ||
+        (processing() ? provider()!.model + " · Interpreting…" : "") ||
         (manual()
           ? rec() + "  ·  Tap stop to finish"
           : working()
@@ -105,17 +113,21 @@ function App() {
         />
         <div class="status">
           <i />
-          {listening()
-            ? opening()
-              ? "Connecting"
-              : active() || manual()
-                ? "Recording"
-                : "Listening"
-            : playing()
-              ? "Playing"
-              : pos()
-                ? "Paused"
-                : "Ready"}
+          {working() && !listening()
+            ? "Interpreting"
+            : listening()
+              ? opening()
+                ? "Connecting"
+                : capture.queued()
+                  ? "Phrase queued"
+                  : active() || manual()
+                    ? "Recording"
+                    : "Listening"
+              : playing()
+                ? "Playing"
+                : pos()
+                  ? "Paused"
+                  : "Ready"}
         </div>
         <button class="help" title="Help" onclick={() => open("Quick start")}>
           Quick start <I n="help" />
@@ -125,9 +137,12 @@ function App() {
             {(text) => (
               <span
                 style={{
-                  color: !active() && !manual() && !busy() ? accent() : "",
+                  color:
+                    !active() && !manual() && !busy() && !working()
+                      ? accent()
+                      : "",
                 }}
-                classList={{ working: !!busy() }}
+                classList={{ working: !!busy() || processing() }}
               >
                 {text}
               </span>
@@ -227,6 +242,7 @@ function App() {
                     {(n) => (
                       <i
                         style={{
+                          opacity: 0.42 + 0.58 * (n[3] ?? 1),
                           left: (n[0] * 100) / 128 + "%",
                           width:
                             (Math.min(
@@ -261,12 +277,18 @@ function App() {
           <div class="mic-group">
             <button
               class="mic"
-              title={listening() ? "Stop listening" : "Talk"}
+              title={
+                listening()
+                  ? processing()
+                    ? "Cancel pending take"
+                    : "Stop listening"
+                  : "Talk"
+              }
               disabled={!listening() && locked()}
               onclick={() =>
                 listening()
                   ? finish()
-                  : studio.talkPreference() === undefined
+                  : provider() || studio.talkPreference() === undefined
                     ? open("Talk")
                     : start("Talk", studio.talkPreference())
               }
@@ -274,7 +296,7 @@ function App() {
               <Show when={listening()} fallback={<I n="mic" />}>
                 <i />
               </Show>
-              {listening() ? "Stop" : "Talk"}
+              {listening() ? (processing() ? "Cancel" : "Stop") : "Talk"}
             </button>
             <Show when={!listening()}>
               <button
@@ -346,12 +368,16 @@ function App() {
                   <i />
                 ))}
               </div>
-              <span>
-                {active()
-                  ? "Pause to finish"
-                  : speech()
-                    ? "Speak, hum or beatbox"
-                    : "Hum, scat or beatbox"}
+              <span title={route()}>
+                {capture.queued()
+                  ? "Queued · Wait for playback"
+                  : active()
+                    ? "Pause to finish"
+                    : provider()
+                      ? route()
+                      : speech()
+                        ? "Speak, hum or beatbox"
+                        : "Hum, scat or beatbox"}
               </span>
               <button
                 title="Undo last edit"

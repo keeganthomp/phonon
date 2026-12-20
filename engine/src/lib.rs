@@ -12,8 +12,38 @@ fn sine(phase: u32) -> f32 {
     SINE[i] + (SINE[i + 1] - SINE[i]) * f
 }
 
+// Packed by schedule.ts. Zero pitch marks padding at the end of a lane.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Event {
+    start: f32,
+    pitch: f32,
+    len: f32,
+    velocity: f32,
+}
+
+impl Event {
+    const EMPTY: Self = Self {
+        start: 0.,
+        pitch: 0.,
+        len: 0.,
+        velocity: 0.,
+    };
+
+    fn time(&self) -> f64 {
+        if self.pitch == 0. {
+            f64::INFINITY
+        } else {
+            self.start as f64
+        }
+    }
+}
+
+type Grid = [[Event; 128]; 4];
+
 #[derive(Clone, Copy)]
 struct Voice {
+    velocity: f32,
     id: usize,
     age: f32,
     step: u32,
@@ -25,7 +55,7 @@ struct Voice {
 }
 
 pub struct Engine {
-    grid: [f32; 128 * 8],
+    grid: Grid,
     voices: [Voice; 64],
     active: u64,
     next: usize,
@@ -51,8 +81,9 @@ impl Default for Engine {
 impl Engine {
     pub const fn new() -> Self {
         Self {
-            grid: [0.; 1024],
+            grid: [[Event::EMPTY; 128]; 4],
             voices: [Voice {
+                velocity: 0.,
                 id: 0,
                 age: 0.,
                 step: 0,
@@ -78,41 +109,50 @@ impl Engine {
         }
     }
 
-    fn trigger(&mut self, step: usize, sec: f32, dt: f32) {
-        for lane in 0..4 {
-            let i = 2 * (lane * 128 + step);
-            let note = self.grid[i];
+    fn trigger_before(&mut self, end: f64, cursors: &mut [usize; 4], sec: f32, dt: f32) -> f64 {
+        let mut next = f64::INFINITY;
+        for (lane, cursor) in cursors.iter_mut().enumerate() {
+            while let Some(&event) = self.grid[lane].get(*cursor) {
+                if event.time() >= end {
+                    next = next.min(event.time());
+                    break;
+                }
+                self.trigger(lane, event, sec, dt);
+                *cursor += 1;
+            }
+        }
+        next
+    }
 
-            if note < 1. {
-                continue;
-            }
-            let id = if lane == 3 { 3 + note as usize } else { lane };
-            for offset in if lane == 1 {
-                &[0., 7., 14.][..]
-            } else {
-                &[0.][..]
-            } {
-                let delta = 440. * 2f32.powf((note + offset - 69.) / 12.) * dt * 4294967296.;
-                self.voices[self.next] = Voice {
-                    id,
-                    age: 0.,
-                    step: delta as u32,
-                    detune: (delta * 1.005) as u32,
-                    second: 0,
-                    len: if lane < 3 { self.grid[i + 1] * sec } else { 0. },
-                    tail: match id {
-                        0 => 0.38,
-                        1 => 0.55,
-                        2 => 0.052,
-                        4 => 0.31,
-                        5 => 0.15,
-                        _ => 0.06,
-                    },
-                    phase: 0,
-                };
-                self.active |= 1 << self.next;
-                self.next = (self.next + 1) % self.voices.len();
-            }
+    fn trigger(&mut self, lane: usize, event: Event, sec: f32, dt: f32) {
+        let note = event.pitch;
+        let id = if lane == 3 { 3 + note as usize } else { lane };
+        for offset in if lane == 1 {
+            &[0., 7., 14.][..]
+        } else {
+            &[0.][..]
+        } {
+            let delta = 440. * 2f32.powf((note + offset - 69.) / 12.) * dt * 4294967296.;
+            self.voices[self.next] = Voice {
+                velocity: event.velocity,
+                id,
+                age: 0.,
+                step: delta as u32,
+                detune: (delta * 1.005) as u32,
+                second: 0,
+                len: if lane < 3 { event.len * sec } else { 0. },
+                tail: match id {
+                    0 => 0.38,
+                    1 => 0.55,
+                    2 => 0.052,
+                    4 => 0.31,
+                    5 => 0.15,
+                    _ => 0.06,
+                },
+                phase: 0,
+            };
+            self.active |= 1 << self.next;
+            self.next = (self.next + 1) % self.voices.len();
         }
     }
 
@@ -124,13 +164,24 @@ impl Engine {
         }
         let dt = 1. / sr;
         let sec = 15. / bpm;
-        let phase_step = dt as f64 / sec as f64;
+        let phase_step = bpm as f64 / (15. * sr as f64);
         let delay_len = ((sr * 0.31) as usize).clamp(1, self.delay.len());
-        let mut step = self.clock.floor() as usize;
-        let mut start = self.clock.fract() == 0.;
+        // Resync once per block so seeks and lane patches need no cursor updates.
+        // Each sample consumes [clock, end), including either side of a loop wrap.
+        let mut cursors = self
+            .grid
+            .each_ref()
+            .map(|lane| lane.partition_point(|event| event.time() < self.clock));
+        let mut next = self.clock;
         for i in 0..n {
-            if start {
-                self.trigger(step, sec, dt);
+            self.clock += phase_step;
+            if next < self.clock {
+                next = self.trigger_before(self.clock, &mut cursors, sec, dt);
+            }
+            if self.clock >= 128. {
+                self.clock -= 128.;
+                cursors.fill(0);
+                next = self.trigger_before(self.clock, &mut cursors, sec, dt);
             }
             self.noise ^= self.noise << 13;
             self.noise ^= self.noise >> 17;
@@ -184,7 +235,7 @@ impl Engine {
                     5 => 0.32 * noise + 0.17 * (TAU * 183. * t).sin(),
                     _ => 0.14 * high,
                 };
-                lanes[v.id.min(3)] += sample * release;
+                lanes[v.id.min(3)] += sample * release * v.velocity;
                 v.age += dt;
                 v.phase = p.wrapping_add(v.step);
                 v.second = v.second.wrapping_add(v.detune);
@@ -205,16 +256,6 @@ impl Engine {
             }
             self.low += (mix + wet * echo - self.low) * brightness;
             self.out[i] = self.low / (1. + 0.42 * self.low.abs());
-            self.clock += phase_step;
-            if self.clock >= 128. {
-                self.clock -= 128.;
-            }
-            let next = self.clock as usize;
-            start = next != step;
-            step = next;
-            if start && i + 1 == n {
-                self.trigger(step, sec, dt);
-            }
         }
     }
 }
@@ -240,6 +281,11 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn grid() -> *mut f32 {
         std::ptr::addr_of_mut!(E.grid).cast()
+    }
+
+    #[no_mangle]
+    pub extern "C" fn grid_len() -> usize {
+        std::mem::size_of::<Grid>() / std::mem::size_of::<f32>()
     }
 
     #[no_mangle]
@@ -294,13 +340,18 @@ mod tests {
     #[test]
     fn stress() {
         let mut e = Engine::new();
-        for (lane, pair) in e
-            .grid
-            .chunks_mut(256)
-            .zip([[69., 3.], [50., 8.], [40., 2.], [1., 1.]])
+        for (lane, (pitch, len)) in
+            e.grid
+                .iter_mut()
+                .zip([(69., 3.), (50., 8.), (40., 2.), (1., 1.)])
         {
-            for row in lane.chunks_mut(2) {
-                row.copy_from_slice(&pair);
+            for (i, event) in lane.iter_mut().enumerate() {
+                *event = Event {
+                    start: i as f32,
+                    pitch,
+                    len,
+                    velocity: 1.,
+                };
             }
         }
         let mut times = Vec::new();

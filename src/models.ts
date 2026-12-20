@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { applyPatch, instructions } from "./patch.ts";
+import { audioCapable, takeInstructions, type Phrase } from "./performance.ts";
 import type { Score } from "./score.ts";
 
 export const services = {
@@ -24,7 +25,7 @@ export function customEndpoint(value: string) {
   return url.href.replace(/\/+$/, "");
 }
 async function modelRequest(
-  path: "models" | "edit",
+  path: "models" | "edit" | "take",
   body: object,
   signal?: AbortSignal,
 ) {
@@ -35,7 +36,7 @@ async function modelRequest(
     cache: "no-store",
     headers: { "Content-Type": "application/json", "X-Phonon": "1" },
     body: JSON.stringify(body),
-    signal: signal ?? AbortSignal.timeout(30000),
+    signal: deadline(signal),
   }).catch(() => {
     throw Error("Model service unreachable. Check your connection.");
   });
@@ -66,16 +67,36 @@ export async function connect(
   return { vendor, models, ticket };
 }
 
-export async function agent(p: Score, q: string, c: Provider) {
-  const input = { score: p, request: q };
+export function receivesAudio(c: Provider) {
+  return "vendor" in c && audioCapable(c.vendor, c.model);
+}
+export function providerName(c: Provider) {
+  return "vendor" in c ? services[c.vendor].label : new URL(c.url).host;
+}
+function deadline(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(30000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+async function generate(
+  c: Provider,
+  input:
+    | { score: Score; request: string }
+    | { score: Score; take: Phrase; audio?: string },
+  signal?: AbortSignal,
+): Promise<string> {
+  const phrase = "take" in input;
   if ("vendor" in c) {
-    const { raw } = await modelRequest("edit", {
-      ...input,
-      vendor: c.vendor,
-      model: c.model,
-      ticket: c.ticket,
-    });
-    return applyPatch(p, raw);
+    const { raw } = await modelRequest(
+      phrase ? "take" : "edit",
+      {
+        ...input,
+        vendor: c.vendor,
+        model: c.model,
+        ticket: c.ticket,
+      },
+      signal,
+    );
+    return raw;
   }
   const res = await fetch(customEndpoint(c.url) + "/chat/completions", {
     method: "POST",
@@ -88,15 +109,31 @@ export async function agent(p: Score, q: string, c: Provider) {
     body: JSON.stringify({
       model: c.model,
       messages: [
-        { role: "system", content: instructions },
+        { role: "system", content: phrase ? takeInstructions : instructions },
         { role: "user", content: JSON.stringify(input) },
       ],
     }),
-    signal: AbortSignal.timeout(30000),
+    signal: deadline(signal),
   });
   if (!res.ok) throw Error("Model returned HTTP " + res.status);
   const data = await res.json();
-  return applyPatch(p, data.choices?.[0]?.message?.content);
+  return data.choices?.[0]?.message?.content;
+}
+
+export async function agent(score: Score, request: string, c: Provider) {
+  return applyPatch(score, await generate(c, { score, request }));
+}
+
+export function perform(
+  score: Score,
+  take: Phrase,
+  c: Provider,
+  audio?: string,
+  signal?: AbortSignal,
+) {
+  if (receivesAudio(c) !== (audio !== undefined))
+    throw Error("Audio mode changed. Start Talk again.");
+  return generate(c, { score, take, audio }, signal);
 }
 
 export function createModels() {

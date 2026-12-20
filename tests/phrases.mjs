@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyze, interpret } from "../src/listen.ts";
+import { analyze, interpret, measure } from "../src/listen.ts";
 
 function wave(sr, seconds, sample) {
   return Float32Array.from({ length: Math.round(sr * seconds) }, (_, i) =>
@@ -132,4 +132,55 @@ test("brief microphone gaps do not retrigger a sustained pitch, intentional rest
     assert.equal(notes.length, ms === 90 ? 2 : 1, ms + " ms gap");
     if (ms !== 90) assert.deepEqual(notes, [[0, 57, 3]]);
   }
+});
+test("measure keeps dense beatbox timing, pre-roll and accents across sample rates", () => {
+  const starts = [117, 207, 317, 422, 517, 617];
+  for (const sr of [8000, 16000, 44100, 48000, 96000]) {
+    const samples = new Float32Array(sr);
+    starts.forEach((ms, k) => {
+      const first = Math.round((ms * sr) / 1000);
+      for (let i = 0; i < 0.03 * sr; i++) {
+        const t = i / sr;
+        samples[first + i] = sine(90, t) * (1 - t / 0.03) * (k % 2 ? 0.2 : 0.8);
+      }
+    });
+    const { hits } = measure(samples, sr, 96);
+    assert.equal(hits.length, starts.length);
+    hits.forEach(([at, kit, velocity], i) => {
+      assert.ok(Math.abs(at - starts[i]) <= 1);
+      assert.equal(kit, 1);
+      assert.ok(Math.abs(velocity - (i % 2 ? 0.5 : 1)) < 0.05);
+    });
+    assert.deepEqual(measure(samples, sr, 140).hits, hits);
+  }
+});
+test("measured pitch spans include exact rests and compressed volume", () => {
+  for (const sr of [8000, 16000, 44100, 48000, 96000]) {
+    const samples = wave(sr, 1, (t) => {
+      if (t >= 0.12 && t < 0.32) return 0.6 * sine(220, t);
+      if (t >= 0.47 && t < 0.77) return 0.15 * sine(330, t);
+      return 0;
+    });
+    const { tones } = measure(samples, sr, 96);
+    assert.deepEqual(
+      tones.map(([start, midi, , duration]) => [start, midi, duration]),
+      [
+        [120, 57, 200],
+        [470, 64, 300],
+      ],
+    );
+    assert.ok(tones[0][2] > 0.95 && tones[0][2] <= 1);
+    assert.ok(Math.abs(tones[1][2] - 0.5) < 0.05);
+  }
+});
+test("measure bounds both candidate lists and returns empty lists for silence", () => {
+  const sr = 8000;
+  assert.deepEqual(measure(new Float32Array(sr), sr, 96), {
+    hits: [],
+    tones: [],
+  });
+  const samples = wave(sr, 30, (t) => (t % 0.2 < 0.12 ? sine(220, t) : 0));
+  const { hits, tones } = measure(samples, sr, 40);
+  assert.equal(hits.length, 128);
+  assert.equal(tones.length, 128);
 });

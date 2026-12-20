@@ -14,6 +14,7 @@ import {
   type Provider,
   type Vendor,
 } from "./models.ts";
+import { audioCapable } from "./performance.ts";
 import type { Studio } from "./studio";
 
 type Tab = Vendor | "custom";
@@ -252,8 +253,9 @@ export function ModelPicker(props: { studio: Studio }) {
                         placeholder="Paste API key"
                       />
                       <p>
-                        This session only. {label(t)} receives your prompt and
-                        score. API charges may apply.
+                        Session only. {label(t)} receives prompts and your
+                        score. Talk shows what gets shared before you start. API
+                        charges may apply.
                       </p>
                       <button class="action" disabled={pending()}>
                         {pending() ? "Finding models…" : "Find models"}
@@ -306,6 +308,9 @@ export function ModelPicker(props: { studio: Studio }) {
                                 onClick={() => use({ ...c, model: m })}
                               >
                                 <span>{m}</span>
+                                <small>
+                                  {audioCapable(t, m) ? "Audio" : "Notes"}
+                                </small>
                               </button>
                             )}
                           </For>

@@ -1,4 +1,9 @@
-export type Note = [number, number, number]; // step, midi or drum ID, length
+export type Note = [
+  step: number,
+  pitch: number,
+  length: number,
+  velocity?: number,
+];
 export type Score = {
   bpm: number;
   wet: number;
@@ -75,9 +80,14 @@ export function validate(p: any, previous?: Score): Score {
           t.every(
             (a: any) =>
               Array.isArray(a) &&
-              a.length === 3 &&
-              Number.isInteger(a[0]) &&
-              inRange(a[0], 0, 127) &&
+              (a.length === 3 ||
+                (a.length === 4 &&
+                  Number.isFinite(a[3]) &&
+                  a[3] > 0 &&
+                  a[3] <= 1)) &&
+              Number.isFinite(a[0]) &&
+              a[0] >= 0 &&
+              a[0] < 128 &&
               Number.isInteger(a[1]) &&
               inRange(a[1], k === 3 ? 1 : 21, k === 3 ? 3 : 108) &&
               inRange(a[2], 0.1, 128),
@@ -146,10 +156,10 @@ export function command(p: Score, q: string) {
       x.tracks[i] = demo().tracks[i];
     if ((shift || /octave/.test(s)) && i !== 3) {
       const delta = (/down|lower/.test(s) ? -1 : 1) * (shift ? +shift[1] : 12);
-      x.tracks[i] = x.tracks[i].map(([step, pitch, length]) => [
+      x.tracks[i] = x.tracks[i].map(([step, pitch, ...rest]) => [
         step,
         pitch + delta,
-        length,
+        ...rest,
       ]);
     }
   });

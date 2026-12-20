@@ -1,5 +1,11 @@
 import { complete, listModels } from "./providers.mjs";
 import { instructions } from "../src/patch.ts";
+import {
+  audioCapable,
+  takeInstructions,
+  validTake,
+} from "../src/performance.ts";
+import { validAudio } from "../src/wave.ts";
 import { validate } from "../src/score.ts";
 
 const utf8 = new TextEncoder();
@@ -14,6 +20,11 @@ const reply = (value, status = 200) =>
     },
   });
 const failure = (error, status = 400) => reply({ error }, status);
+const limits = {
+  "/api/models": 2048,
+  "/api/edit": 64 * 1024,
+  "/api/take": 2_400_000,
+};
 
 // No per-user server state. Only the authenticated visitor on this site can
 // reuse the encrypted, provider-specific session handle, for up to eight hours.
@@ -63,8 +74,8 @@ export async function api(request, env) {
   const user = request.headers.get("oai-authenticated-user-id");
   if (!user) return failure("Sign in to your private Phonon studio.", 401);
   const path = new URL(request.url).pathname;
-  if (path !== "/api/models" && path !== "/api/edit")
-    return failure("Unknown route.", 404);
+  const limit = limits[path];
+  if (!limit) return failure("Unknown route.", 404);
   const site = request.headers.get("sec-fetch-site");
   if (
     request.method !== "POST" ||
@@ -76,21 +87,21 @@ export async function api(request, env) {
   if (!env.PHONON_SESSION_SECRET)
     return failure("Model service is unavailable.", 503);
 
-  const limit = path === "/api/models" ? 2048 : 32768;
   if (Number(request.headers.get("content-length")) > limit)
     return failure("Request too large.", 413);
   let data;
   try {
     if (!request.body) return failure("Invalid input.");
-    const buffer = new Uint8Array(limit);
-    let size = 0;
+    // Enforce byte limits on chunked uploads without reserving a full take.
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let size = 0,
+      text = "";
     for await (const chunk of request.body) {
-      if (size + chunk.length > limit)
-        return failure("Request too large.", 413);
-      buffer.set(chunk, size);
-      size += chunk.length;
+      size += chunk.byteLength;
+      if (size > limit) return failure("Request too large.", 413);
+      text += decoder.decode(chunk, { stream: true });
     }
-    data = JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+    data = JSON.parse(text + decoder.decode());
   } catch {
     return failure("Invalid input.");
   }
@@ -103,24 +114,51 @@ export async function api(request, env) {
       const models = await listModels(vendor, data.key);
       return reply({ models, ticket: await vault.seal(data.key) });
     }
-    const key = await vault.open(data.ticket);
+    const key =
+      typeof data.ticket === "string" &&
+      data.ticket.length < 2048 &&
+      (await vault.open(data.ticket));
     if (!key) return failure("Session expired. Reconnect your provider.", 401);
-    if (
-      typeof data.request !== "string" ||
-      !data.request.trim() ||
-      data.request.length > 3000
-    )
-      return failure("Use a prompt between 1 and 3,000 characters.");
+    const { model, take, audio } = data;
+    const recording = path === "/api/take";
+    if (recording) {
+      if (!validTake(take)) return failure("Invalid performance data.");
+      if (
+        typeof model !== "string" ||
+        audioCapable(vendor, model) !== (audio !== undefined)
+      )
+        return failure("Audio input does not match the selected model.");
+      if (audio !== undefined && !validAudio(audio, take.durationMs))
+        return failure("Invalid WAV clip.");
+    } else {
+      if (audio !== undefined)
+        return failure("Audio requires a performance request.");
+      if (
+        typeof data.request !== "string" ||
+        !data.request.trim() ||
+        data.request.length > 3000
+      )
+        return failure("Use a prompt between 1 and 3,000 characters.");
+    }
     let score;
     try {
       score = validate(data.score);
     } catch {
       return failure("Invalid score.");
     }
-    const raw = await complete(vendor, key, data.model, instructions, {
-      score,
-      request: data.request,
-    });
+    const raw = recording
+      ? await complete(
+          vendor,
+          key,
+          model,
+          takeInstructions,
+          { score, take },
+          audio,
+        )
+      : await complete(vendor, key, model, instructions, {
+          score,
+          request: data.request,
+        });
     return reply({ raw });
   } catch (e) {
     if ([400, 401, 403, 429, 502, 504].includes(e.status))

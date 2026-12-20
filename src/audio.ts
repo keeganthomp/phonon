@@ -1,3 +1,4 @@
+import { pcmWave } from "./wave.ts";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
 import { grid, schedule } from "./schedule.ts";
@@ -46,22 +47,11 @@ export function download(blob: Blob, name: string) {
 }
 export async function wav(p: Score, name: string) {
   const e: any = new WebAssembly.Instance(await mod).exports;
-  new Float32Array(e.memory.buffer, e.grid(), 1024).set(grid(p));
+  new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
   new Float32Array(e.memory.buffer, e.levels(), 4).set(p.levels);
   const out = new Float32Array(e.memory.buffer, e.output(), 4096);
   const length = Math.round((48000 * 1920) / p.bpm),
-    buf = new ArrayBuffer(length * 2 + 44),
-    d = new DataView(buf);
-  const str = (at: number, s: string) =>
-    [...s].forEach((v, i) => d.setUint8(at + i, v.charCodeAt(0)));
-  str(0, "RIFF");
-  d.setUint32(4, length * 2 + 36, true);
-  str(8, "WAVEfmt ");
-  [16, 65537, 48000, 96000, 1048578].forEach((v, i) =>
-    d.setUint32(16 + i * 4, v, true),
-  );
-  str(36, "data");
-  d.setUint32(40, length * 2, true);
+    d = pcmWave(length, 48000);
   for (let i = 0; i < length; i += 4096) {
     const n = Math.min(length - i, 4096);
     e.render(n, 48000, p.bpm, p.wet, p.style, p.bright);
@@ -75,7 +65,10 @@ export async function wav(p: Score, name: string) {
       );
     if (i % 131072 === 0) await new Promise((r) => setTimeout(r, 0));
   }
-  download(new Blob([buf], { type: "audio/wav" }), name + ".wav");
+  download(
+    new Blob([d.buffer as ArrayBuffer], { type: "audio/wav" }),
+    name + ".wav",
+  );
 }
 let level = 0;
 export const micLevel = () => level;
