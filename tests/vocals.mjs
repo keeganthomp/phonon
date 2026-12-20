@@ -129,3 +129,42 @@ test("a flat entry into a held syllable preserves the attack and measures the se
     assert.ok(Math.abs(tones[0][0] - 100) < 15);
   }
 });
+
+test("a stronger fifth harmonic cannot push a sustained vowel down an octave", () => {
+  for (const sr of rates) {
+    // The period is halfway between two samples on the analysis clock.
+    const hz = sr / Math.floor(sr / 8000) / 22.5;
+    const samples = Float32Array.from({ length: sr }, (_, i) => {
+      const t = i / sr;
+      const mix = Math.max(0, Math.min(1, (t - 0.2) * 10, (0.8 - t) * 10));
+      const phase = tau * hz * t;
+      return 0.35 * Math.sin(phase) + 0.5 * mix * Math.sin(5 * phase);
+    });
+    const { tones } = measure(samples, sr, 120);
+    assert.deepEqual(
+      tones.map((t) => t[1]),
+      [Math.round(69 + 12 * Math.log2(hz / 440))],
+    );
+  }
+});
+
+test("an opening scoop starts the phrase before the pitch settles", () => {
+  for (const sr of rates) {
+    let phase = 0;
+    const samples = Float32Array.from({ length: sr * 0.6 }, (_, i) => {
+      const t = i / sr - 0.1;
+      if (t < 0) return 0;
+      const midi = 61 - 7 * Math.max(0, 1 - t / 0.1);
+      phase += (tau * 440 * 2 ** ((midi - 69) / 12)) / sr;
+      return (
+        0.28 *
+        (Math.sin(phase) + 0.4 * Math.sin(2 * phase)) *
+        Math.min(1, t / 0.015)
+      );
+    });
+    const { tones } = measure(samples, sr, 120);
+    assert.equal(tones.length, 1);
+    assert.equal(tones[0][1], 61);
+    assert.ok(Math.abs(tones[0][0] - 100) <= 12);
+  }
+});

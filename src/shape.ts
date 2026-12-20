@@ -4,153 +4,10 @@ import {
   hasMusic,
   names,
   occupiedBars,
+  phraseBars,
   validate,
   type Score,
 } from "./score.ts";
-
-// Weight the onset grid and the gaps between attacks. The latter help
-// distinguish a steady beat from a sequence of coincidental subdivisions.
-function pulse(times: number[]) {
-  if (times.length < 4) return;
-  function miss(value: number) {
-    const step = Math.round(value);
-    return Math.min(1, Math.abs(value - step) + (step % 2) * 0.32);
-  }
-  let bpm = 0,
-    best = Infinity;
-  for (let candidate = 65; candidate <= 170; candidate++) {
-    const unit = 15000 / candidate;
-    let cost = 0.07 * times.length * Math.abs(Math.log2(candidate / 110));
-    let previous = 0;
-    for (let i = 1; i < times.length; i++) {
-      const at = times[i] / unit;
-      cost += 0.7 * miss(at) + 0.3 * miss(at - previous);
-      if (Math.round(at) === Math.round(previous)) cost += 0.4;
-      previous = at;
-    }
-    if (cost < best) {
-      best = cost;
-      bpm = candidate;
-    }
-  }
-  // A loose phrase still needs a clock, but rounding it onto this grid
-  // would suggest an unwarranted rhythm. Retain fractional positions.
-  if (best > 0.31 * times.length) return { bpm, loose: true };
-  // Once the grid is clear, fit its rate to all attacks together. Keep
-  // the original candidate if fitting would move a note to another slot.
-  let cross = 0,
-    energy = 0;
-  const slot = (ms: number, rate: number) => Math.round((ms * rate) / 15000);
-  for (const t of times) {
-    cross += t * slot(t, bpm);
-    energy += t * t;
-  }
-  const fit = Math.round((15000 * cross) / energy);
-  if (
-    fit >= 65 &&
-    fit <= 170 &&
-    times.every((t) => slot(t, fit) === slot(t, bpm))
-  )
-    bpm = fit;
-  return { bpm, loose: false };
-}
-
-// Every raw measurement still travels with the audio. Weak, fleeting
-// pitch locks on consonants should not define the melody or its clock.
-export function timingReference(
-  tones: number[][],
-  hits: number[][],
-  tempo?: number,
-  possibleEntrance?: number,
-) {
-  const anchors = tones.filter(
-    ([, , strength, length]) => length >= 100 || strength > 0.4,
-  );
-  const sustained = anchors.reduce((sum, t) => sum + t[3], 0);
-  const pitched =
-    !hits.length ||
-    (anchors.length >= 2 &&
-      (anchors.length >= hits.length || sustained >= 100 * hits.length));
-  const events = pitched ? anchors : hits;
-  if (events.length < 2) return;
-  const times = events.map(([t]) => t - events[0][0]);
-  const clock = tempo ? { bpm: tempo, loose: false } : pulse(times);
-  const melody = pitched
-    ? `If melodic, preserve the performed register and the entire MIDI contour [${anchors.map((t) => t[1])}]. Check short outliers against the audio. Consonants also make hits. Sing or hum → one pitched lead.`
-    : "";
-  if (!clock) return melody || undefined;
-  const { bpm, loose } = clock;
-
-  const steps = (ms: number) => (ms * bpm) / 15000;
-  const grid = times.map((t, i) => {
-    const at = steps(t);
-    // Never suggest turning two adjacent attacks into a single onset.
-    return loose ||
-      [times[i - 1], times[i + 1]].some(
-        (x) => x !== undefined && Math.round(steps(x)) === Math.round(at),
-      )
-      ? Math.round(at * 10) / 10
-      : Math.round(at);
-  });
-  if (grid.at(-1)! >= 128) return melody || undefined;
-  const bars = 1 + Math.floor(grid.at(-1)! / 16);
-  const timing = tempo
-    ? "Use this tempo."
-    : "If you choose another tempo, rescale positions and lengths to preserve elapsed time.";
-  const reference = `${tempo ? "Project" : "Possible"} pulse ${bpm} BPM, ${bars} bar${bars === 1 ? "" : "s"}. Sixteenth positions [${grid}] from ${events[0][0]} ms. Last attack +${times.at(-1)} ms. Keep swing and triplets. ${timing}`;
-  if (pitched) {
-    const lengths = anchors.map((t) => Math.round(steps(t[3]) * 10) / 10);
-    const guide = `${melody} ${reference} Measured lengths [${lengths}].${loose ? " Loose timing. Infer the rhythm from the recording and keep the full span." : ""}`;
-    // A spoken direction can precede the hook. Offer a second origin on
-    // the same clock only across a clear pause. A breath is not a command.
-    if (possibleEntrance === undefined) return guide;
-    const start = anchors.findIndex(([ms]) => ms >= possibleEntrance);
-    if (start < 2 || anchors.length - start < 4) return guide;
-    const prev = anchors[start - 1];
-    if (
-      possibleEntrance - prev[0] - prev[3] < 400 ||
-      possibleEntrance - anchors[0][0] >
-        anchors.at(-1)![0] + anchors.at(-1)![3] - possibleEntrance
-    )
-      return guide;
-    const pitches = anchors.slice(start).map((t) => t[1]);
-    const positions = grid
-      .slice(start)
-      .map((step) => Math.round((step - grid[start]) * 10) / 10);
-    return [
-      "Listen to the opening first. Are there spoken instructions before " +
-        possibleEntrance +
-        " ms? Decide by ear.",
-      `Music throughout, including sung lyrics: ${guide}`,
-      `Spoken request then music: apply the requested sound to ONLY the following ${pitches.length} notes. MIDI [${pitches}], positions [${positions}], lengths [${lengths.slice(start)}] in sixteenths at ${bpm} BPM. Do not play the spoken words.`,
-    ].join("\n");
-  }
-  const brightness = hits.map((h) => Math.round(h[1] * 100));
-  // Expose clearly separated timbres without assigning drum sounds locally.
-  const bands: number[][] = [];
-  let last = -Infinity;
-  for (const i of brightness
-    .map((_, i) => i)
-    .sort((a, b) => brightness[a] - brightness[b])) {
-    if (brightness[i] - last >= 10) bands.push([]);
-    bands.at(-1)!.push(grid[i]);
-    last = brightness[i];
-  }
-  const groups =
-    bands.length === 3
-      ? " Three distinct timbres. Keep them distinct. " +
-        bands
-          .map(
-            (group, i) =>
-              ["Lowest", "Middle", "Highest"][i] +
-              " brightness at steps [" +
-              group.sort((a, b) => a - b) +
-              "].",
-          )
-          .join(" ")
-      : "";
-  return `${hits.length} attacks, ${tones.length} measurable tones. ${reference} Attack brightness ×100 in order [${brightness}].${groups} If beatboxing, match timbre and brightness across the phrase. Low, weighty → kick 1. Mid, noisy → snare 2. High, thin → hat 3. Brief tones beneath thumps can be kicks.`;
-}
 
 export function shapeInstructions(
   target: number | undefined,
@@ -238,11 +95,13 @@ export function shapedPart(
   )
     return fail();
   if (lanes.length > 1) {
-    if (target !== undefined || hasMusic(session) || lanes.length > 2)
-      return fail();
-    if (lanes[0] !== lead) lanes.reverse();
-    // An unsolicited accompaniment cannot turn a beatbox take into a song.
-    if (lead === 3) part.tracks[lanes.pop()!] = [];
+    if (target !== undefined || hasMusic(session)) return fail();
+    // Keep the model's explicit lead when it adds too many parts. There
+    // is no reliable way to choose between competing accompaniments.
+    if (lead === 3 || lanes.length > 2) {
+      for (const i of lanes) if (i !== lead) part.tracks[i] = [];
+      lanes.splice(0, lanes.length, lead);
+    } else if (lanes[0] !== lead) lanes.reverse();
   }
   const score = validate({
     ...part,
@@ -258,6 +117,12 @@ export function shapedPart(
   );
   for (const i of lanes) {
     const events = score.tracks[i].sort((a, b) => a[0] - b[0]);
+    // A model may count the bar of the last attack even when its
+    // explicit duration extends into the following bar. The lead is first.
+    if (i === lead && i !== 3) {
+      const [at, , length] = events.at(-1)!;
+      score.bars = Math.max(score.bars, phraseBars(at, length));
+    }
     for (let j = 0; j < events.length; j++) {
       const n = events[j];
       n[3] ??= 0.82;

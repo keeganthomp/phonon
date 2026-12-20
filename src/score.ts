@@ -57,6 +57,15 @@ export function pitchScale(lane: number, notes: Note[]) {
 }
 export const hasMusic = (p: Score) => p.tracks.some((t) => t.length > 0);
 export const steps = (p: Score) => p.bars * 16;
+// Leave room for the last sung note. An overhang up to one sixteenth
+// can be trimmed at the loop boundary without adding a nearly silent bar.
+export function phraseBars(last: number, length: number) {
+  return Math.min(
+    8,
+    Math.max(1 + Math.floor(last / 16), Math.ceil((last + length - 1) / 16)),
+  );
+}
+
 // Find the visible span of a part without changing its notes or its tempo.
 export function occupiedBars(notes: Note[], includeTails: boolean) {
   let bars = 1;

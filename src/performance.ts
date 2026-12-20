@@ -1,5 +1,6 @@
 import { chatAudioModel } from "./catalog.ts";
-import { shapeInstructions, shapedPart, timingReference } from "./shape.ts";
+import { shapeInstructions, shapedPart } from "./shape.ts";
+import { timingReference } from "./timing.ts";
 import {
   adjustRules,
   applyPatch,
@@ -301,40 +302,57 @@ function placement(value: unknown, sessionBpm: number) {
   const steps = (ms: number) => (ms * bpm) / 15000;
   const place = (notes: Note[], origin: number, pitched: boolean) => {
     const original = notes.map((n) => steps(n[0] - origin) + offset);
-    const positions = original.map((t) => {
+    const targets = original.map((t) => {
       if (!grid || !strength) return t;
       const pair = 32 / grid;
-      const base = Math.floor(t / pair) * pair;
-      const nearest = [base, base + swing * pair, base + pair].reduce((a, b) =>
-        Math.abs(b - t) < Math.abs(a - t) ? b : a,
-      );
+      const index = Math.floor(t / pair);
+      // The same triplet boundary must compare equal from either side.
+      const nearest = [
+        index * pair,
+        (index + swing) * pair,
+        (index + 1) * pair,
+      ].reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a));
       // A late hit must not round into a new, otherwise empty bar.
       const end = (bars ?? 8) * 16;
       if (nearest >= 128 || (t < end && nearest >= end)) return t;
-      return strength === 1 ? nearest : t + (nearest - t) * strength;
+      return nearest;
     });
     for (let i = 0; i < notes.length; i++) {
-      // Do not collapse fast doubles, flams or fills onto the same sample.
-      const t = positions[i];
+      // Detect shared grid slots before blending. Even a partial snap
+      // can squeeze a flam into a single audible attack.
+      const t = original[i];
+      const target = targets[i];
       notes[i][0] =
-        t === positions[i - 1] || t === positions[i + 1] ? original[i] : t;
+        target === targets[i - 1] || target === targets[i + 1]
+          ? t
+          : strength === 1
+            ? target
+            : t + (target - t) * strength;
       if (notes[i][0] >= 128)
         throw Error("Take exceeds eight bars. Try a shorter phrase.");
     }
     // Move a connected release with the following attack. Snapping just
     // the starts can turn a single sung line into chords and holes.
     if (pitched && grid && strength) {
+      const connected = steps(20);
       for (let i = 1; i < notes.length; i++) {
         const prev = notes[i - 1];
-        const gap = original[i] - original[i - 1] - prev[2];
+        const interval = original[i] - original[i - 1];
+        const gap = interval - prev[2];
         if (
-          Math.abs(gap) > steps(20) ||
+          gap < -connected ||
           original[i - 2] === original[i - 1] ||
           original[i] === original[i + 1] ||
-          original[i] === original[i - 1]
+          !interval
         )
           continue;
-        prev[2] = clamp(notes[i][0] - prev[0] - gap, 0.1, 128);
+        const span = notes[i][0] - prev[0];
+        // Only shorten a detached note if snapping would erase its rest.
+        // Keep its fraction of the interval so the attack stays distinct.
+        if (gap > connected) {
+          if (span <= prev[2])
+            prev[2] = Math.max(0.1, (prev[2] * span) / interval);
+        } else prev[2] = clamp(span - gap, 0.1, 128);
       }
     }
   };

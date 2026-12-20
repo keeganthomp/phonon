@@ -173,8 +173,13 @@ test("swing, triplets, partial correction and fast doubles follow the model plan
     ).score.tracks[3].map((n) => n[0]);
   assert.deepEqual(notes([0, 145, 240], { swing: 0.625 }), [0, 1.25, 2]);
   assert.deepEqual(notes([0, 166, 331], { grid: 12 }), [0, 4 / 3, 8 / 3]);
+  assert.deepEqual(notes([0, 974, 1026], { grid: 24 }), [0, 7.792, 8.208]);
   assert.deepEqual(notes([0, 150], { strength: 0.5, offset: 2 }), [2, 3.1]);
-  assert.deepEqual(notes([0, 60, 245], { grid: 8 }), [0, 0.48, 2]);
+  for (const strength of [0, 0.5, 0.8, 0.99, 1]) {
+    const [first, second, last] = notes([0, 60, 245], { grid: 8, strength });
+    assert.deepEqual([first, second], [0, 0.48]);
+    assert.ok(Math.abs(last - (1.96 + 0.04 * strength)) < 1e-9);
+  }
   for (const timing of [
     { bpm: 221 },
     { grid: 17 },
@@ -373,6 +378,34 @@ test("snapped singing preserves connected releases, rests and deliberate chords"
     [2.384, 1.36, 2.48, 2.4],
   );
   assert.equal(play({}, [[0, 398, 65, 230, 0.8]])[0][2], 2.384);
+});
+
+test("a closer take keeps a breath when snapping would turn it into a chord", () => {
+  const play = (length, strength) => {
+    const phrase = {
+      ...take,
+      durationMs: 1400,
+      hits: [],
+      tones: [
+        [0, 60, 0.7, length],
+        [625, 62, 0.7, 400],
+      ],
+    };
+    const timing = { bpm: 120, grid: 8, strength };
+    return interpretReply(
+      emptyScore(),
+      phrase,
+      JSON.stringify({ keys: [60, 62], timing }),
+    ).score.tracks[0];
+  };
+  for (const strength of [0.5, 0.99, 1]) {
+    const [first, next] = play(580, strength);
+    assert.ok(first[2] < next[0]);
+    assert.ok(Math.abs(first[2] / next[0] - 580 / 625) < 1e-9);
+  }
+  assert.equal(play(580, 0)[0][2], 580 / 125);
+  assert.equal(play(400, 1)[0][2], 400 / 125);
+  assert.equal(play(750, 1)[0][2], 750 / 125);
 });
 
 test("Talk admits quiet humming after a quiet lead-in without opening on room noise", () => {

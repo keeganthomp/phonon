@@ -200,7 +200,11 @@ test("pinned takes and malformed replies never install an unrelated layer or a f
     { ...answer, bars: 0 },
     { ...answer, tracks: { 4: [[17, 60, 1]] } },
     { ...answer, effects: { 4: { reverb: 0.5 } } },
-    { ...answer, tracks: { ...answer.tracks, 1: [[0, 64, 8]] } },
+    {
+      ...answer,
+      lead: undefined,
+      tracks: { ...answer.tracks, 1: [[0, 64, 8]] },
+    },
     { keys: [54, 55, 55, 56, 58, 60, 55] },
   ])
     assert.throws(() => play(invalid, base));
@@ -317,7 +321,7 @@ test("the timing guide preserves fast notes, octave jumps and a pitched kick in 
   ];
   const cue = sectionCue({ ...take, tones }, 100);
   assert.match(cue, /48,60,72,62/);
-  assert.match(cue, /0,0.3,2,4/);
+  assert.match(cue, /0,0\.33,2,4/);
   const hits = Array.from({ length: 8 }, (_, i) => [
     i * 300,
     i % 2 ? 0.58 : 0.12,
@@ -339,7 +343,7 @@ test("the last suggested attack fits its bar after rounding up to a downbeat", (
   const tones = [100, 850, 1550, 2495].map((at) => [at, 54, 0.77, 200]);
   const cue = sectionCue({ ...take, tones }, 100);
   assert.match(cue, /100 BPM, 2 bars/);
-  assert.match(cue, /0,5,10,16/);
+  assert.match(cue, /0,5,9\.67,16/);
 });
 
 test("loose timing retains elapsed time between attacks without forcing a grid", () => {
@@ -383,4 +387,110 @@ test("a possible spoken lead-in offers the model the musical entrance without dr
     sectionCue({ ...take, tones, target: "Synth" }),
     /instructions/,
   );
+});
+
+test("an explicit lead survives competing backing parts only on an empty Auto take", () => {
+  const reply = {
+    ...answer,
+    tracks: {
+      ...answer.tracks,
+      3: [
+        [0, 1, 1],
+        [4, 2, 1],
+      ],
+    },
+  };
+  const result = play(reply);
+  assert.deepEqual(result.lanes, [4]);
+  assert.deepEqual(result.score.tracks[4], play(answer).score.tracks[4]);
+  assert.deepEqual(result.score.tracks.slice(0, 4), [[], [], [], []]);
+  assert.throws(() => play(reply, emptyScore(), "Synth"));
+  const session = emptyScore();
+  session.tracks[0] = [[0, 64, 4]];
+  assert.throws(() => play(reply, session));
+  assert.throws(() =>
+    play({ ...reply, tracks: { ...reply.tracks, 4: [[0, 111, 1]] } }),
+  );
+});
+
+test("triplets stay even over a fixed project tempo for both vocals and percussion", () => {
+  for (const bpm of [72, 100, 120, 160]) {
+    const times = Array.from({ length: 7 }, (_, i) =>
+      Math.round((i * 20000) / bpm),
+    );
+    const tones = times.map((ms, i) => [ms, 55 + i, 0.8, 100]);
+    const hits = times.map((ms) => [ms, 0.3, 0.8]);
+    for (const phrase of [
+      { ...take, tones },
+      { ...take, tones: [], hits },
+    ]) {
+      const cue = sectionCue(phrase, bpm);
+      const slots = cue
+        .match(/positions \[([\d.,]+)\]/)[1]
+        .split(",")
+        .map(Number);
+      assert.equal(slots.length, times.length);
+      slots.forEach((s, i) =>
+        assert.ok(Math.abs((s * 15000) / bpm - times[i]) < 2),
+      );
+    }
+  }
+});
+
+test("the final sustain crosses the bar line in the timing guide and rendered audio", () => {
+  const tones = [0, 500, 1000, 1500].map((at, i) => [
+    at,
+    55 + i,
+    0.8,
+    i === 3 ? 1300 : 375,
+  ]);
+  assert.match(
+    sectionCue({ ...take, tones, durationMs: 3000 }, 120),
+    /120 BPM, 2 bars/,
+  );
+  const events = tones.map(([at, pitch, v, d]) => [
+    at / 125,
+    pitch,
+    d / 125,
+    v,
+  ]);
+  const { score } = play({
+    bpm: 120,
+    bars: 1,
+    lead: 4,
+    synth: 0,
+    tracks: { 4: events },
+  });
+  assert.equal(score.bars, 2);
+  assert.equal(score.tracks[4].at(-1)[2], 10.4);
+  let peak = 0;
+  renderLoop(
+    new WebAssembly.Module(readFileSync("src/core.wasm")),
+    score,
+    48000,
+    (block, offset) => {
+      if (offset > 2.3 * 48000 && offset < 2.6 * 48000)
+        for (const x of block) peak = Math.max(peak, Math.abs(x));
+    },
+  );
+  assert.ok(peak > 0.02);
+  tones[3][3] = 540;
+  assert.match(sectionCue({ ...take, tones }, 120), /120 BPM, 1 bar/);
+  assert.equal(
+    play({ bpm: 120, bars: 1, lead: 3, tracks: { 3: [[15, 1, 8]] } }).score
+      .bars,
+    1,
+  );
+});
+
+test("a faint isolated pre-roll sound does not shift a melody or remove a connected pickup", () => {
+  const tones = [
+    [100, 71, 0.22, 130],
+    ...[600, 900, 1200, 1500].map((ms, i) => [ms, 55 + i, 0.7, 260]),
+  ];
+  const cue = sectionCue({ ...take, tones });
+  assert.match(cue, /positions \[0,2,4,6\] from 600 ms/);
+  assert.equal(tones.length, 5);
+  tones[0][0] = 400;
+  assert.match(sectionCue({ ...take, tones }), /71,55,56,57,58/);
 });

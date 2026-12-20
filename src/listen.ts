@@ -56,25 +56,28 @@ function contour(input: Float32Array, sr: number) {
       energyAt[k + 1] = energyAt[k] + x * x;
     }
     let best = 0.69,
-      lag = 0;
+      period = 0;
     for (let l = minLag - 1; l <= maxLag + 1; l++) {
       scores[l] = similarity(start, l, best);
-      // Prefer the shortest good period over an octave error.
       if (l <= minLag) continue;
-      const v = scores[l - 1];
-      if (v >= scores[l - 2] && v > scores[l] && v > best) {
-        best = v + 0.08;
-        lag = l - 1;
+      // A bright vowel can put its real period between samples while
+      // twice that period lands on an integer. Compare interpolated
+      // peak heights before choosing a period, not just at the end.
+      const b = scores[l - 1];
+      if (b < scores[l - 2] || b <= scores[l] || b <= best - 0.1) continue;
+      // Recover neighbors skipped by the error budget before interpolation.
+      const a = scores[l - 2] < -1 ? similarity(start, l - 2) : scores[l - 2];
+      const c = scores[l] < -1 ? similarity(start, l) : scores[l];
+      if (b < a || b <= c) continue;
+      const delta = (0.5 * (a - c)) / (a - 2 * b + c);
+      const score = b + 0.25 * (c - a) * delta;
+      if (score > best) {
+        best = score + 0.08;
+        period = l - 1 + delta;
         if (best >= 1) break;
       }
     }
-    if (!lag) return 0;
-    // Interpolation needs exact scores even for rejected neighbors.
-    const a =
-        scores[lag - 1] < -1 ? similarity(start, lag - 1) : scores[lag - 1],
-      b = scores[lag],
-      c = scores[lag + 1] < -1 ? similarity(start, lag + 1) : scores[lag + 1];
-    const period = lag + (0.5 * (a - c)) / (a - 2 * b + c);
+    if (!period) return 0;
     return 69 + 12 * Math.log2(rate / (period * 440));
   };
 }
@@ -197,7 +200,13 @@ function pitched(
   let size = 0;
 
   function add(a: number, b: number) {
-    const start = ticks[a],
+    // A slide can lack a stable pitch. Recover its onset only with at
+    // least six voiced frames contiguous with the first stable vowel.
+    // A gap in voicing starts a fresh run and resets ticks[0].
+    const start =
+        !spans.length && a >= 6 && ticks[a] - ticks[0] <= 12
+          ? ticks[0]
+          : ticks[a],
       end = ticks[b - 1];
     // Keep the attack for timing, but measure a long syllable past the
     // first 30 ms of pitch scoop or unstable voicing.
