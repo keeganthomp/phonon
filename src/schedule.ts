@@ -58,6 +58,7 @@ export function reuseLanes(prev: Score, next: Score) {
       : fx;
   });
   if (
+    prev.bars === next.bars &&
     prev.bpm === next.bpm &&
     prev.style === next.style &&
     tracks.every(
@@ -74,7 +75,7 @@ type State = { score: Score; play: boolean; seek?: number };
 type Update = {
   patches: ReturnType<typeof changes>;
   mix: ReturnType<typeof mix>;
-  p: Pick<Score, "bpm" | "style">;
+  p: Pick<Score, "bpm" | "style" | "bars">;
   play: boolean;
   seek?: number;
 };
@@ -87,11 +88,11 @@ export function schedule(post: (message: Update) => void) {
   function flush() {
     if (inFlight || !pending) return;
     const { score, play, seek } = pending;
-    const { bpm, style } = score;
+    const { bpm, style, bars } = score;
     pending = undefined;
     inFlight = true;
     post({
-      p: { bpm, style },
+      p: { bpm, style, bars },
       mix: mix(score, previous),
       play,
       seek,

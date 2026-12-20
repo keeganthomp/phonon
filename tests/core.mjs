@@ -14,6 +14,7 @@ function engine(score) {
   const output = new Float32Array(e.memory.buffer, e.output(), 4096);
   let previous;
   function update(p) {
+    e.bars(p.bars);
     data.set(grid(p));
     mix(p, previous).forEach((lane, i) => e.lane(i, ...lane));
     previous = p;
@@ -226,4 +227,90 @@ test("pads play the requested pitch alone", () => {
   for (let i = 1; i < signal.length; i++)
     if (signal[i - 1] < 0 && signal[i] >= 0) crossings++;
   assert.ok(Math.abs(crossings - 110) <= 1);
+});
+
+test("short loops wrap on the downbeat without firing events outside the loop", () => {
+  for (const bars of [1, 2, 3, 4, 8]) {
+    const p = { ...emptyScore(), bars, bpm: 120, style: 1 };
+    p.tracks[0] = [[0, 69, 1]];
+    const frames = bars * 96000;
+    const { render } = engine(p);
+    const audio = render(frames + 128, 4096);
+    assert.ok(audio.subarray(0, 128).some(Boolean));
+    assert.deepEqual(audio.subarray(frames), audio.subarray(0, 128));
+  }
+  // The event just past the loop must stay silent even if a sample straddles it.
+  const p = { ...emptyScore(), bars: 1 };
+  p.tracks[0] = [[16, 60, 1]];
+  const { e, render } = engine(p);
+  e.seek(15.99999);
+  assert.ok(!render(512).some(Boolean));
+});
+
+test("shortening a playing loop returns the clock and voices to a clean downbeat", () => {
+  const p = emptyScore();
+  p.tracks[0] = [
+    [0, 52, 1],
+    [32, 67, 16],
+  ];
+  const { e, render } = engine(p);
+  const first = render(2048);
+  e.seek(32);
+  render(1024);
+  e.bars(2);
+  assert.deepEqual(render(2048), first);
+});
+
+test("drum timbres are distinct and the closed hat chokes an open hat", () => {
+  function drums(notes, block = 128) {
+    const p = { ...emptyScore(), bpm: 120 };
+    p.tracks[3] = notes;
+    return engine(p).render(24000, block);
+  }
+  const signatures = new Set();
+  for (let id = 1; id <= 7; id++) {
+    const notes = [[0, id, 1]];
+    const audio = drums(notes);
+    assert.deepEqual(audio, drums(notes, 4096));
+    assert.ok(audio.every((x) => Math.abs(x) < 1));
+    assert.ok(audio.some((x) => Math.abs(x) > 0.08));
+    signatures.add(audio.slice(0, 16).join());
+  }
+  assert.equal(signatures.size, 7);
+  assert.ok(
+    drums([[0, 5, 1]])
+      .subarray(9600)
+      .some(Boolean),
+  );
+  assert.ok(
+    !drums([
+      [0, 5, 1],
+      [1, 3, 1],
+    ])
+      .subarray(9600)
+      .some(Boolean),
+  );
+});
+
+test("bass projects above the fundamental and key accents change timbre", () => {
+  const ratio = (lane, pitch, velocity, harmonic) => {
+    const p = emptyScore();
+    p.tracks[lane] = [[0, pitch, 4, velocity]];
+    const audio = engine(p).render(9600);
+    const hz = 440 * 2 ** ((pitch - 69) / 12);
+    // 200 ms includes whole periods of the test notes, 55 Hz and 220 Hz.
+    const magnitude = (f) => {
+      let x = 0,
+        y = 0;
+      for (let i = 0; i < audio.length; i++) {
+        const phase = (2 * Math.PI * f * i) / 48000;
+        x += audio[i] * Math.cos(phase);
+        y += audio[i] * Math.sin(phase);
+      }
+      return Math.hypot(x, y);
+    };
+    return magnitude(hz * harmonic) / magnitude(hz);
+  };
+  assert.ok(ratio(2, 33, 1, 3) > 0.16);
+  assert.ok(ratio(0, 57, 1, 2) > 1.7 * ratio(0, 57, 0.2, 2));
 });

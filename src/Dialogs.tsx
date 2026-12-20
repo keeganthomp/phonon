@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, onCleanup, createSignal } from "solid-js";
 import { I } from "./Icon";
 import { ModelPicker } from "./ModelPicker";
 import { download, wav } from "./audio";
@@ -12,6 +12,78 @@ const examples = [
   "Add a short delay to Keys",
   "Add a syncopated bass line",
 ];
+
+function Review(props: { studio: Studio }) {
+  const { capture, open, playing, toggle } = props.studio;
+  const clip = capture.review()!;
+  const audio = new Audio("data:audio/wav;base64," + clip.audio);
+  const [hearing, setHearing] = createSignal(false);
+  audio.onended = () => setHearing(false);
+  onCleanup(() => {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  });
+  async function preview() {
+    if (!audio.paused) {
+      audio.pause();
+      setHearing(false);
+      return;
+    }
+    if (playing()) await toggle();
+    try {
+      audio.currentTime = 0;
+      await audio.play();
+      setHearing(true);
+    } catch {
+      props.studio.error(Error("Can’t play that recording."));
+    }
+  }
+  return (
+    <>
+      <button onclick={preview} class="preview">
+        <I n="mic" />
+        {hearing() ? "Stop original" : "Hear original"}
+        <small>{(clip.take.durationMs / 1000).toFixed(1)} s</small>
+      </button>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const feedback = String(
+            new FormData(e.currentTarget).get("feedback"),
+          );
+          open("");
+          capture.retry(feedback);
+        }}
+      >
+        <label for="feedback">What should change?</label>
+        <input
+          id="feedback"
+          name="feedback"
+          maxlength="500"
+          placeholder={
+            clip.take.target === "Hum" || clip.take.target === "Bass"
+              ? "Keep the last note longer"
+              : "The second hit was a snare"
+          }
+        />
+        <p>
+          Resend the original audio and your feedback to {clip.provider.model}.
+          API charges may apply.
+        </p>
+        <button class="begin">Try again</button>
+      </form>
+      <button
+        onclick={() => {
+          open("");
+          capture.discard();
+        }}
+      >
+        Forget recording
+      </button>
+    </>
+  );
+}
 
 export function Dialogs(props: { studio: Studio }) {
   const {
@@ -52,6 +124,13 @@ export function Dialogs(props: { studio: Studio }) {
                   <I n="close" />
                 </button>
               </h2>
+              <Show
+                when={
+                  popup() === "Review take" && props.studio.capture.review()
+                }
+              >
+                <Review studio={props.studio} />
+              </Show>
               <Show when={popup() === "Project"}>
                 <input
                   aria-label="Project name"
@@ -114,7 +193,8 @@ export function Dialogs(props: { studio: Studio }) {
                             Record or import a take to replace a track and clear
                             its effects. You can undo this.{" "}
                             {providerName(chosen)} receives the audio and your
-                            score. API charges may apply.
+                            score. API charges may apply. You can review the
+                            last take in this tab.
                           </p>
                           <For each={Object.keys(destinations) as Take[]}>
                             {(m) => (
@@ -144,7 +224,8 @@ export function Dialogs(props: { studio: Studio }) {
                       </p>
                       <p>
                         Each phrase sends audio and your score to{" "}
-                        {providerName(chosen)}. API charges may apply.
+                        {providerName(chosen)}. API charges may apply. The last
+                        recording stays in this tab for review.
                       </p>
                       <button class="begin" onclick={() => start("Talk")}>
                         <I n="mic" /> Talk with {providerName(chosen)}

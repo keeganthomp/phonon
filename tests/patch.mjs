@@ -153,3 +153,28 @@ test("bad patterns fail atomically, including collisions after float32 conversio
     assert.throws(() => applyPatch(score, bad), /No changes applied/);
   assert.deepEqual(score, demo());
 });
+
+test("short loops survive loading and extension without mutating the source", async () => {
+  const { emptyScore, readScore } = await import("../src/score.ts");
+  const { reuseLanes } = await import("../src/schedule.ts");
+  const { bars, ...legacy } = demo();
+  assert.equal(readScore(legacy).bars, 8);
+  const first = applyPatch(emptyScore(), {
+    tracks: {
+      0: [
+        [0, 60, 2],
+        [4, 64, 2],
+        [8, 67, 2],
+      ],
+    },
+  });
+  assert.equal(first.bars, 1);
+  assert.equal(readScore(first).bars, 1);
+  const next = applyPatch(first, { bars: 2 });
+  assert.equal(reuseLanes(first, next).bars, 2);
+  assert.equal(first.tracks[0].length, 3);
+  assert.equal(next.tracks[0].length, 6);
+  for (const value of [0, 1.5, 9, null, "1"])
+    assert.throws(() => applyPatch(first, { bars: value }));
+  assert.throws(() => applyPatch(next, { bars: 1 }));
+});

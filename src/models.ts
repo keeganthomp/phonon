@@ -90,7 +90,7 @@ async function generate(
   c: Provider,
   input:
     | { score: Score; request: string }
-    | { score: Score; take: Phrase; audio: string },
+    | { score: Score; take: Phrase; audio: string; correction?: string },
   signal?: AbortSignal,
 ): Promise<string> {
   if ("vendor" in c) {
@@ -141,9 +141,10 @@ export function perform(
   c: Provider,
   audio: string,
   signal?: AbortSignal,
+  correction?: string,
 ) {
   if (!receivesAudio(c) || !audio) throw Error("Choose an audio model.");
-  return generate(c, { score, take, audio }, signal);
+  return generate(c, { score, take, audio, correction }, signal);
 }
 
 export function createModels() {

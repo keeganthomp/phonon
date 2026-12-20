@@ -1,6 +1,13 @@
 import { createModels, agent, receivesAudio, type Provider } from "./models.ts";
 import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
-import { emptyScore, readScore, names, type Score } from "./score.ts";
+import {
+  emptyScore,
+  readScore,
+  names,
+  hasMusic,
+  steps,
+  type Score,
+} from "./score.ts";
 import { init, update, micLevel } from "./audio";
 import { createCapture } from "./capture";
 import type { Take } from "./performance.ts";
@@ -104,13 +111,19 @@ export function createStudio() {
         R([]);
       }
       set(score);
-      const silent = !score.tracks.some((track) => track.length);
+      const silent = !hasMusic(score);
       if (silent) play(false);
       if (action === "audition") {
         started = true;
         play(true);
       }
-      if (silent || action === "load" || action === "audition") jump();
+      if (
+        silent ||
+        action === "load" ||
+        action === "audition" ||
+        pos() >= steps(score)
+      )
+        jump();
       else update(score, playing());
       save();
       const at = performance.now();
@@ -158,7 +171,7 @@ export function createStudio() {
       sampled = performance.now();
       for (let i = 0; i < names.length; i++)
         peaks[i] = Math.max(peaks[i], meter[i + 1]);
-      if (!loop() && pos() > 120 && n < 5) {
+      if (!loop() && pos() > steps(p()) - 4 && n < 4) {
         play(false);
         jump();
         return;
@@ -166,7 +179,7 @@ export function createStudio() {
       seek(n);
     });
   async function toggle() {
-    if (capture.manual() || capture.opening()) return;
+    if (capture.manual() || capture.opening() || !hasMusic(p())) return;
     try {
       await prepare();
       sampled = performance.now();
@@ -189,12 +202,19 @@ export function createStudio() {
       return;
     }
     const shouldPlay = text === "play";
+    if (shouldPlay && !hasMusic(p()))
+      return message("Hum, beatbox or describe a part first.");
     if (playing() !== shouldPlay) await toggle();
     if (text === "stop") jump();
     message(shouldPlay ? "Playing" : text === "stop" ? "Stopped" : "Paused");
   }
-  const firstMusic = (before: Score, next: Score) =>
-    !before.tracks.some((t) => t.length) && next.tracks.some((t) => t.length);
+  const auditionEdit = (before: Score, next: Score) =>
+    next.tracks.some(
+      (lane, i) =>
+        lane.length &&
+        lane !== before.tracks[i] &&
+        (!playing() || !hasMusic(before) || lane.every(([at]) => at < pos())),
+    );
 
   async function send(s = q(), preset = false) {
     if (!s.trim() || sessionLocked()) return;
@@ -218,7 +238,7 @@ export function createStudio() {
       if (before !== p() || chosen !== provider())
         throw Error("Project changed. Try again.");
       if ("transport" in next) return await transport(next.transport);
-      const audition = firstMusic(before, next);
+      const audition = auditionEdit(before, next);
       const ready = audition && (await audio);
       apply(next, ready ? "audition" : "edit");
       message(
@@ -245,7 +265,7 @@ export function createStudio() {
     commit(score, lanes, model) {
       apply(
         score,
-        lanes.length || firstMusic(p(), score) ? "audition" : "edit",
+        lanes.length || auditionEdit(p(), score) ? "audition" : "edit",
       );
       const summary = lanes
         .map((lane) => {
@@ -259,7 +279,12 @@ export function createStudio() {
           );
         })
         .join(" + ");
-      message(model + " · " + (summary || "Updated"), colors[lanes[0]]);
+      message(
+        summary
+          ? summary + " · " + score.bars + (score.bars === 1 ? " bar" : " bars")
+          : model + " · Updated",
+        colors[lanes[0]],
+      );
     },
     transport,
   });
@@ -279,6 +304,7 @@ export function createStudio() {
   const finish = capture.finish;
   function loadSession(score: Score, name: string) {
     open("");
+    capture.discard();
     rename(name);
     apply(score, "load");
   }
@@ -365,9 +391,10 @@ export function createStudio() {
         const elapsed = playing()
           ? Math.max(0, Math.min(35, now - sampled))
           : 0;
-        const step = Math.min(128, pos() + (elapsed * p().bpm) / 15000);
+        const end = steps(p());
+        const step = Math.min(end, pos() + (elapsed * p().bpm) / 15000);
         head.style.transform =
-          "translate3d(" + (width * step) / 128 + "px,0,0)";
+          "translate3d(" + (width * step) / end + "px,0,0)";
         for (let i = 0; i < names.length; i++)
           meters[i].style.transform = "scaleX(" + levels[i] + ")";
       },
@@ -395,7 +422,8 @@ export function createStudio() {
       }
       if (e.key === "Escape") {
         if (popup()) open("");
-        else if (rec() || capture.opening()) finish();
+        else if (rec() || capture.opening() || capture.working())
+          capture.cancel();
       }
       if ((e.target as HTMLElement).tagName === "INPUT" || popup()) return;
       if (e.repeat && e.code === "Space") {
@@ -419,17 +447,17 @@ export function createStudio() {
 
   const suggestions = () => {
     const score = p();
-    const track = score.tracks.findIndex((t) => t.length);
-    if (track < 0)
+    if (!hasMusic(score))
       return ["Start a house beat", "Write a bassline", "Add soft keys"];
-    const name = names[track].toLowerCase();
+    const parts = ["Add keys", "Add pads", "Add bass", "Add drums"];
     return [
-      score.bpm === 112 ? "96 BPM" : "112 BPM",
-      score.effects[track].reverb
-        ? "Remove reverb from " + name
-        : "Add reverb to " + name,
-      (score.levels[track] ? "Mute " : "Unmute ") + name,
-    ];
+      ...[3, 2, 0, 1]
+        .filter((i) => !score.tracks[i].length)
+        .map((i) => parts[i]),
+      score.tracks[3].length ? "Vary the beat" : "Add swing",
+      score.bars < 8 ? "Double the loop" : "Change the groove",
+      "Soften the keys",
+    ].slice(0, 3);
   };
   return {
     p,
@@ -439,6 +467,7 @@ export function createStudio() {
     popup,
     open,
     toast,
+    message,
     accent,
     q,
     write,

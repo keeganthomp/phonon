@@ -3,7 +3,7 @@ import { For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
 import { destinations } from "./performance.ts";
-import { names } from "./score.ts";
+import { names, steps, hasMusic, kit } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
 import "./style.css";
@@ -42,6 +42,9 @@ function App() {
   } = studio;
   const { automatic, manual, opening, working, active } = capture;
   const listening = () => !!rec() || opening();
+  const length = () => steps(p());
+  const empty = () => !hasMusic(p());
+  const columns = () => (p().bars === 1 ? 4 : p().bars);
   const route = () => provider()?.model + " · Audio";
   const effects = (lane: number) =>
     Object.entries(p().effects[lane])
@@ -110,7 +113,7 @@ function App() {
         />
         <div class="status">
           <i />
-          {working() && !listening()
+          {working() && !active()
             ? "Interpreting"
             : listening()
               ? opening()
@@ -124,7 +127,11 @@ function App() {
                 ? "Playing"
                 : pos()
                   ? "Paused"
-                  : "Ready"}
+                  : empty()
+                    ? provider()
+                      ? "Hum or beatbox"
+                      : "Choose a model to start"
+                    : "Ready"}
         </div>
         <button
           class="help"
@@ -160,14 +167,14 @@ function App() {
           <div class="buttons">
             <button
               title="Rewind"
-              disabled={manual() || opening()}
+              disabled={empty() || manual() || opening()}
               onclick={() => jump()}
             >
               <I n="back" />
             </button>
             <button
               title={playing() ? "Pause" : "Play"}
-              disabled={manual() || opening()}
+              disabled={empty() || manual() || opening()}
               class="play"
               onclick={toggle}
             >
@@ -191,7 +198,7 @@ function App() {
           </div>
           <div class="time">
             <strong>{time((pos() * 15) / p().bpm)}</strong> /{" "}
-            {time(1920 / p().bpm)}
+            {empty() ? "00:00" : time((p().bars * 240) / p().bpm)}
           </div>
         </div>
         <div class="roll">
@@ -216,24 +223,26 @@ function App() {
           </div>
           <div
             class="music"
+            style={{ "--column": 100 / columns() + "%" }}
             ref={(el) => {
               refs.music = el;
             }}
             onclick={(e) => {
+              if (empty()) return;
               const b = e.currentTarget.getBoundingClientRect();
               jump(
                 Math.min(
-                  127,
+                  length() - 1,
                   Math.max(
                     0,
-                    Math.floor((128 * (e.clientX - b.left)) / b.width),
+                    Math.floor((length() * (e.clientX - b.left)) / b.width),
                   ),
                 ),
               );
             }}
           >
             <div class="ruler">
-              {Array.from({ length: 8 }, (_, i) => (
+              {Array.from({ length: columns() }, (_, i) => (
                 <span>{i + 1}</span>
               ))}
             </div>
@@ -248,20 +257,21 @@ function App() {
                   <For each={p().tracks[i()]}>
                     {(n) => (
                       <i
+                        title={i() === 3 ? kit[n[1] - 1] : undefined}
                         style={{
                           opacity: 0.42 + 0.58 * (n[3] ?? 1),
-                          left: (n[0] * 100) / 128 + "%",
+                          left: (n[0] * 100) / length() + "%",
                           width:
                             (Math.min(
                               n[2] * (i() === 3 ? 0.5 : 0.93),
-                              128 - n[0],
+                              length() - n[0],
                             ) *
                               100) /
-                              128 +
+                              length() +
                             "%",
                           top:
                             (i() === 3
-                              ? 81 - n[1] * 20
+                              ? [74, 45, 14, 35, 4, 61, 26][n[1] - 1]
                               : 71 -
                                 ((n[1] - [67, 53, 29][i()] + 120) % 24) * 2.5) +
                             "%",
@@ -280,17 +290,66 @@ function App() {
             />
           </div>
         </div>
+        <div class="routing">
+          <Show
+            when={capture.review() && !active() && !working() && !locked()}
+            fallback={
+              <Show
+                when={working() && !listening()}
+                fallback={
+                  <span>
+                    {listening()
+                      ? "Microphone on"
+                      : empty()
+                        ? "Voice or text"
+                        : p().bars + (p().bars === 1 ? " bar" : " bars")}
+                  </span>
+                }
+              >
+                <button
+                  onclick={() => {
+                    capture.cancel();
+                    studio.message("Take canceled");
+                  }}
+                >
+                  Cancel take
+                </button>
+              </Show>
+            }
+          >
+            <button
+              class="review"
+              onclick={() => {
+                if (automatic()) finish();
+                open("Review take");
+              }}
+            >
+              <I n="back" /> Review take
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="model"
+            ref={(el) => {
+              refs.picker = el;
+            }}
+            aria-haspopup="dialog"
+            aria-expanded={studio.popup() === "Model"}
+            title="Select model"
+            disabled={sessionLocked()}
+            onclick={() => open("Model")}
+          >
+            <Show when={provider()?.model || "Choose model"} keyed>
+              {(m) => <span>{m}</span>}
+            </Show>
+            <I n="down" />
+          </button>
+        </div>
         <div class="bottom">
           <div class="mic-group">
             <button
               class="mic"
-              title={
-                listening()
-                  ? working()
-                    ? "Cancel pending take"
-                    : "Stop listening"
-                  : "Talk"
-              }
+              title={listening() ? "Stop listening" : "Talk"}
               disabled={!listening() && locked()}
               onclick={() =>
                 listening() ? finish() : studio.requestAudio("Talk")
@@ -299,7 +358,7 @@ function App() {
               <Show when={listening()} fallback={<I n="mic" />}>
                 <i />
               </Show>
-              {listening() ? (working() ? "Cancel" : "Stop") : "Talk"}
+              {listening() ? "Stop" : "Talk"}
             </button>
             <Show when={!listening()}>
               <button
@@ -330,27 +389,10 @@ function App() {
                   value={q()}
                   onInput={(e) => write(e.currentTarget.value)}
                   placeholder={
-                    provider() ? "Describe a change…" : "Describe your idea…"
+                    !empty() ? "Describe a change…" : "Describe your idea…"
                   }
                   disabled={locked()}
                 />
-                <button
-                  type="button"
-                  class="model"
-                  ref={(el) => {
-                    refs.picker = el;
-                  }}
-                  aria-haspopup="dialog"
-                  aria-expanded={studio.popup() === "Model"}
-                  title="Select model"
-                  disabled={locked()}
-                  onclick={() => open("Model")}
-                >
-                  <Show when={provider()?.model || "Choose model"} keyed>
-                    {(m) => <span>{m}</span>}
-                  </Show>
-                  <I n="down" />
-                </button>
                 <button
                   class="send"
                   title="Send"
@@ -378,7 +420,9 @@ function App() {
                   ? "Queued · Wait for playback"
                   : active()
                     ? "Pause to finish"
-                    : route()}
+                    : working()
+                      ? "Interpreting…"
+                      : "Hum, speak or beatbox"}
               </span>
               <button
                 title="Undo last edit"

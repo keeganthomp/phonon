@@ -1,6 +1,10 @@
 import { periods, transportCommands } from "../src/patch.ts";
-import { spokenCommands, subdivisions } from "../src/performance.ts";
-import { names } from "../src/score.ts";
+import {
+  spokenCommands,
+  subdivisions,
+  destinations,
+} from "../src/performance.ts";
+import { names, kit } from "../src/score.ts";
 
 const object = (properties, ...required) => ({
   type: "object",
@@ -14,6 +18,8 @@ const range = (minimum, maximum, type = "number") => ({
   maximum,
 });
 const choice = (values) => ({ type: "integer", enum: values });
+const bars = range(1, 8, "integer");
+const drumIds = kit.map((_, i) => i + 1);
 const tempo = range(40, 220);
 const amount = range(0, 1);
 const midi = range(21, 108, "integer");
@@ -32,6 +38,7 @@ function lane(pitch) {
   };
 }
 const edit = object({
+  bars,
   bpm: tempo,
   style: choice([0, 1, 2]),
   levels: object({ ...names.map(() => range(0, 1.5)) }),
@@ -39,7 +46,7 @@ const edit = object({
     0: lane(midi),
     1: lane(midi),
     2: lane(midi),
-    3: lane(choice([1, 2, 3])),
+    3: lane(choice(drumIds)),
   }),
   repeat: choice(periods),
 });
@@ -47,12 +54,14 @@ const timing = object(
   {
     bpm: tempo,
     grid: choice(subdivisions),
+    bars,
     swing: range(0.5, 0.75),
     strength: amount,
     offset: range(0, 15.999),
   },
   "bpm",
   "grid",
+  "bars",
 );
 const sound = object({ delay: amount, reverb: amount, filter: amount });
 
@@ -85,10 +94,30 @@ export function responseSchema({ score, take }) {
   });
   const music = { timing };
   if (hits.length && (auto || target === "Beatbox"))
-    music.drums = labels(hits.length, choice([0, 1, 2, 3]));
+    music.drums = labels(hits.length, choice([0, ...drumIds]));
   const notes = labels(tones.length, { anyOf: [choice([0]), midi] });
   if (tones.length && (auto || target === "Hum")) music.keys = notes;
   if (tones.length && (auto || target === "Bass")) music.bass = notes;
+  // Helium can supply a missing attack even if pitch tracking found no tone.
+  music.extra = {
+    type: "array",
+    items: {
+      type: "array",
+      prefixItems: [
+        choice(auto ? Object.values(destinations) : [destinations[target]]),
+        range(0, take.durationMs - 1, "integer"),
+        auto
+          ? { anyOf: [choice(drumIds), midi] }
+          : target === "Beatbox"
+            ? choice(drumIds)
+            : midi,
+        range(1, take.durationMs, "integer"),
+        range(0.01, 1),
+      ],
+      minItems: 5,
+      maxItems: 5,
+    },
+  };
   const anyOf = [object(music, "timing"), object({})];
   if (auto)
     anyOf.push(

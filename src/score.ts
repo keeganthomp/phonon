@@ -6,6 +6,7 @@ export type Note = [
 ];
 export const dry = () => ({ delay: 0, reverb: 0, filter: 0 });
 export type Score = {
+  bars: number;
   bpm: number;
   effects: ReturnType<typeof dry>[];
   style: number;
@@ -13,10 +14,31 @@ export type Score = {
   tracks: Note[][];
 };
 export const names = ["Keys", "Pads", "Bass", "Drums"];
+export const kit = [
+  "kick",
+  "snare",
+  "closed hat",
+  "clap",
+  "open hat",
+  "low tom",
+  "rimshot",
+];
+export const hasMusic = (p: Score) => p.tracks.some((t) => t.length > 0);
+export const steps = (p: Score) => p.bars * 16;
+// Find the visible span of a part without changing its notes or its tempo.
+export function occupiedBars(notes: Note[], includeTails: boolean) {
+  let bars = 1;
+  for (const [at, , duration] of notes) {
+    bars = Math.max(bars, 1 + Math.floor(at / 16));
+    if (includeTails) bars = Math.max(bars, Math.ceil((at + duration) / 16));
+  }
+  return Math.min(8, bars);
+}
 export const clamp = (x: number, a: number, b: number) =>
   Math.max(a, Math.min(b, x));
 export function emptyScore(): Score {
   return {
+    bars: 8,
     bpm: 96,
     style: 0,
     levels: [0.86, 0.68, 0.84, 0.79],
@@ -48,10 +70,14 @@ export function draft(p: Score): Score {
   };
 }
 export function validate(p: any, previous?: Score): Score {
+  // Sessions made before adjustable loops always spanned eight bars.
+  const bars = p?.bars === undefined ? 8 : p.bars;
   const inRange = (v: any, a: number, b: number) =>
     Number.isFinite(v) && v >= a && v <= b;
   if (
     !p ||
+    !Number.isInteger(bars) ||
+    !inRange(bars, 1, 8) ||
     !inRange(p.bpm, 40, 220) ||
     !Array.isArray(p.effects) ||
     p.effects.length !== names.length ||
@@ -73,7 +99,8 @@ export function validate(p: any, previous?: Score): Score {
     throw Error("Check the tempo and mixer settings. No changes applied.");
   for (let i = 0; i < names.length; i++) {
     const lane = p.tracks[i];
-    if (previous && lane === previous.tracks[i]) continue;
+    if (previous && lane === previous.tracks[i] && bars >= previous.bars)
+      continue;
     const reject = (reason: string): never => {
       throw Error(`${names[i]} ${reason}. No changes applied.`);
     };
@@ -87,13 +114,13 @@ export function validate(p: any, previous?: Score): Score {
       if (
         !Number.isFinite(step) ||
         step < 0 ||
-        Math.fround(step) >= 128 ||
+        Math.fround(step) >= bars * 16 ||
         !inRange(length, 0.1, 128)
       )
         reject("has a note outside the loop");
       if (
         !Number.isInteger(pitch) ||
-        !inRange(pitch, i === 3 ? 1 : 21, i === 3 ? 3 : 108)
+        !inRange(pitch, i === 3 ? 1 : 21, i === 3 ? kit.length : 108)
       )
         reject(
           i === 3 ? "has an unknown kit sound" : "has an out-of-range pitch",
@@ -110,6 +137,7 @@ export function validate(p: any, previous?: Score): Score {
     }
   }
   return {
+    bars,
     bpm: p.bpm,
     style: p.style,
     effects: p.effects,

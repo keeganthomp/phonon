@@ -281,7 +281,7 @@ button[aria-pressed="false"] {
 }
 .roll {
   display: flex;
-  margin: clamp(12px, 2.5vh, 28px) 0 clamp(24px, 4.4vh, 54px);
+  margin: clamp(12px, 2.5vh, 28px) 0 clamp(10px, 2vh, 22px);
   --h: clamp(28px, 4vh, 44px);
 }
 .labels {
@@ -320,7 +320,7 @@ button[aria-pressed="false"] {
   background: repeating-linear-gradient(
     90deg,
     #ffffff0d 0 1px,
-    transparent 1px 12.5%
+    transparent 1px var(--column)
   );
   border-right: 1px solid var(--line);
 }
@@ -329,7 +329,7 @@ button[aria-pressed="false"] {
   display: flex;
 }
 .ruler span {
-  width: 12.5%;
+  width: var(--column);
   padding-left: 6px;
   background: repeating-linear-gradient(
       90deg,
@@ -464,7 +464,7 @@ button[aria-pressed="false"] {
 .examples button {
   font-size: 12px;
   color: #999994;
-  padding: 6px 10px;
+  padding: 10px;
 }
 .examples button:hover {
   color: var(--paper);
@@ -605,7 +605,7 @@ aside input {
   }
   .roll {
     --h: 30px;
-    margin: 12px 0 26px;
+    margin: 12px 0 8px;
   }
   .labels {
     width: 59px;
@@ -629,7 +629,7 @@ aside input {
     height: 49px;
   }
   .mic-group {
-    width: 86px;
+    width: 106px;
   }
   .mic {
     padding: 4px;
@@ -646,13 +646,9 @@ aside input {
   }
   .prompt input {
     padding-left: 5px;
-    font-size: 13px;
+    font-size: 16px;
   }
-  .model {
-    font-size: 11px;
-    padding: 5px;
-    gap: 1px;
-  }
+
   .send {
     width: 32px;
     height: 35px;
@@ -663,12 +659,13 @@ aside input {
     padding-top: 6px;
   }
   .examples button {
+    padding: 10px 6px;
     font-size: 11px;
   }
 }
 @media (max-width: 380px) {
   .mic-group {
-    width: 73px;
+    width: 89px;
   }
   .mic {
     gap: 1px;
@@ -681,9 +678,7 @@ aside input {
   .tempo {
     font-size: 9px;
   }
-  .prompt input {
-    font-size: 12px;
-  }
+
   .buttons {
     gap: 0;
   }
@@ -772,7 +767,7 @@ aside .begin:hover {
 }
 @media (max-width: 720px) {
   .options {
-    padding: 0 4px;
+    padding: 0 10px;
   }
   .mic svg {
     width: 15px;
@@ -796,9 +791,7 @@ aside .begin:hover {
     font-size: 11px;
     gap: 4px;
   }
-  .model {
-    padding: 2px;
-  }
+
   .prompt input {
     padding-left: 2px;
   }
@@ -975,7 +968,7 @@ aside .begin:hover {
 }
 @media (max-width: 720px) {
   .model span {
-    max-width: 22vw;
+    max-width: 42vw;
   }
   .picker {
     inset: auto 0 0 0;
@@ -1015,4 +1008,52 @@ aside .route {
   font: 13px var(--mono);
   color: var(--paper);
   overflow-wrap: anywhere;
+}
+
+.routing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 808px;
+  margin: 0 auto 4px;
+  color: var(--dim);
+  font-size: 12px;
+  height: 40px;
+}
+.routing button {
+  height: 100%;
+  padding-inline: 2px;
+}
+.routing .review,
+.routing .model:not(:disabled) {
+  color: var(--paper);
+}
+.routing .review svg {
+  width: 14px;
+}
+.routing button:disabled {
+  opacity: 0.65;
+}
+aside .preview small {
+  margin-left: auto;
+  color: var(--dim);
+  font: 12px var(--mono);
+}
+aside form label {
+  display: block;
+  padding: 14px 8px 4px;
+}
+aside form .begin {
+  margin-bottom: 10px;
+}
+@media (max-width: 720px) {
+  aside input {
+    font-size: 16px;
+  }
+  .routing {
+    height: 38px;
+  }
+  .target {
+    min-width: 56px;
+  }
 }

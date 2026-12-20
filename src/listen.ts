@@ -77,7 +77,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     maxFrames = (sr * 1920) / bpm / hop;
   if (count < 4) return;
   const envelope = new Float32Array(count),
-    high = new Float32Array(count);
+    edges = new Float32Array(count);
   let peak = 0;
   for (let i = 0; i < count; i++) {
     let energy = 0,
@@ -89,8 +89,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
       if (j > from) edge += (x - input[j - 1]) ** 2;
     }
     envelope[i] = Math.sqrt(energy / hop);
-    // RMS first differences relative to amplitude, normalized to 48 kHz.
-    high[i] = energy ? (Math.sqrt(edge / energy) * sr) / 48000 : 0;
+    edges[i] = Math.sqrt(edge / hop);
     peak = Math.max(peak, envelope[i]);
   }
   if (!Number.isFinite(peak) || peak <= 0.0025) return;
@@ -99,37 +98,67 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   const floor = envelope.slice().sort()[Math.floor(0.15 * count)];
   const gate = Math.max(
     0.001,
-    peak * 0.065,
+    peak * 0.02,
     floor < peak * 0.2 ? floor * 2.5 : 0,
   );
-  const attacks: [number, number, number][] = [];
+  const attacks: {
+    frame: number;
+    brightness: number;
+    rms: number;
+    edgeThreshold: number;
+    restart: boolean;
+  }[] = [];
   const active: number[] = [];
   let first = -1,
-    last = -Infinity,
-    baseline = 0;
+    baseline = 0,
+    edgePeak = 0;
   for (let i = 0; i < count; i++) {
-    const rms = envelope[i];
-    if (rms >= gate) {
-      if (first < 0) first = i;
-      if (i - first >= maxFrames) break;
-      active.push(i);
-      if (
-        attacks.length < 128 &&
-        i - last >= 5 &&
-        (!attacks.length || rms > baseline * 1.85)
-      ) {
-        last = i;
-        let index = i;
-        for (let j = i + 1; j < Math.min(i + 4, count); j++)
-          if (envelope[j] > envelope[index]) index = j;
-        attacks.push([
-          i,
-          Math.round(high[index] * 1000) / 1000,
-          envelope[index],
-        ]);
-      }
+    if (i) {
+      baseline = Math.max(baseline * 0.67, envelope[i - 1]);
+      edgePeak = Math.max(edgePeak * 0.67, edges[i - 1]);
     }
-    baseline = Math.max(baseline * 0.67, rms);
+    const rms = envelope[i];
+    if (rms < gate) continue;
+    if (first < 0) first = i;
+    if (i - first >= maxFrames) break;
+    active.push(i);
+    const last = attacks.at(-1);
+    if (attacks.length >= 128 || (last && i - last.frame < 5)) continue;
+
+    // A consonant can add little total energy over a fading low sound.
+    // Track the RMS of first differences independently of the envelope.
+    const rise = rms > baseline * 1.85;
+    const sharp =
+      !rise &&
+      baseline > gate &&
+      // An abrupt cutoff also spikes the derivative, then goes silent.
+      envelope[i + 1] >= Math.min(gate, baseline * 0.1) &&
+      edges[i] > Math.max(edgePeak * 2, peak * 0.012, rms * 0.14);
+    // A connected syllable can fade out and back in without any silence.
+    const valley =
+      rms <= envelope[i - 1] &&
+      rms < envelope[i + 1] &&
+      Math.max(envelope[i + 2] ?? 0, envelope[i + 3] ?? 0) > rms * 2.5;
+    if (last && !rise && !sharp && !valley) continue;
+    const frame = valley && !sharp ? i + 1 : i;
+    if (frame - first >= maxFrames) break;
+    let index = frame;
+    const levels = sharp ? edges : envelope;
+    for (let j = frame + 1; j < Math.min(frame + 4, count); j++)
+      if (levels[j] > levels[index]) index = j;
+    // For a noisy transient over a tone, the RMS of first differences
+    // estimates the noise amplitude scaled by sqrt(2).
+    const strength = sharp
+      ? Math.min(envelope[index], edges[index] * Math.SQRT1_2)
+      : envelope[index];
+    const brightness = (edges[index] * sr) / (envelope[index] * 48000);
+    attacks.push({
+      frame,
+      brightness: Math.round(brightness * 1000) / 1000,
+      rms: strength,
+      edgeThreshold: sharp ? edgePeak * 2.25 : 0,
+      restart: valley || (sharp && edges[i] > rms * 0.5),
+    });
   }
   if (first < 0) return;
   return { active, hop, envelope, attacks, peak, gate };
@@ -140,12 +169,13 @@ function pitched(
   sr: number,
   frames: NonNullable<ReturnType<typeof scan>>,
 ) {
-  const { hop, active } = frames;
+  const { hop, active, attacks } = frames;
   const pitch = contour(input, sr);
   const spans: [number, number, number][] = [];
   const fragment: number[] = [];
   let start = 0,
-    end = 0;
+    end = 0,
+    nextAttack = 0;
   function flush() {
     if (fragment.length >= 4) {
       fragment.sort((a, b) => a - b);
@@ -159,7 +189,7 @@ function pitched(
     fragment.length = 0;
   }
   for (const i of active) {
-    if (spans.length >= 128) return spans;
+    if (spans.length >= 128) break;
     const midi = pitch(i * hop);
     if (!midi) continue;
     if (
@@ -172,7 +202,22 @@ function pitched(
     end = i;
   }
   flush();
-  return spans;
+  // An uninterrupted pitch can still have multiple distinct articulations.
+  const tones: typeof spans = [];
+  for (const [from, note, to] of spans) {
+    let at = from;
+    while (nextAttack < attacks.length && attacks[nextAttack].frame <= to) {
+      const { frame, restart } = attacks[nextAttack++];
+      if (restart && frame - at >= 4 && to - frame >= 3) {
+        tones.push([at, note, frame - 1]);
+        at = frame;
+        if (tones.length === 128) return tones;
+      }
+    }
+    tones.push([at, note, to]);
+    if (tones.length === 128) break;
+  }
+  return tones;
 }
 
 export type Measurements = { hits: number[][]; tones: number[][] };
@@ -191,12 +236,18 @@ export function measure(
   const velocity = (rms: number) =>
     clamp(Math.round(100 * Math.sqrt(rms / peak)), 1, 100) / 100;
   const lastMs = ms(samples.length) - 1;
-  const hits = attacks.map(([frame, brightness, rms]) => {
+  const hits = attacks.map(({ frame, brightness, rms, edgeThreshold }) => {
     // Locate the leading edge inside the 10 ms analysis window.
     let sample = frame * hop;
     const limit = sample + hop;
-    const threshold = Math.max(gate, rms * 0.15);
-    while (sample < limit && Math.abs(samples[sample]) < threshold) sample++;
+    const threshold = Math.max(gate, rms * 0.15, edgeThreshold);
+    while (
+      sample < limit &&
+      Math.abs(
+        samples[sample] - (edgeThreshold && sample ? samples[sample - 1] : 0),
+      ) < threshold
+    )
+      sample++;
     return [Math.min(ms(sample), lastMs), brightness, velocity(rms)];
   });
   const spans = pitched(samples, sr, frames);
@@ -206,9 +257,9 @@ export function measure(
     for (let i = start; i <= end; i++) energy += envelope[i] ** 2;
     const rms = Math.sqrt(energy / (end - start + 1));
     // A stable pitch can take up to 30 ms after the syllable begins.
-    while (attack < hits.length && attacks[attack][0] < start - 3) attack++;
+    while (attack < hits.length && attacks[attack].frame < start - 3) attack++;
     const at =
-      attack < hits.length && attacks[attack][0] <= start
+      attack < hits.length && attacks[attack].frame <= start
         ? hits[attack][0]
         : ms(start * hop);
     return [at, note, velocity(rms), ms((end + 1) * hop) - at];

@@ -48,9 +48,10 @@ export function download(blob: Blob, name: string) {
 export async function wav(p: Score, name: string) {
   const e: any = new WebAssembly.Instance(await mod).exports;
   new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
+  e.bars(p.bars);
   mix(p).forEach((lane, i) => e.lane(i, ...lane));
   const out = new Float32Array(e.memory.buffer, e.output(), 4096);
-  const length = Math.round((48000 * 1920) / p.bpm),
+  const length = Math.round((48000 * 240 * p.bars) / p.bpm),
     d = pcmWave(length, 48000);
   for (let i = 0; i < length; i += 4096) {
     const n = Math.min(length - i, 4096);

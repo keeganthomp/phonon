@@ -1,0 +1,266 @@
+//! Dry instrument sources. No allocation, sample assets or effect sends here.
+use super::{sine, Event, TAU};
+
+const CYCLE: f32 = 4294967296.;
+
+#[inline]
+fn wave(cycles: f32) -> f32 {
+    sine((cycles.fract() * CYCLE) as u32)
+}
+
+// One deterministic excitation shared by the kit. Differences of one-pole
+// responses isolate the body of a clap, snare wires and top of a hat.
+pub(super) struct Noise {
+    state: u32,
+    low: [f32; 3],
+    shells: [f32; 2],
+}
+
+pub(super) struct Bands {
+    body: f32,
+    wires: f32,
+    air: f32,
+}
+
+impl Noise {
+    pub const fn new(seed: u32) -> Self {
+        Self {
+            state: seed,
+            low: [0.; 3],
+            shells: [0.; 2],
+        }
+    }
+
+    pub fn bands(sr: f32) -> [f32; 3] {
+        [450., 2250., 8100.].map(|hz| (TAU * hz) / (sr + TAU * hz))
+    }
+
+    pub fn tick(&mut self, rates: [f32; 3]) -> Bands {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 17;
+        self.state ^= self.state << 5;
+        let white = self.state as i32 as f32 / 2147483648.;
+        for (x, rate) in self.low.iter_mut().zip(rates) {
+            *x += rate * (white - *x);
+        }
+        let [low, mid, top] = self.low;
+        self.shells[0] += rates[1] * (mid - low - self.shells[0]);
+        self.shells[1] += rates[2] * (top - low - self.shells[1]);
+        Bands {
+            body: self.shells[0],
+            wires: self.shells[1],
+            air: top - mid + 0.35 * (white - top),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Instrument {
+    Keys,
+    Pad,
+    Bass,
+    Kick,
+    Snare,
+    Hat,
+    Clap,
+    OpenHat,
+    Tom,
+    Rim,
+}
+use Instrument::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct Voice {
+    instrument: Instrument,
+    velocity: f32,
+    frame: u32,
+    step: u32,
+    phase: u32,
+    length: f32,
+    release: f32,
+    brightness: f32,
+}
+
+impl Voice {
+    pub const EMPTY: Self = Self {
+        instrument: Keys,
+        velocity: 0.,
+        frame: 0,
+        step: 0,
+        phase: 0,
+        length: 0.,
+        release: 0.,
+        brightness: 0.,
+    };
+
+    pub fn new(lane: usize, note: Event, sec: f32, dt: f32) -> Self {
+        // Drum pitches are 1-based in the score. Values are release seconds.
+        const KIT: [(Instrument, f32); 7] = [
+            (Kick, 0.42),
+            (Snare, 0.205),
+            (Hat, 0.06),
+            (Clap, 0.22),
+            (OpenHat, 0.46),
+            (Tom, 0.35),
+            (Rim, 0.115),
+        ];
+        let (instrument, release) = match lane {
+            0 => (Keys, 0.24),
+            1 => (Pad, 0.46),
+            2 => (Bass, 0.055),
+            _ => KIT[(note.pitch as usize).clamp(1, KIT.len()) - 1],
+        };
+        let drum = lane == 3;
+        let rate = if drum {
+            0.
+        } else {
+            440. * 2f32.powf((note.pitch - 69.) / 12.) * dt
+        };
+        Self {
+            instrument,
+            velocity: note.velocity,
+            step: (rate * CYCLE) as u32,
+            length: if drum { 0. } else { note.len * sec },
+            release,
+            // Reduce bright partials as they approach Nyquist.
+            brightness: (0.18 + 0.82 * note.velocity) * (2. - 25. * rate).clamp(0., 1.),
+            ..Self::EMPTY
+        }
+    }
+
+    pub fn lane(&self) -> usize {
+        (self.instrument as usize).min(3)
+    }
+
+    pub fn close_hat(&mut self, dt: f32) {
+        let t = self.frame as f32 * dt;
+        if self.instrument == OpenHat && t + 0.004 < self.release {
+            self.velocity *= (1. - t / self.release).powi(2);
+            self.length = t;
+            self.release = 0.004;
+        }
+    }
+
+    #[inline]
+    pub fn tick(&mut self, dt: f32, style: u32, noise: &Bands) -> Option<f32> {
+        let t = self.frame as f32 * dt;
+        if t >= self.length + self.release {
+            return None;
+        }
+        let env = (1. - (t - self.length).max(0.) / self.release).powi(2);
+        let sample = if self.lane() < 3 {
+            self.pitched(t, style, noise)
+        } else {
+            self.drum(t, dt, noise)
+        };
+        self.frame += 1;
+        self.phase = self.phase.wrapping_add(self.step);
+        Some(sample * self.velocity * env)
+    }
+
+    fn pitched(&self, t: f32, style: u32, noise: &Bands) -> f32 {
+        let p = self.phase;
+        let partial = |n| sine(p.wrapping_mul(n));
+        let root = sine(p);
+        let bright = self.brightness;
+        match self.instrument {
+            Pad => {
+                // Let the overtones bloom after the fundamental.
+                let swell = (t * 5.).min(1.);
+                let color = swell * (0.78 + 0.22 * wave(0.39 * t));
+                let upper = 0.35 * partial(2) + 0.19 * partial(3) + 0.085 * partial(4);
+                0.17 * (root + color * bright * upper) * (t * 11.).min(1.)
+            }
+            Bass => {
+                // A short pluck over a round, sustained low end. The third
+                // and fourth harmonics keep the line audible on small speakers.
+                let pluck = 1. / (1. + 14. * t);
+                let body = 0.41 * partial(2) + 0.36 * partial(3) + 0.23 * partial(4);
+                let top = partial(5) * 0.14 + partial(6) * 0.09;
+                let tone = root + bright * ((0.7 + 0.39 * pluck) * body + pluck * top);
+                0.33 * tone * (t * 330.).min(1.) / (1. + 0.62 * t)
+            }
+            _ => {
+                let attack = (t * 360.).min(1.);
+                let bite = bright / (1. + 13. * t);
+                let tone = match style {
+                    1 => {
+                        let upper = partial(2) * 0.46
+                            + partial(3) * 0.29
+                            + partial(4) * 0.18
+                            + partial(5) * 0.1;
+                        (root + (0.6 * bright + 0.4 * bite) * upper) / (1. + 0.6 * t)
+                    }
+                    2 => {
+                        let index = 1.7 * bright / (1. + 7. * t);
+                        let modulator = sine(
+                            p.wrapping_mul(3)
+                                .wrapping_add(self.frame.wrapping_mul(self.step / 500)),
+                        );
+                        sine(p.wrapping_add_signed((index * modulator * (CYCLE / TAU)) as i32))
+                            / (1. + 1.55 * t)
+                    }
+                    _ => {
+                        // A struck tine. Harder hits excite its upper modes
+                        // and a brief hammer noise, which die away first.
+                        let tine = sine(
+                            p.wrapping_mul(6)
+                                .wrapping_add(self.frame.wrapping_mul(self.step / 9)),
+                        );
+                        let strike = bite * (0.27 * partial(3) + 0.22 * tine);
+                        let body = 0.4 * bright * partial(2) / (1. + 2. * t);
+                        let hammer = 0.91 * bright * noise.wires / (1. + 170. * t).powi(2);
+                        (root + body + strike + hammer) / (1. + 1.85 * t)
+                    }
+                };
+                0.245 * tone * attack
+            }
+        }
+    }
+
+    fn drum(&self, t: f32, dt: f32, n: &Bands) -> f32 {
+        let v = self.velocity;
+        match self.instrument {
+            Kick => {
+                // Smooth pitch drop to 49 Hz with a separate beater transient.
+                let p = 49. * t + 2.8 * t / (0.012 + t);
+                let knock = v * (0.23 * wave(2. * p) + 0.21 * wave(3. * p)) / (1. + 19. * t);
+                let click = 0.67 * v * n.wires / (1. + 380. * t).powi(2);
+                0.71 * (wave(p) + knock) + click
+            }
+            Snare => {
+                let p = 181. * t + 0.4 * t / (0.004 + t);
+                let shell = 0.35 * wave(p) + 0.17 * wave(1.71 * p) + 0.085 * wave(2.65 * p);
+                let snap = (0.74 + 0.29 * v) * n.wires + 0.33 * n.air;
+                shell / (1. + 21. * t) + snap
+            }
+            Hat | OpenHat => {
+                // Inharmonic metal modes over a short burst of high noise.
+                let rate = t * (0.42 / dt).min(11490.) / 11490.;
+                let metal = wave(6440. * rate) * wave(1793. * rate) + 0.58 * wave(11490. * rate);
+                let strike = if self.instrument == Hat { 1. } else { 0.69 };
+                strike * (0.39 * n.air + 0.113 * metal / (1. + 14. * t))
+            }
+            Clap => {
+                // Several near-simultaneous palms, followed by a diffuse tail.
+                let burst = |start: f32| {
+                    if t < start {
+                        0.
+                    } else {
+                        1. / (1. + 190. * (t - start))
+                    }
+                };
+                let hands = burst(0.) + 0.82 * burst(0.011) + 0.94 * burst(0.023);
+                (1.88 * n.body + 0.54 * n.wires) * (hands + 0.46)
+            }
+            Tom => {
+                let p = 95. * t + 0.58 * t / (0.013 + t);
+                0.54 * wave(p) + 0.21 * wave(p * 1.58) + 0.46 * n.body / (1. + 130. * t).powi(2)
+            }
+            _ => {
+                let ring = 0.34 * wave(615. * t) + 0.21 * wave(1594. * t) + 0.1 * wave(2230. * t);
+                (ring + 0.63 * n.wires / (1. + 165. * t)) / (1. + 39. * t)
+            }
+        }
+    }
+}

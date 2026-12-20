@@ -1,6 +1,9 @@
 //! Allocation-free synthesis for a fixed-size score and one audio context.
 
+mod voice;
+
 use std::f32::consts::TAU;
+use voice::{Noise, Voice};
 
 static SINE: [f32; 4097] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
 
@@ -178,26 +181,15 @@ impl Effects {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Voice {
-    velocity: f32,
-    id: usize,
-    age: f32,
-    step: u32,
-    len: f32,
-    tail: f32,
-    phase: u32,
-}
-
 pub struct Engine {
     grid: Grid,
     voices: [Voice; 64],
     active: u64,
     next: usize,
     clock: f64,
-    noise: u32,
+    steps: f64,
+    noise: Noise,
     effects: [Effects; 4],
-    previous: f32,
     peaks: [f32; 4],
     gains: [f32; 4],
     targets: [f32; 4],
@@ -215,26 +207,49 @@ impl Engine {
     pub const fn new() -> Self {
         Self {
             grid: [[Event::EMPTY; 128]; 4],
-            voices: [Voice {
-                velocity: 0.,
-                id: 0,
-                age: 0.,
-                step: 0,
-                len: 0.,
-                tail: 0.,
-                phase: 0,
-            }; 64],
+            voices: [Voice::EMPTY; 64],
             active: 0,
             next: 0,
             clock: 0.,
-            noise: 0,
+            steps: 0.,
+            noise: Noise::new(0),
             effects: [const { Effects::new() }; 4],
-            previous: 0.,
             peaks: [0.; 4],
             gains: [0.; 4],
             targets: [0.; 4],
             mix_ready: false,
             out: [0.; 4096],
+        }
+    }
+
+    // Keep the static engine zero-initialized so WASM never embeds the
+    // delay lines in its data segment. An unset length means eight bars.
+    fn loop_steps(&self) -> f64 {
+        if self.steps == 0. {
+            128.
+        } else {
+            self.steps
+        }
+    }
+
+    fn seek(&mut self, pos: f64) {
+        self.active = 0;
+        for effects in &mut self.effects {
+            effects.clear();
+        }
+        self.next = 0;
+        self.mix_ready = false;
+        self.clock = if (0.0..self.loop_steps()).contains(&pos) {
+            pos
+        } else {
+            0.
+        };
+    }
+
+    pub fn bars(&mut self, count: u32) {
+        self.steps = 16. * count.clamp(1, 8) as f64;
+        if self.clock >= self.steps {
+            self.seek(0.);
         }
     }
 
@@ -252,7 +267,7 @@ impl Engine {
             while mask != 0 {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                if self.voices[slot].id.min(3) == index {
+                if self.voices[slot].lane() == index {
                     self.active &= !(1 << slot);
                 }
             }
@@ -282,25 +297,15 @@ impl Engine {
     }
 
     fn trigger(&mut self, lane: usize, event: Event, sec: f32, dt: f32) {
-        let note = event.pitch;
-        let id = if lane == 3 { 3 + note as usize } else { lane };
-        let delta = 440. * 2f32.powf((note - 69.) / 12.) * dt * 4294967296.;
-        self.voices[self.next] = Voice {
-            velocity: event.velocity,
-            id,
-            age: 0.,
-            step: delta as u32,
-            len: if lane < 3 { event.len * sec } else { 0. },
-            tail: match id {
-                0 => 0.38,
-                1 => 0.55,
-                2 => 0.052,
-                4 => 0.31,
-                5 => 0.15,
-                _ => 0.06,
-            },
-            phase: 0,
-        };
+        if lane == 3 && event.pitch == 3. {
+            let mut mask = self.active;
+            while mask != 0 {
+                let slot = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                self.voices[slot].close_hat(dt);
+            }
+        }
+        self.voices[self.next] = Voice::new(lane, event, sec, dt);
         self.active |= 1 << self.next;
         self.next = (self.next + 1) % self.voices.len();
     }
@@ -308,14 +313,16 @@ impl Engine {
     pub fn render(&mut self, n: usize, sr: f32, bpm: f32, style: u32) {
         self.peaks = [0.; 4];
         if !self.mix_ready {
-            self.noise = 5;
+            self.noise = Noise::new(5);
             self.gains = self.targets;
             self.mix_ready = true;
         }
         let dt = 1. / sr;
         let sec = 15. / bpm;
         let phase_step = bpm as f64 / (15. * sr as f64);
+        let steps = self.loop_steps();
         let times = Times::new(sr);
+        let bands = Noise::bands(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
         // Each sample consumes [clock, end), including either side of a loop wrap.
         let mut cursors = self
@@ -326,19 +333,18 @@ impl Engine {
         for i in 0..n {
             self.clock += phase_step;
             if next < self.clock {
-                next = self.trigger_before(self.clock, &mut cursors, sec, dt);
+                next = self.trigger_before(self.clock.min(steps), &mut cursors, sec, dt);
             }
-            if self.clock >= 128. {
-                self.clock -= 128.;
+            // Snap only sub-sample accumulation error at the bar line.
+            if self.clock >= steps - 1e-8 {
+                self.clock -= steps;
+                if self.clock.abs() < 1e-8 {
+                    self.clock = 0.;
+                }
                 cursors.fill(0);
                 next = self.trigger_before(self.clock, &mut cursors, sec, dt);
             }
-            self.noise ^= self.noise << 13;
-            self.noise ^= self.noise >> 17;
-            self.noise ^= self.noise << 5;
-            let noise = self.noise as i32 as f32 / 2147483648.;
-            let high = noise - self.previous;
-            self.previous = noise;
+            let noise = self.noise.tick(bands);
             let mut lanes = [0f32; 4];
             // Iterate active slots in mix order. Silence costs no voice scans.
             let mut mask = self.active;
@@ -346,48 +352,11 @@ impl Engine {
                 let slot = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
                 let v = &mut self.voices[slot];
-                let t = v.age;
-                let p = v.phase;
-                let tail = v.tail;
-                let end = v.len;
-                if t > end + tail {
-                    self.active &= !(1_u64 << slot);
-                    continue;
-                }
-                let release = if t <= end {
-                    1.
+                if let Some(sample) = v.tick(dt, style, &noise) {
+                    lanes[v.lane()] += sample;
                 } else {
-                    (1. - (t - end) / tail).powi(2)
-                };
-                let sample = match v.id {
-                    0 => {
-                        let tone = match style {
-                            1 => {
-                                sine(p)
-                                    + 0.36 * sine(p.wrapping_mul(2))
-                                    + 0.19 * sine(p.wrapping_mul(3))
-                            }
-                            2 => sine(p.wrapping_add_signed(
-                                (1503843606. * sine(p.wrapping_mul(2)) / (1. + t * 9.)) as i32,
-                            )),
-                            _ => {
-                                sine(p)
-                                    + 0.28 * sine(p.wrapping_mul(2))
-                                    + 0.12 * sine(p.wrapping_mul(4)) / (1. + 30. * t)
-                            }
-                        };
-                        0.23 * tone * (t * 220.).min(1.)
-                            / (1. + t * if style == 1 { 0.6 } else { 3.6 })
-                    }
-                    1 => 0.16 * sine(p) * (t * 5.).min(1.),
-                    2 => 0.29 * (sine(p) + 0.22 * sine(p.wrapping_mul(2))) * (t * 140.).min(1.),
-                    4 => 0.64 * (TAU * (47. * t + 2.4 * (1. - (-58. * t).exp()))).sin(),
-                    5 => 0.32 * noise + 0.17 * (TAU * 183. * t).sin(),
-                    _ => 0.14 * high,
-                };
-                lanes[v.id.min(3)] += sample * release * v.velocity;
-                v.age += dt;
-                v.phase = p.wrapping_add(v.step);
+                    self.active &= !(1_u64 << slot);
+                }
             }
             let mut mix = 0.;
             for (k, level) in lanes.iter().enumerate() {
@@ -397,7 +366,14 @@ impl Engine {
                 self.peaks[k] = self.peaks[k].max(value.abs());
                 mix += value;
             }
-            self.out[i] = mix / (1. + 0.42 * mix.abs());
+            // A smooth knee keeps stacked accents inside the export range.
+            let level = mix / (1. + 0.42 * mix.abs());
+            let over = level.abs() - 0.8;
+            self.out[i] = if over > 0. {
+                (0.8 + over / (1. + 5. * over)).copysign(level)
+            } else {
+                level
+            };
         }
     }
 }
@@ -441,15 +417,13 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn seek(pos: f64) {
         let e = &mut *std::ptr::addr_of_mut!(E);
-        // Keep the resident score, reset only the state of synthesis.
-        e.active = 0;
-        for effects in &mut e.effects {
-            effects.clear();
-        }
-        e.next = 0;
-        e.previous = 0.;
-        e.mix_ready = false;
-        e.clock = pos;
+        e.seek(pos);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bars(count: u32) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.bars(count);
     }
 
     #[no_mangle]

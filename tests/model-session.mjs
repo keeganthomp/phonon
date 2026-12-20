@@ -343,7 +343,10 @@ test("Helium edits go from prompt through the session to a playable layered loop
   assert.ok(!anyOf.some((schema) => schema.properties.effects));
   const tracks = anyOf[0].properties.tracks;
   assert.equal(tracks.additionalProperties, false);
-  assert.deepEqual(tracks.properties[3].items.prefixItems[1].enum, [1, 2, 3]);
+  assert.deepEqual(
+    tracks.properties[3].items.prefixItems[1].enum,
+    [1, 2, 3, 4, 5, 6, 7],
+  );
   assert.equal(tracks.properties[0].items.prefixItems[1].minimum, 21);
   assert.equal(result.tracks[3].length, 24);
   assert.deepEqual(result.tracks[3].slice(-3), [
@@ -374,13 +377,15 @@ test("Helium receives a target-specific grammar matching the measured phrase", a
   assert.ok(!systemInstruction.parts[0].text.includes("transport"));
   const { anyOf } = generationConfig.responseJsonSchema;
   const { timing, drums } = anyOf[0].properties;
-  assert.deepEqual(timing.required, ["bpm", "grid"]);
-  assert.deepEqual(drums.items.enum, [0, 1, 2, 3]);
+  assert.deepEqual(timing.required, ["bpm", "grid", "bars"]);
+  assert.deepEqual(drums.items.enum, [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(drums.minItems, 4);
   assert.equal(drums.maxItems, 4);
   assert.ok(
     anyOf.every((s) =>
-      Object.keys(s.properties).every((k) => ["timing", "drums"].includes(k)),
+      Object.keys(s.properties).every((k) =>
+        ["timing", "drums", "extra"].includes(k),
+      ),
     ),
   );
   assert.deepEqual(result.lanes, [3]);
@@ -398,4 +403,26 @@ test("Helium receives a target-specific grammar matching the measured phrase", a
   assert.ok(commands.some((s) => s.properties.edit));
   assert.equal(commands[0].properties.keys.minItems, 1);
   assert.equal(commands[0].properties.drums.maxItems, 4);
+});
+
+test("feedback reaches the same audio model with the original WAV and score", async (t) => {
+  const state = studio(t, labels);
+  const provider = await select("gemini");
+  const score = demo();
+  const feedback = "Keep the first pitch and shorten the last note";
+  await perform(score, take, provider, clip, undefined, feedback);
+  const body = JSON.parse(state.upstream[1].options.body);
+  const parts = body.contents[0].parts;
+  assert.deepEqual(JSON.parse(parts[0].text), {
+    score,
+    take,
+    correction: feedback,
+  });
+  assert.equal(parts[1].inlineData.data, clip);
+  assert.equal(state.upstream.length, 2);
+  await assert.rejects(
+    perform(score, take, provider, clip, undefined, "x".repeat(501)),
+    /500 characters/,
+  );
+  assert.equal(state.upstream.length, 2);
 });

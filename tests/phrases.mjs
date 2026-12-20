@@ -198,3 +198,103 @@ test("measure caps both candidate lists", () => {
   assert.equal(hits.length, 128);
   assert.equal(tones.length, 128);
 });
+
+test("connected consonants keep their repeated pitch and individual accents", () => {
+  const accents = [1, 0.5, 0.75, 0.34];
+  for (const sr of rates) {
+    const n = noise();
+    const phrase = wave(sr, 1, (t) => {
+      const offset = t - 0.111;
+      const index = Math.floor(offset / 0.21);
+      const u = offset % 0.21;
+      if (!accents[index]) return n() * 0.002;
+      const vowel = sine(220, t) + 0.14 * sine(440, t);
+      const sound =
+        u < 0.012
+          ? 0.37 * n()
+          : 0.48 * vowel * Math.min(1, (u - 0.012) / 0.008);
+      return n() * 0.002 + accents[index] * sound;
+    });
+    const result = measure(phrase, sr, 120);
+    assert.ok(validTake({ target: "Hum", durationMs: 1000, ...result }));
+    assert.equal(result.tones.length, accents.length);
+    result.tones.forEach(([at, pitch, strength, length], i) => {
+      assert.ok(Math.abs(at - 111 - 210 * i) <= 2);
+      assert.equal(pitch, 57);
+      assert.ok(Math.abs(strength - Math.sqrt(accents[i])) < 0.06);
+      assert.ok(Math.abs(length - 210) < 5);
+    });
+  }
+});
+
+test("a quiet consonant over a fading low tone has its own time and strength", () => {
+  const starts = [133, 209, 302, 419, 521, 647];
+  const gains = [0.75, 0.11, 0.028, 0.55, 0.026, 0.029];
+  for (const sr of rates) {
+    const n = noise();
+    const phrase = wave(sr, 0.8, (t) => {
+      let x = n() * 0.001;
+      for (let i = 0; i < starts.length; i++) {
+        const u = t - starts[i] / 1000;
+        if (u < 0 || u > 0.24) continue;
+        x +=
+          gains[i] *
+          (i % 3 === 0
+            ? sine(96, u) * Math.exp(-15 * u)
+            : n() * Math.exp(-44 * u));
+      }
+      return x;
+    });
+    const result = measure(phrase, sr, 120);
+    assert.ok(validTake({ target: "Beatbox", durationMs: 800, ...result }));
+    assert.equal(result.hits.length, starts.length);
+    result.hits.forEach(([at, brightness, strength], i) => {
+      assert.ok(Math.abs(at - starts[i]) <= 2);
+      if (i % 3 !== 0) assert.ok(brightness > result.hits[0][1] * 2);
+      assert.ok(Math.abs(strength - Math.sqrt(gains[i] / gains[0])) < 0.08);
+    });
+  }
+});
+
+test("envelope dips distinguish connected vowels from sustained vibrato", () => {
+  for (const sr of rates) {
+    const n = noise();
+    let phase = 0;
+    const voice = wave(sr, 1.2, (t) => {
+      phase += (2 * Math.PI * 220 * 2 ** ((0.4 * sine(5.5, t)) / 12)) / sr;
+      return (
+        0.3 *
+          (1 + 0.1 * sine(6, t)) *
+          (Math.sin(phase) + 0.16 * Math.sin(2 * phase)) +
+        0.002 * n()
+      );
+    });
+    const steady = measure(voice, sr, 120);
+    assert.equal(steady.tones.length, 1);
+    assert.equal(steady.hits.length, 1);
+    const vowels = wave(sr, 1.2, (t) => {
+      const u = (t - 0.1) % 0.26;
+      if (u < 0 || t > 1.14) return 0.002 * n();
+      const swell = 0.15 + 0.85 * Math.min(u / 0.03, 1, (0.26 - u) / 0.034);
+      return 0.31 * swell * (sine(220, t) + 0.15 * sine(440, t)) + 0.002 * n();
+    });
+    const { tones } = measure(vowels, sr, 120);
+    assert.equal(tones.length, 4);
+    tones.forEach(([at, pitch], i) => {
+      assert.ok(Math.abs(at - 100 - 260 * i) <= 11);
+      assert.equal(pitch, 57);
+    });
+  }
+});
+
+test("an abrupt cutoff is not another hit at arbitrary microphone frame offsets", () => {
+  const sr = 48000;
+  const samples = new Float32Array(sr / 5);
+  for (let offset = 0; offset < sr / 100; offset += 8) {
+    samples.fill(0);
+    for (let i = 0; i < 2500; i++)
+      samples[offset + i] = 0.46 * sine(152, i / sr);
+    const { hits } = measure(samples, sr, 96);
+    assert.equal(hits.length, 1, "offset " + offset);
+  }
+});

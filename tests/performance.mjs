@@ -73,7 +73,7 @@ test("invalid, ambiguous and off-target model replies keep the score intact", ()
     '{"edit":{"bpm":99}}',
     '{"keys":[58,61]}',
     '{"drums":[1]}',
-    '{"drums":[1,3,4,2,3,1]}',
+    '{"drums":[1,3,8,2,3,1]}',
     '{"drums":[0,0,0,0,0,0]}',
     '{"__proto__":{}}',
   ])
@@ -179,4 +179,76 @@ test("swing, triplets, partial correction and fast doubles follow the model plan
     { wet: 1 },
   ])
     assert.throws(() => notes([0, 120], timing));
+});
+
+test("one bar of mouth percussion loops immediately and fits a longer melody", () => {
+  const phrase = {
+    target: "Beatbox",
+    durationMs: 2500,
+    hits: Array.from({ length: 8 }, (_, i) => [
+      125 + Math.round(312.5 * i),
+      0.2,
+      1,
+    ]),
+    tones: [],
+  };
+  const beat = JSON.stringify({
+    timing: { bpm: 96, grid: 8, bars: 1 },
+    drums: [1, 3, 2, 3, 1, 5, 4, 7],
+  });
+  const first = interpretReply(emptyScore(), phrase, beat).score;
+  assert.equal(first.bars, 1);
+  assert.equal((240 * first.bars) / first.bpm, 2.5);
+  assert.deepEqual(
+    first.tracks[3].map((n) => n[0]),
+    [0, 2, 4, 6, 8, 10, 12, 14],
+  );
+  const melody = interpretReply(
+    first,
+    take,
+    JSON.stringify({ timing: { bpm: 100, bars: 2, grid: 16 }, keys: [60, 64] }),
+  ).score;
+  assert.equal(melody.bpm, 96);
+  assert.equal(melody.bars, 2);
+  assert.equal(melody.tracks[3].length, 16);
+  assert.deepEqual(
+    melody.tracks[3].slice(8),
+    first.tracks[3].map(([t, ...note]) => [t + 16, ...note]),
+  );
+  assert.equal(first.tracks[3].length, 8);
+  const overdub = interpretReply(melody, phrase, beat).score;
+  assert.equal(overdub.bars, 2);
+  assert.deepEqual(overdub.tracks[3], melody.tracks[3]);
+});
+
+test("the model can replace a false detection and supply missing syllables, even with no pitch lock", () => {
+  const timing = { bpm: 120, bars: 1, grid: 0 };
+  const extra = [[0, 220, 62, 175, 0.5]];
+  const raw = JSON.stringify({ timing, keys: [60, 0], extra });
+  const out = interpretReply(emptyScore(), take, raw).score;
+  assert.deepEqual(out.tracks[0], [
+    [0, 60, 1.44, 1],
+    [0.8, 62, 1.4, 0.5],
+  ]);
+  const noLock = { ...take, tones: [], target: "Hum" };
+  const single = interpretReply(
+    emptyScore(),
+    noLock,
+    JSON.stringify({ timing, extra }),
+  ).score;
+  assert.deepEqual(single.tracks[0], [[0, 62, 1.4, 0.5]]);
+  for (const bad of [
+    [3, 220, 2, 90, 1],
+    [0, 1200, 56, 200, 1],
+    [0, 100, 200, 50, 1],
+    [0, 100, 63, -5, 1],
+    [0, 200, 60, 125, 2],
+  ])
+    assert.throws(() =>
+      interpretReply(
+        emptyScore(),
+        noLock,
+        JSON.stringify({ timing, extra: [bad] }),
+      ),
+    );
 });

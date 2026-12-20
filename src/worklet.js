@@ -22,6 +22,7 @@ class Music extends AudioWorkletProcessor {
         this.sent = false;
         return;
       }
+      this.e.bars(d.p.bars);
       if (d.seek !== undefined) {
         this.e.seek(d.seek);
         this.offset = this.last;

@@ -124,9 +124,16 @@ export async function api(request, env) {
       data.ticket.length < 2048 &&
       (await vault.open(data.ticket));
     if (!key) return failure("Session expired. Reconnect your provider.", 401);
-    const { model, take, audio } = data;
+    const { model, take, audio, correction } = data;
     const recording = path === "/api/take";
     if (recording) {
+      if (
+        correction !== undefined &&
+        (typeof correction !== "string" ||
+          !correction.trim() ||
+          correction.length > 500)
+      )
+        return failure("Use a correction up to 500 characters.");
       if (!validTake(take))
         return failure("Couldn’t read the timing. Record a new phrase.");
       if (typeof model !== "string" || !audioCapable(vendor, model))
@@ -155,7 +162,7 @@ export async function api(request, env) {
           key,
           model,
           takeInstructions(take),
-          { score, take },
+          { score, take, correction },
           audio,
         )
       : await complete(vendor, key, model, instructions, {
