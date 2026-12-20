@@ -1,6 +1,6 @@
-import { createModels, agent } from "./models.ts";
+import { createModels, agent, receivesAudio, type Provider } from "./models.ts";
 import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
-import { demo, validate, command, names, type Score } from "./score.ts";
+import { emptyScore, readScore, names, type Score } from "./score.ts";
 import { init, update, micLevel } from "./audio";
 import { createCapture } from "./capture";
 import type { Take } from "./performance.ts";
@@ -14,21 +14,21 @@ export function createStudio() {
     started = false;
   try {
     const parsed = JSON.parse(localStorage.phonon);
-    saved = { score: validate(parsed.score), name: String(parsed.name) };
+    saved = { score: readScore(parsed.score), name: String(parsed.name) };
   } catch {
     saved = null;
   }
-  const [p, set] = sig<Score>(saved?.score || demo()),
-    [title, rename] = sig(saved?.name || "Midnight Drift"),
+  const [p, set] = sig<Score>(saved?.score || emptyScore()),
+    [title, rename] = sig(saved?.name || "Untitled"),
     [playing, play] = sig(false),
     [pos, seek] = sig(0),
-    [popup, open] = sig(""),
+    [popup, setPopup] = sig(""),
     [toast, say] = sig(""),
     [q, write] = sig(""),
     [undo, U] = sig<Score[]>([]),
     [redo, R] = sig<Score[]>([]),
     [busy, wait] = sig(""),
-    [talkPreference, setTalkPreference] = sig<boolean | undefined>(),
+    [audioIntent, setAudioIntent] = sig<"Talk" | "Capture">(),
     [loop, repeat] = sig(true);
   const refs = {} as {
     art: HTMLDivElement;
@@ -50,6 +50,26 @@ export function createStudio() {
     clearTimeout(timer);
     timer = window.setTimeout(() => say(""), 3700);
   };
+  function open(dialog: string) {
+    setAudioIntent(undefined);
+    setPopup(dialog);
+  }
+  function requestAudio(intent: "Talk" | "Capture", choose = false) {
+    if (sessionLocked()) return;
+    const selected = provider();
+    if (!choose && selected && receivesAudio(selected)) return open(intent);
+    if (!import.meta.env.DEV && import.meta.env.VITE_CLOUD !== "1")
+      return message("Use the hosted studio or dev server for audio models.");
+    setAudioIntent(intent);
+    setPopup("Model");
+  }
+  function selectModel(chosen: Provider) {
+    const intent = audioIntent();
+    if (intent && !receivesAudio(chosen)) return;
+    models.choose(chosen);
+    open(intent ?? "");
+    if (!intent && q()) refs.input.focus();
+  }
   const error = (e: any) => message(e.message || String(e));
   let writeTimer = 0;
   const save = () => {
@@ -74,11 +94,7 @@ export function createStudio() {
       const before = p();
       score = reuseLanes(before, score);
       if (action === "edit" && before === score)
-        throw Error(
-          provider()
-            ? "No change. Try describing the sound another way."
-            : "No change. Try “110 BPM”, “mute pads” or connect a model.",
-        );
+        throw Error("No change. Try describing the sound another way.");
       if (action !== "history") {
         U([...undo().slice(-49), before]);
         R([]);
@@ -92,17 +108,14 @@ export function createStudio() {
       else update(score, playing());
       save();
       const at = performance.now();
-      const globalChange =
-        before.bpm !== score.bpm ||
-        before.bright !== score.bright ||
-        before.wet !== score.wet;
       score.tracks.forEach((track, i) => {
         const same = track === before.tracks[i];
         if (
           !same ||
           before.levels[i] !== score.levels[i] ||
           (i === 0 && score.style !== before.style) ||
-          globalChange
+          before.effects[i] !== score.effects[i] ||
+          before.bpm !== score.bpm
         ) {
           changed[i] = at;
           for (const animation of lanes[i].getAnimations())
@@ -120,7 +133,7 @@ export function createStudio() {
   function travel(back: boolean) {
     const from = back ? undo() : redo(),
       to = back ? redo() : undo();
-    if (!from.length || capture.manual() || busy()) return;
+    if (!from.length || capture.manual()) return;
     message(back ? "Undone" : "Redone");
     (back ? U : R)(from.slice(0, -1));
     (back ? R : U)([...to, p()]);
@@ -162,20 +175,37 @@ export function createStudio() {
       error(e);
     }
   }
+  async function transport(text: string) {
+    if (text === "undo" || text === "redo") return travel(text === "undo");
+    if (text === "rewind") {
+      jump();
+      message("Rewound");
+      return;
+    }
+    const shouldPlay = text === "play";
+    if (playing() !== shouldPlay) await toggle();
+    if (text === "stop") jump();
+    message(shouldPlay ? "Playing" : text === "stop" ? "Stopped" : "Paused");
+  }
   async function send(s = q(), preset = false) {
-    if (!s.trim() || busy() || capture.manual() || capture.opening()) return;
+    if (!s.trim() || sessionLocked()) return;
+    const chosen = provider();
+    if (!chosen) {
+      if (!preset || !q()) write(s);
+      open("Model");
+      return;
+    }
     open("");
     if (!preset) write("");
-    if (/^undo$/i.test(s)) return travel(true);
-    if (/^redo$/i.test(s)) return travel(false);
     const before = p();
     try {
-      const chosen = provider();
-      wait(chosen ? chosen.model + " · Editing…" : "Composing…");
-      const next = chosen ? await agent(before, s, chosen) : command(before, s);
-      if (before !== p()) throw Error("Project changed. Try again.");
+      wait(chosen.model + " · Editing…");
+      const next = await agent(before, s, chosen);
+      if (before !== p() || chosen !== provider())
+        throw Error("Project changed. Try again.");
+      if ("transport" in next) return await transport(next.transport);
       apply(next);
-      message(chosen ? chosen.model + " · " + s : s);
+      message(chosen.model + " · " + s);
     } catch (e) {
       if (!preset) write(s);
       error(e);
@@ -206,36 +236,19 @@ export function createStudio() {
           );
         })
         .join(" + ");
-      message(
-        (model ? model + " · " : "") + (summary || "Updated"),
-        colors[lanes[0]],
-      );
+      message(model + " · " + (summary || "Updated"), colors[lanes[0]]);
     },
-    async command(intent) {
-      const text = intent.text;
-      if (intent.kind === "transport") {
-        if (text === "undo" || text === "redo") travel(text === "undo");
-        else if (text === "rewind") {
-          jump();
-          message("Rewound");
-        } else {
-          const shouldPlay = !["pause", "stop"].includes(text);
-          if (playing() !== shouldPlay) await toggle();
-          if (text === "stop") jump();
-          message(shouldPlay ? "Playing" : "Paused");
-        }
-      } else if (intent.kind === "agent" && !provider())
-        message("Connect a model to use freeform voice edits.");
-      else await send(text, true);
-    },
+    transport,
   });
   const rec = capture.mode;
-  function start(m: Take | "Talk", speech = false) {
-    if (locked()) return;
+  function start(m: Take | "Talk") {
+    if (sessionLocked()) return;
+    const chosen = provider();
+    if (!chosen || !receivesAudio(chosen))
+      return requestAudio(m === "Talk" ? "Talk" : "Capture");
     open("");
     say("");
-    if (m === "Talk" && !provider()) setTalkPreference(speech);
-    void capture.begin(m, speech);
+    void capture.begin(m);
   }
   const locked = () =>
     !!busy() || capture.working() || capture.opening() || capture.manual();
@@ -251,6 +264,12 @@ export function createStudio() {
     const file = refs.file;
     const f = file.files?.[0];
     if (!f) return;
+    const chosen = provider();
+    if (mode !== "project" && (!chosen || !receivesAudio(chosen))) {
+      file.value = "";
+      requestAudio("Capture");
+      return;
+    }
     wait(
       mode !== "project" && provider()
         ? provider()!.model + " · Interpreting…"
@@ -261,7 +280,7 @@ export function createStudio() {
       if (mode === "project") {
         const v = JSON.parse(await f.text());
         loadSession(
-          validate(v.score),
+          readScore(v.score),
           String(v.name || "Untitled").slice(0, 40),
         );
       } else {
@@ -364,7 +383,7 @@ export function createStudio() {
         e.preventDefault();
         rec() ? finish() : toggle();
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
+      if ((e.metaKey || e.ctrlKey) && e.key === "z" && !locked()) {
         e.preventDefault();
         travel(!e.shiftKey);
       }
@@ -375,14 +394,20 @@ export function createStudio() {
     };
   });
 
-  const suggestions = () =>
-    !p().tracks.some((t) => t.length)
-      ? ["Add keys", "Add bass", "Add a house beat"]
-      : [
-          p().bpm === 112 ? "96 BPM" : "112 BPM",
-          p().wet > 0.5 ? "Dry" : "More space",
-          p().levels[1] ? "Mute pads" : "Unmute pads",
-        ];
+  const suggestions = () => {
+    const score = p();
+    const track = score.tracks.findIndex((t) => t.length);
+    if (track < 0)
+      return ["Start a house beat", "Write a bassline", "Add soft keys"];
+    const name = names[track].toLowerCase();
+    return [
+      score.bpm === 112 ? "96 BPM" : "112 BPM",
+      score.effects[track].reverb
+        ? "Remove reverb from " + name
+        : "Add reverb to " + name,
+      (score.levels[track] ? "Mute " : "Unmute ") + name,
+    ];
+  };
   return {
     p,
     title,
@@ -422,7 +447,9 @@ export function createStudio() {
     wait,
     error,
     capture,
-    talkPreference,
+    audioIntent,
+    requestAudio,
+    selectModel,
   };
 }
 export type Studio = ReturnType<typeof createStudio>;

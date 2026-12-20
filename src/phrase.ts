@@ -1,6 +1,5 @@
 // The worklet sends 20 ms of PCM per message. Segment by sample count, never
 // by UI timers, so a missed animation frame cannot split or truncate a take.
-type SpeechState = "model" | "off" | "waiting" | "partial" | "command";
 export class PhraseGate {
   private pre: Float32Array[] = [];
   private blocks: Float32Array[] = [];
@@ -19,12 +18,7 @@ export class PhraseGate {
   get active() {
     return this.size > 0;
   }
-  push(
-    block: Float32Array,
-    rms: number,
-    bpm: number,
-    speech: SpeechState = "off",
-  ) {
+  push(block: Float32Array, rms: number, bpm: number, windowBpm = bpm) {
     const audible =
       rms >
       Math.max(
@@ -52,30 +46,18 @@ export class PhraseGate {
       this.quiet = 0;
       this.voiced += block.length;
     } else this.quiet += block.length;
-    if (this.size >= (1920 / bpm + 0.19) * this.sr) return this.finish();
-    if (
-      this.automatic &&
-      this.quiet >= Math.round(this.tail(bpm, speech) * this.sr)
-    )
+    if (this.size >= (1920 / windowBpm + 0.19) * this.sr) return this.finish();
+    if (this.automatic && this.quiet >= Math.round(this.tail(bpm) * this.sr))
       return this.finish();
   }
-  private tail(bpm: number, speech: SpeechState) {
-    if (speech === "command") return 0.06;
-    if (speech === "partial") return 1;
-    // A model hears speech as well as music. A short breath isn't a new request.
-    const minimum = speech === "model" ? 0.62 : speech === "waiting" ? 0.44 : 0;
-    // Keep room for a beat until the performer establishes a cadence.
-    // Once established, allow the longest observed rest plus timing slack.
+  private tail(bpm: number) {
+    // Leave a breath for spoken edits and up to a beat for sparse rhythms.
+    // Once a cadence emerges, use its longest rest with timing slack.
     const steady =
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
-    if (!steady && this.gaps < 3)
-      return Math.min(0.85, Math.max(minimum, 0.42, 60 / bpm));
-    const grid = Math.min(0.34, 15 / bpm);
-    return Math.min(
-      0.85,
-      Math.max(minimum, steady ? 0.16 : 0.22, grid, this.longestGap + 0.08),
-    );
+    const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
+    return Math.min(0.85, Math.max(0.62, wait));
   }
   finish() {
     const length =

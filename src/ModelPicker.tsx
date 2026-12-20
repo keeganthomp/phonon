@@ -11,6 +11,7 @@ import {
   connect,
   customEndpoint,
   services,
+  receivesAudio,
   type Provider,
   type Vendor,
 } from "./models.ts";
@@ -19,18 +20,31 @@ import type { Studio } from "./studio";
 
 type Tab = Vendor | "custom";
 const cloudBuild = import.meta.env.DEV || import.meta.env.VITE_CLOUD === "1";
-const tabs: Tab[] = cloudBuild ? ["openai", "gemini", "custom"] : ["custom"];
+const audioTabs: Vendor[] = ["gemini", "openai"];
 const label = (id: Tab) => (id === "custom" ? "Custom" : services[id].label);
 const tabOf = (p: Provider): Tab => ("vendor" in p ? p.vendor : "custom");
 export function ModelPicker(props: { studio: Studio }) {
-  const { models, open, refs } = props.studio;
+  const { models, open, refs, selectModel, audioIntent } = props.studio;
+  const audioOnly = !!audioIntent();
   const initial = models.active();
+  const tabs: Tab[] = !cloudBuild
+    ? ["custom"]
+    : audioOnly
+      ? audioTabs
+      : [...audioTabs, "custom"];
+  const linked = tabs.find((t) =>
+    t === "custom"
+      ? models.custom().length > 0
+      : models.cloud(t)?.models.some((m) => !audioOnly || audioCapable(t, m)),
+  );
   function selected(t: Vendor, model: string) {
     const p = models.active();
     return !!p && "vendor" in p && p.vendor === t && p.model === model;
   }
   const [tab, setTab] = createSignal<Tab>(
-    initial ? tabOf(initial) : (tabs.find((t) => models.cloud(t)) ?? tabs[0]),
+    initial && (!audioOnly || receivesAudio(initial))
+      ? tabOf(initial)
+      : (linked ?? tabs[0]),
   );
   const [filter, setFilter] = createSignal("");
   const [error, fail] = createSignal("");
@@ -47,10 +61,6 @@ export function ModelPicker(props: { studio: Studio }) {
     setFilter("");
     setTab(t);
     showForm(!models.custom().length);
-  }
-  function use(provider?: Provider) {
-    models.choose(provider);
-    close();
   }
   function inputError(e: unknown) {
     fail(e instanceof Error ? e.message : "Unable to connect.");
@@ -86,7 +96,7 @@ export function ModelPicker(props: { studio: Studio }) {
       };
       if (!c.model) throw Error("Enter a model ID.");
       models.add(c);
-      use(c);
+      selectModel(c);
     } catch (e) {
       inputError(e);
     }
@@ -115,7 +125,7 @@ export function ModelPicker(props: { studio: Studio }) {
   return (
     <dialog
       class="picker"
-      aria-label="Choose model"
+      aria-label={audioOnly ? "Choose audio model" : "Choose model"}
       ref={panel}
       oncancel={close}
       onClick={(e) => {
@@ -124,7 +134,7 @@ export function ModelPicker(props: { studio: Studio }) {
     >
       <div class="tray">
         <h2>
-          Model
+          {audioOnly ? "Audio model" : "Model"}
           <button aria-label="Close" onClick={close}>
             <I n="close" />
           </button>
@@ -134,7 +144,7 @@ export function ModelPicker(props: { studio: Studio }) {
             class="vendors"
             role="group"
             aria-label="Provider"
-            style={{ "--tab": tabs.indexOf(tab()) }}
+            style={{ "--tab": tabs.indexOf(tab()), "--tabs": tabs.length }}
           >
             <For each={tabs}>
               {(t) => (
@@ -156,10 +166,10 @@ export function ModelPicker(props: { studio: Studio }) {
                         <button
                           class="model-row"
                           aria-pressed={models.active() === c}
-                          onClick={() => use(c)}
+                          onClick={() => selectModel(c)}
                         >
                           <span>{c.model}</span>
-                          <small>{new URL(c.url).hostname}</small>
+                          <small>{new URL(c.url).hostname} · Text</small>
                         </button>
                         <button
                           aria-label={"Forget " + c.model}
@@ -209,8 +219,8 @@ export function ModelPicker(props: { studio: Studio }) {
                         placeholder="API key (optional)"
                       />
                       <p>
-                        Use a trusted OpenAI-compatible server. Your browser
-                        sends the key, prompt and score directly to it.
+                        Text only. Use a trusted OpenAI-compatible server. It
+                        receives your key, prompt and score.
                       </p>
                       <button class="action">Use model</button>
                     </form>
@@ -253,9 +263,8 @@ export function ModelPicker(props: { studio: Studio }) {
                         placeholder="Paste API key"
                       />
                       <p>
-                        Session only. {label(t)} receives prompts and your
-                        score. Talk shows what gets shared before you start. API
-                        charges may apply.
+                        This server forwards your key and requests to {label(t)}
+                        . Reload to disconnect. API charges may apply.
                       </p>
                       <button class="action" disabled={pending()}>
                         {pending() ? "Finding models…" : "Find models"}
@@ -264,17 +273,20 @@ export function ModelPicker(props: { studio: Studio }) {
                   }
                 >
                   {(c) => {
+                    const available = audioOnly
+                      ? c.models.filter((m) => audioCapable(t, m))
+                      : c.models;
                     const results = createMemo(() => {
                       const search = filter().trim().toLowerCase();
                       return search
-                        ? c.models.filter((m) =>
+                        ? available.filter((m) =>
                             m.toLowerCase().includes(search),
                           )
-                        : c.models;
+                        : available;
                     });
                     return (
                       <>
-                        <Show when={c.models.length > 5}>
+                        <Show when={available.length > 5}>
                           <input
                             type="search"
                             placeholder="Search models"
@@ -288,28 +300,36 @@ export function ModelPicker(props: { studio: Studio }) {
                                 results().length === 1
                               ) {
                                 e.preventDefault();
-                                use({ ...c, model: results()[0] });
+                                selectModel({ ...c, model: results()[0] });
                               }
                             }}
                           />
                         </Show>
                         <div
                           class="model-list"
-                          style={{ "--rows": Math.min(5, c.models.length) }}
+                          style={{
+                            "--rows": Math.min(5, available.length || 2),
+                          }}
                         >
                           <For
                             each={results()}
-                            fallback={<p>No matching models.</p>}
+                            fallback={
+                              <p>
+                                {available.length
+                                  ? "No matching models. Try another name."
+                                  : "This key has no compatible audio models. Try another provider or key."}
+                              </p>
+                            }
                           >
                             {(m) => (
                               <button
                                 class="model-row"
                                 aria-pressed={selected(t, m)}
-                                onClick={() => use({ ...c, model: m })}
+                                onClick={() => selectModel({ ...c, model: m })}
                               >
                                 <span>{m}</span>
                                 <small>
-                                  {audioCapable(t, m) ? "Audio" : "Notes"}
+                                  {audioCapable(t, m) ? "Audio" : "Text"}
                                 </small>
                               </button>
                             )}
@@ -340,13 +360,6 @@ export function ModelPicker(props: { studio: Studio }) {
             </div>
           )}
         </Show>
-        <button
-          class="model-row local-mode"
-          aria-pressed={!models.active()}
-          onClick={() => use()}
-        >
-          Local <small>Offline commands</small>
-        </button>
       </div>
     </dialog>
   );

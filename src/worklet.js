@@ -14,7 +14,6 @@ class Music extends AudioWorkletProcessor {
     this.sent = false;
     this.meter = new Float64Array(5);
     this.peaks = new Float32Array(this.e.memory.buffer, this.e.peaks(), 4);
-    this.levels = new Float32Array(this.e.memory.buffer, this.e.levels(), 4);
     this.fade = 0;
     this.last = 0;
     this.offset = 0;
@@ -34,7 +33,7 @@ class Music extends AudioWorkletProcessor {
         const patch = d.patches[i];
         this.grid.set(patch.values, patch.offset);
       }
-      this.levels.set(d.levels);
+      for (let i = 0; i < d.mix.length; i++) this.e.lane(i, ...d.mix[i]);
       this.p = d.p;
       this.play = d.play;
       this.port.postMessage(true);
@@ -54,14 +53,7 @@ class Music extends AudioWorkletProcessor {
     }
     const out = outputs[0][0],
       p = this.p;
-    const clock = this.e.render(
-      out.length,
-      sampleRate,
-      p.bpm,
-      p.wet,
-      p.style,
-      p.bright,
-    );
+    const clock = this.e.render(out.length, sampleRate, p.bpm, p.style);
     if (this.fade === 1 && out.length === this.quantum.length)
       out.set(this.quantum);
     else

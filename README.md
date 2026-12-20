@@ -1,10 +1,10 @@
 # phonon
 
-An eight-bar music studio you can play with your voice. Hum a melody, beatbox a rhythm, then edit the loop with a prompt. Playback runs locally. Choose Local to make music without an API key.
+A model-driven, eight-bar music studio. Hum a melody, beatbox a rhythm or ask for an edit. Your model interprets each idea. A Rust synthesizer plays the resulting score in the browser.
 
-## Run locally
+## Run
 
-Use Node.js 24+, npm, and stable Rust with rustup on macOS or Linux.
+Use Node.js 24+, npm and stable Rust with rustup on macOS or Linux.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -12,49 +12,34 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173) in a modern desktop browser. Use headphones for microphone input.
+Open [localhost:5173](http://localhost:5173). Use headphones to keep playback out of the mic.
 
-## Make a loop
+## Make music
 
-1. Press Space to hear the demo. Select the project name to start an empty session.
-2. With Local selected, choose **Talk → Music only**. Hum or scat for keys, sing low for bass, or separate kick, snare and hi-hat sounds with your mouth. Pause between phrases. A performed phrase replaces the detected part from bar one. Undo restores the previous take.
-3. Use **Auto** or choose a destination track. For longer rests, use the arrow beside Talk to record a take manually or import audio. Stop or Escape closes the mic.
-4. Press `/` to focus the prompt. Try “112 bpm”, “mute pads”, “bass up an octave” or “play the melody on bells”. **Local** recognizes a small vocabulary. Select a model to send creative prompts, including shortcuts, to that model.
-5. Export a `.phonon` project or one loop as a 48 kHz mono WAV. The browser saves the latest score locally. Undo history stays in memory.
+1. Select **Choose model** or press **⌘K / Ctrl+K**. Choose Gemini or OpenAI, enter your own key, then select **Find models**. **Audio** models accept sound and text. **Text** models accept prompts only.
+2. Press **Talk**, check the destination, then start the mic. Without an audio model, Talk opens the compatible model list first. Use **Auto** for speech and music, or select Keys, Bass or Drums to constrain the take. Pause between ideas. The arrow beside Talk opens manual recording and audio import.
+3. The model estimates tempo, subdivision, swing and intended pitches from the audio, measurements and existing score. The first performance can set tempo. Later performances fit the project tempo. A performance replaces its target part from bar one, retaining measured accents. Each lane holds up to 128 events. Pitch measurement assumes one voice at a time.
+4. New takes start dry. For a separate edit, try “Add a little reverb to keys” or “Remove the delay from drums”. Reverb, delay and low-pass filtering apply per track. A fresh take resets that track’s effects. Older projects keep notes, levels and tempo but open without the old global delay and tone filter.
+5. Press **/** to type a prompt. All prompts and shortcuts use the selected model. Playback, timeline navigation, undo, redo, project files and WAV export work independently of a provider. Use **Export** for a .phonon project or one loop of 48 kHz mono audio.
 
-## Models and privacy
+## Data and credentials
 
-Open the model picker beside the prompt or press **⌘K / Ctrl+K**. Choose OpenAI or Gemini, provide your own key, then select **Find models**. Pick a model to use it immediately. Switching preserves the draft and playback. Availability and costs depend on your provider account.
+- The selected model receives your prompt and score. Talk sends each finished phrase as a 16 kHz mono WAV with timing, pitch, strength and the score. Recording and import use the same path. There is room for one queued phrase during a request. Canceling cannot recall audio already sent. Provider policies and charges apply.
+- Audio input requires Gemini or GPT-6.3 Astra on the hosted studio or development server. A custom OpenAI-compatible endpoint receives text directly from the browser. Only enter a temporary key for an endpoint you trust.
+- The browser saves the latest score and title. Audio and keys stay out of project files. Built-in providers use a same-origin server and an encrypted session handle bound to the user and provider. The tab keeps it in memory until reload or disconnect. Handles expire after eight hours.
+- The development API accepts only same-origin loopback requests. A hosted worker needs a trusted gateway to authenticate users, strip any client-supplied `oai-authenticated-user-id` header and supply a stable identity. Do not expose the worker directly. Set `PHONON_SESSION_SECRET` server-side to 32 random bytes encoded as base64. Never put secrets in source or client build variables.
 
-- **Local** runs in the browser. **Music only** keeps microphone audio on the device. Optional spoken commands use browser speech recognition, which may send audio to the browser's speech service. Select a model for freeform spoken edits.
-- **OpenAI and Gemini** use the same-origin server. It checks the key with the chosen provider, then returns an encrypted session handle bound to the user and provider. The tab holds it in memory until disconnect or reload. Handles expire after eight hours. Model edits send the score and prompt. No provider key belongs in a project, URL or source file.
-- **Custom** sends requests directly from the browser to a trusted OpenAI-compatible endpoint. Its optional key stays in tab memory. Use a local gateway or a limited, temporary key. The endpoint must accept browser requests.
+## Implementation
 
-## Talk with a model
-
-Tap **Talk** and check the destination, then choose **Talk with Gemini** or the selected provider. Hum, beatbox, or simply describe the change you want in **Auto**. No wake word is required. Pause between ideas. Playback, undo and redo buttons still work locally.
-
-- **Audio** sends each finished phrase as a mono 16 kHz WAV along with measured timing, pitch, strength and the score. Phonon uses this path for Gemini and GPT-6.3 Astra. **Notes** sends measurements and the score to the selected text model, including a browser transcript when enabled and available. Browser speech recognition may use an external service.
-- Manual recording and audio import also use the selected model. Check the sharing notice before starting. Model requests may incur charges. Phonon saves score events, without recording audio in the project. Provider data policies apply.
-- The model labels measured attacks and pitches, or returns a spoken edit. Phonon preserves the timing and accents of accepted events. A second phrase can queue while one is processing. Wait for playback when the queue is full. Cancel discards pending changes but cannot recall a clip already sent. A failed request leaves the score unchanged.
-
-## Build and test
+- `src/listen.ts` measures the signal in a worker. `src/performance.ts` applies model-selected timing and pitches. `src/patch.ts` validates score and effect commands before playback. A model error leaves the score intact.
+- `engine/` renders 64 preallocated voices in a WebAssembly AudioWorklet. Playback and export use the same per-track processors. `src/schedule.ts` coalesces updates. Three.js and the Canvas fallback share geometry in `src/art.ts`.
 
 | Command | Result |
 | --- | --- |
-| `npm test` | Rebuild WASM and run Node and Rust tests, including simulated provider calls and audio stress tests |
-| `npm run check` | Verify formatting, tests, TypeScript and the hosted build |
-| `npm run build` | Standalone `dist/index.html` with Local and Custom options |
-| `npm run site` | Combined UI and server in `build/worker/index.js` |
-| `npm run desktop` | Experimental Tauri development shell on macOS with Xcode command line tools |
-
-The local developer API accepts only same-origin loopback requests. The hosted worker requires a trusted gateway that authenticates users, strips any client-supplied `oai-authenticated-user-id` header and supplies its own stable identity. Do not expose the worker directly. Configure `PHONON_SESSION_SECRET` as a server-only secret containing 32 random bytes encoded as base64. Rotating it invalidates existing handles. Never put secrets in client build variables.
-
-## Architecture
-
-- `engine/` renders 64 preallocated synth voices in Rust. The WebAssembly instance runs in an AudioWorklet. `src/schedule.ts` sends only changed lanes and coalesces pending edits.
-- `src/phrase.ts` tracks silence in audio samples. A worker runs pitch and percussion analysis in `src/listen.ts`. Each track supports 128 distinct event starts, including fractional steps and per-event velocity. Pitch detection assumes one voice at a time.
-- `src/studio.ts` coordinates playback, capture and history. Three.js and the Canvas fallback share geometry in `src/art.ts`. Each color responds to its track's output level and rhythm.
-- `server/providers.mjs` handles discovery and generation. `src/patch.ts` validates each edit before committing it to the score.
+| `npm test` | WASM build, Node and Rust tests with simulated provider calls |
+| `npm run check` | Formatting, tests, TypeScript and hosted build |
+| `npm run build` | Standalone HTML for custom text endpoints and existing projects |
+| `npm run site` | Combined studio and server in `build/worker/index.js` |
+| `npm run desktop` | Experimental macOS Tauri development shell |
 
 [MIT](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

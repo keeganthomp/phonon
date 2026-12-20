@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demo } from "../src/score.ts";
+import { demo } from "./fixture.js";
+import { emptyScore, dry } from "../src/score.ts";
 import { interpretReply, validTake } from "../src/performance.ts";
 import { PhraseGate } from "../src/phrase.ts";
 import { perform } from "../src/models.ts";
@@ -97,35 +98,85 @@ test("invalid, ambiguous and off-target model replies keep the score intact", ()
 });
 test("a breath mid-sentence stays in one model request", () => {
   const gate = new PhraseGate(48000, true);
-  const push = (r) => gate.push(new Float32Array(960).fill(r), r, 120, "model");
+  const push = (r) => gate.push(new Float32Array(960).fill(r), r, 120);
   for (let i = 0; i < 45; i++) push(0.1);
   for (let i = 0; i < 26; i++) assert.equal(push(0), undefined);
   for (let i = 0; i < 10; i++) push(0.1);
   for (let i = 0; i < 30; i++) assert.equal(push(0), undefined);
   assert.ok(push(0));
 });
-test("custom endpoint gets events only, including for a take with no local pitch match", async (t) => {
-  const custom = {
-    url: "http://localhost:1234/v1",
-    model: "local-model",
-    key: "",
+test("sound always requires a model which accepts the waveform", () => {
+  const custom = { url: "http://localhost:1234/v1", model: "text", key: "" };
+  assert.throws(
+    () => perform(demo(), take, custom, "forbidden"),
+    /audio model/,
+  );
+  assert.equal(
+    validTake({
+      ...take,
+      hits: [
+        [40, 0.03, 0.8],
+        [225, 1.32, 1],
+      ],
+    }),
+    true,
+  );
+  assert.equal(validTake({ ...take, transcript: "unused" }), false);
+});
+test("model infers the first tempo, pitch and grid while overdubs preserve the session tempo", () => {
+  const phrase = {
+    ...take,
+    tones: [
+      [50, 61, 1, 120],
+      [310, 63, 0.6, 200],
+      [537, 64, 0.8, 145],
+    ],
   };
-  const score = demo();
-  const input = { ...take, tones: [] };
-  const mock = t.mock.method(globalThis, "fetch", async (url, opts) => {
-    const body = JSON.parse(opts.body);
-    assert.equal(url, custom.url + "/chat/completions");
-    assert.equal(body.model, custom.model);
-    assert.deepEqual(JSON.parse(body.messages[1].content), {
-      score,
-      take: input,
-    });
-    return Response.json({
-      choices: [{ message: { content: '{"drums":[1,3,2,3,1,2]}' } }],
-    });
+  const raw = JSON.stringify({
+    keys: [60, 62, 64],
+    timing: { bpm: 120, grid: 8 },
   });
-  const raw = await perform(score, input, custom);
-  assert.equal(interpretReply(score, input, raw).score.tracks[3].length, 6);
-  assert.throws(() => perform(score, input, custom, "forbidden"));
-  assert.equal(mock.mock.callCount(), 1);
+  const first = interpretReply(emptyScore(), phrase, raw).score;
+  assert.equal(first.bpm, 120);
+  assert.deepEqual(
+    first.tracks[0].map((n) => [n[0], n[1], n[3]]),
+    [
+      [0, 60, 1],
+      [2, 62, 0.6],
+      [4, 64, 0.8],
+    ],
+  );
+  const song = demo();
+  song.effects[0].delay = 0.4;
+  song.effects[1].reverb = 0.15;
+  const overdub = interpretReply(song, phrase, raw).score;
+  assert.equal(overdub.bpm, 96);
+  assert.deepEqual(overdub.tracks[0], first.tracks[0]);
+  assert.deepEqual(overdub.effects[0], dry());
+  assert.equal(overdub.effects[1].reverb, 0.15);
+  assert.equal(song.effects[0].delay, 0.4);
+});
+test("swing, triplets, partial correction and fast doubles follow the model plan", () => {
+  const notes = (starts, timing) =>
+    interpretReply(
+      emptyScore(),
+      { ...take, hits: starts.map((t) => [t, 0.25, 1]) },
+      JSON.stringify({
+        drums: starts.map(() => 1),
+        timing: { bpm: 120, grid: 16, ...timing },
+      }),
+    ).score.tracks[3].map((n) => n[0]);
+  assert.deepEqual(notes([0, 145, 240], { swing: 0.625 }), [0, 1.25, 2]);
+  assert.deepEqual(notes([0, 166, 331], { grid: 12 }), [0, 4 / 3, 8 / 3]);
+  assert.deepEqual(notes([0, 150], { strength: 0.5, offset: 2 }), [2, 3.1]);
+  assert.deepEqual(notes([0, 60, 245], { grid: 8 }), [0, 0.48, 2]);
+  for (const timing of [
+    { bpm: 221 },
+    { grid: 17 },
+    { strength: -1 },
+    { swing: 1.2 },
+    { offset: 128 },
+    { wet: 1 },
+  ])
+    assert.throws(() => notes([0, 120], timing));
 });

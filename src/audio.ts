@@ -1,7 +1,7 @@
 import { pcmWave } from "./wave.ts";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
-import { grid, schedule } from "./schedule.ts";
+import { grid, mix, schedule } from "./schedule.ts";
 import type { Score } from "./score.ts";
 const mod = fetch(file)
   .then((r) => r.arrayBuffer())
@@ -48,13 +48,13 @@ export function download(blob: Blob, name: string) {
 export async function wav(p: Score, name: string) {
   const e: any = new WebAssembly.Instance(await mod).exports;
   new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
-  new Float32Array(e.memory.buffer, e.levels(), 4).set(p.levels);
+  mix(p).forEach((lane, i) => e.lane(i, ...lane));
   const out = new Float32Array(e.memory.buffer, e.output(), 4096);
   const length = Math.round((48000 * 1920) / p.bpm),
     d = pcmWave(length, 48000);
   for (let i = 0; i < length; i += 4096) {
     const n = Math.min(length - i, 4096);
-    e.render(n, 48000, p.bpm, p.wet, p.style, p.bright);
+    e.render(n, 48000, p.bpm, p.style);
     for (let j = 0; j < n; j++)
       d.setInt16(
         44 + (i + j) * 2,
@@ -112,7 +112,6 @@ export async function openMic(
     source.connect(input);
     return {
       sr: ctx.sampleRate,
-      track,
       close() {
         track.onended = null;
         input.onprocessorerror = null;

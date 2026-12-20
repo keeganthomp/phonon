@@ -26,6 +26,15 @@ export function grid(score: Score) {
   for (const patch of changes(score)) values.set(patch.values, patch.offset);
   return values;
 }
+export function mix(score: Score, previous?: Score) {
+  return score.effects.map(({ delay, reverb, filter }, i) => [
+    score.tracks[i].length ? score.levels[i] : 0,
+    delay,
+    reverb,
+    filter,
+    previous && previous.tracks[i] !== score.tracks[i] ? 1 : 0,
+  ]);
+}
 export function reuseLanes(prev: Score, next: Score) {
   const equal = (a: Note[], b: Note[]) =>
     a === b ||
@@ -40,23 +49,32 @@ export function reuseLanes(prev: Score, next: Score) {
   const tracks = next.tracks.map((lane, i) =>
     equal(lane, prev.tracks[i]) ? prev.tracks[i] : lane,
   );
+  const effects = next.effects.map((fx, i) => {
+    const last = prev.effects[i];
+    return fx.delay === last.delay &&
+      fx.reverb === last.reverb &&
+      fx.filter === last.filter
+      ? last
+      : fx;
+  });
   if (
     prev.bpm === next.bpm &&
     prev.style === next.style &&
-    prev.wet === next.wet &&
-    prev.bright === next.bright &&
     tracks.every(
-      (t, i) => t === prev.tracks[i] && prev.levels[i] === next.levels[i],
+      (t, i) =>
+        t === prev.tracks[i] &&
+        prev.levels[i] === next.levels[i] &&
+        effects[i] === prev.effects[i],
     )
   )
     return prev;
-  return { ...next, tracks };
+  return { ...next, tracks, effects };
 }
 type State = { score: Score; play: boolean; seek?: number };
 type Update = {
   patches: ReturnType<typeof changes>;
-  levels: number[];
-  p: Pick<Score, "bpm" | "style" | "wet" | "bright">;
+  mix: ReturnType<typeof mix>;
+  p: Pick<Score, "bpm" | "style">;
   play: boolean;
   seek?: number;
 };
@@ -69,12 +87,12 @@ export function schedule(post: (message: Update) => void) {
   function flush() {
     if (inFlight || !pending) return;
     const { score, play, seek } = pending;
-    const { bpm, style, wet, bright } = score;
+    const { bpm, style } = score;
     pending = undefined;
     inFlight = true;
     post({
-      p: { bpm, style, wet, bright },
-      levels: score.levels.map((v, i) => (score.tracks[i].length ? v : 0)),
+      p: { bpm, style },
+      mix: mix(score, previous),
       play,
       seek,
       patches: changes(score, previous),

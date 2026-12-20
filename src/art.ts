@@ -78,7 +78,6 @@ class Weave {
   input = 0;
   edit = -1;
   lastChange = 0;
-  wet = 0;
   compute(m: Motion, dt: number, now: number, reduced: boolean) {
     const p = m.score(),
       rec = !!m.recording(),
@@ -87,7 +86,6 @@ class Weave {
     this.speed = approach(this.speed, playing ? p.bpm / 96 : 0, dt, 0.32);
     this.listening = approach(this.listening, rec ? 1 : 0, dt, 0.18);
     this.input = approach(this.input, rec ? micLevel() : 0, dt, 0.055);
-    this.wet = approach(this.wet, p.wet, dt, 0.4);
     const empty = !p.tracks.some((track, k) => track.length && p.levels[k]);
     this.resting = approach(this.resting, empty ? 1 : 0, dt, 0.24);
     const quiet = this.resting * (1 - this.listening);
@@ -145,7 +143,7 @@ class Weave {
     const t = this.phase;
     const amplitude =
       0.82 - quiet * 0.64 - 0.35 * this.listening + 0.34 * this.input * motion;
-    const twist = 0.82 + 0.24 * Math.sin(t * 0.61) + 0.32 * this.wet;
+    const twist = 0.82 + 0.24 * Math.sin(t * 0.61);
     const drive = 0.14 * Math.sin(0.84 * t);
     const micRipple = 0.14 * this.input * motion;
     const step = this.sampleStep;

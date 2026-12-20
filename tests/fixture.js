@@ -1,0 +1,33 @@
+import { emptyScore } from "../src/score.ts";
+
+export function demo() {
+  const tracks = [[], [], [], []];
+  [45, 41, 48, 43, 45, 41, 48, 43].forEach((r, b) => {
+    const t = 16 * b;
+    const patterns = [
+      [76, 72, 69, 72, 79, 76],
+      [72, 69, 64, 67, 69, 72],
+      [76, 79, 72, 76, 74, 72],
+      [71, 74, 67, 71, 69, 67],
+    ];
+    [0, 3, 6, 8, 11, 14].forEach((s, i) =>
+      tracks[0].push([
+        t + s,
+        patterns[b % 4][i] + (b > 3 && i === 4 ? 12 : 0),
+        i === 2 ? 2 : 2.8,
+      ]),
+    );
+    tracks[1].push([t, r + 12, 15]);
+    tracks[2].push(
+      [t, r - 12, 5],
+      [t + 6, r - 5, 1.8],
+      [t + 8, r - 12, 3.5],
+      [t + 13, r, 2],
+    );
+    [1, 3, 2, 3, 1, 3, 2, 3].forEach((id, i) =>
+      tracks[3].push([t + 2 * i, id, 1]),
+    );
+    if (b % 2) tracks[3].push([t + 11, 1, 1], [t + 15, 3, 1]);
+  });
+  return { ...emptyScore(), tracks };
+}

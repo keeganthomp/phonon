@@ -41,14 +41,149 @@ impl Event {
 
 type Grid = [[Event; 128]; 4];
 
+// Clearing invalidates history in O(1). Reads stay silent until every
+// location has been overwritten, even if a lane is quickly re-enabled.
+struct Line<const N: usize> {
+    samples: [f32; N],
+    index: usize,
+    full: bool,
+}
+
+impl<const N: usize> Line<N> {
+    const fn new() -> Self {
+        Self {
+            samples: [0.; N],
+            index: 0,
+            full: false,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.index = 0;
+        self.full = false;
+    }
+
+    fn tick(&mut self, input: f32, length: usize, feedback: f32) -> f32 {
+        let tap = if self.full {
+            self.samples[self.index]
+        } else {
+            0.
+        };
+        self.samples[self.index] = input + feedback * tap;
+        self.index += 1;
+        if self.index >= length {
+            self.index = 0;
+            self.full = true;
+        }
+        tap
+    }
+
+    fn allpass(&mut self, input: f32, length: usize) -> f32 {
+        0.75 * self.tick(input, length, 0.5) - 0.5 * input
+    }
+}
+
+// Fixed capacity at 96 kHz, with shorter times above that rate.
+struct Times {
+    delay: usize,
+    comb: [usize; 3],
+    scatter: [usize; 2],
+}
+
+impl Times {
+    fn new(sr: f32) -> Self {
+        let samples = |ms: f32| (ms * sr.min(96000.) * 0.001) as usize;
+        Self {
+            delay: samples(250.),
+            comb: [23.3, 29.7, 37.1].map(samples),
+            scatter: [5.1, 1.7].map(samples),
+        }
+    }
+}
+
+struct Effects {
+    delay: f32,
+    reverb: f32,
+    filter: f32,
+    low: f32,
+    echo: Line<24000>,
+    comb: [Line<3600>; 3],
+    scatter: [Line<512>; 2],
+}
+
+impl Effects {
+    const fn new() -> Self {
+        Self {
+            delay: 0.,
+            reverb: 0.,
+            filter: 0.,
+            low: 0.,
+            echo: Line::new(),
+            comb: [const { Line::new() }; 3],
+            scatter: [const { Line::new() }; 2],
+        }
+    }
+
+    fn clear_room(&mut self) {
+        for line in &mut self.comb {
+            line.clear();
+        }
+        for line in &mut self.scatter {
+            line.clear();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.echo.clear();
+        self.clear_room();
+        self.low = 0.;
+    }
+
+    fn set(&mut self, delay: f32, reverb: f32, filter: f32) {
+        if delay == 0. {
+            self.echo.clear();
+        }
+        if reverb == 0. {
+            self.clear_room();
+        }
+        if filter == 0. {
+            self.low = 0.;
+        }
+        self.delay = delay;
+        self.reverb = reverb;
+        self.filter = filter;
+    }
+
+    // Two independent sends feed a post-mix low-pass. Disabled sends never
+    // write history, so enabling an effect cannot replay a previous phrase.
+    fn process(&mut self, dry: f32, times: &Times, sr: f32) -> f32 {
+        let mut output = dry;
+        if self.delay > 0. {
+            output += 0.65 * self.delay * self.echo.tick(dry, times.delay, 0.35);
+        }
+        if self.reverb > 0. {
+            // Three feedback combs followed by two all-pass diffusers.
+            let room = self.comb[0].tick(dry, times.comb[0], 0.69)
+                + self.comb[1].tick(dry, times.comb[1], 0.62)
+                + self.comb[2].tick(dry, times.comb[2], 0.55);
+            let scattered = self.scatter[0].allpass(room, times.scatter[0]);
+            output += 0.22 * self.reverb * self.scatter[1].allpass(scattered, times.scatter[1]);
+        }
+        if self.filter > 0. {
+            let alpha = 1. / (1. + self.filter.powi(3) * sr / (TAU * 180.));
+            self.low += (output - self.low) * alpha;
+            output = self.low;
+        }
+        output
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Voice {
     velocity: f32,
     id: usize,
     age: f32,
     step: u32,
-    detune: u32,
-    second: u32,
     len: f32,
     tail: f32,
     phase: u32,
@@ -61,10 +196,8 @@ pub struct Engine {
     next: usize,
     clock: f64,
     noise: u32,
-    delay: [f32; 24000],
-    head: usize,
+    effects: [Effects; 4],
     previous: f32,
-    low: f32,
     peaks: [f32; 4],
     gains: [f32; 4],
     targets: [f32; 4],
@@ -87,8 +220,6 @@ impl Engine {
                 id: 0,
                 age: 0.,
                 step: 0,
-                detune: 0,
-                second: 0,
                 len: 0.,
                 tail: 0.,
                 phase: 0,
@@ -96,16 +227,42 @@ impl Engine {
             active: 0,
             next: 0,
             clock: 0.,
-            noise: 5,
-            delay: [0.; 24000],
-            head: 0,
+            noise: 0,
+            effects: [const { Effects::new() }; 4],
             previous: 0.,
-            low: 0.,
             peaks: [0.; 4],
-            gains: [1.; 4],
-            targets: [1.; 4],
+            gains: [0.; 4],
+            targets: [0.; 4],
             mix_ready: false,
             out: [0.; 4096],
+        }
+    }
+
+    pub fn lane(
+        &mut self,
+        index: usize,
+        level: f32,
+        delay: f32,
+        reverb: f32,
+        filter: f32,
+        replaced: bool,
+    ) {
+        if replaced {
+            let mut mask = self.active;
+            while mask != 0 {
+                let slot = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if self.voices[slot].id.min(3) == index {
+                    self.active &= !(1 << slot);
+                }
+            }
+            self.effects[index].clear();
+        }
+        self.targets[index] = level;
+        if level == 0. {
+            self.effects[index].set(0., 0., 0.);
+        } else {
+            self.effects[index].set(delay, reverb, filter);
         }
     }
 
@@ -127,45 +284,38 @@ impl Engine {
     fn trigger(&mut self, lane: usize, event: Event, sec: f32, dt: f32) {
         let note = event.pitch;
         let id = if lane == 3 { 3 + note as usize } else { lane };
-        for offset in if lane == 1 {
-            &[0., 7., 14.][..]
-        } else {
-            &[0.][..]
-        } {
-            let delta = 440. * 2f32.powf((note + offset - 69.) / 12.) * dt * 4294967296.;
-            self.voices[self.next] = Voice {
-                velocity: event.velocity,
-                id,
-                age: 0.,
-                step: delta as u32,
-                detune: (delta * 1.005) as u32,
-                second: 0,
-                len: if lane < 3 { event.len * sec } else { 0. },
-                tail: match id {
-                    0 => 0.38,
-                    1 => 0.55,
-                    2 => 0.052,
-                    4 => 0.31,
-                    5 => 0.15,
-                    _ => 0.06,
-                },
-                phase: 0,
-            };
-            self.active |= 1 << self.next;
-            self.next = (self.next + 1) % self.voices.len();
-        }
+        let delta = 440. * 2f32.powf((note - 69.) / 12.) * dt * 4294967296.;
+        self.voices[self.next] = Voice {
+            velocity: event.velocity,
+            id,
+            age: 0.,
+            step: delta as u32,
+            len: if lane < 3 { event.len * sec } else { 0. },
+            tail: match id {
+                0 => 0.38,
+                1 => 0.55,
+                2 => 0.052,
+                4 => 0.31,
+                5 => 0.15,
+                _ => 0.06,
+            },
+            phase: 0,
+        };
+        self.active |= 1 << self.next;
+        self.next = (self.next + 1) % self.voices.len();
     }
 
-    pub fn render(&mut self, n: usize, sr: f32, bpm: f32, wet: f32, style: u32, brightness: f32) {
+    pub fn render(&mut self, n: usize, sr: f32, bpm: f32, style: u32) {
         self.peaks = [0.; 4];
         if !self.mix_ready {
+            self.noise = 5;
             self.gains = self.targets;
             self.mix_ready = true;
         }
         let dt = 1. / sr;
         let sec = 15. / bpm;
         let phase_step = bpm as f64 / (15. * sr as f64);
-        let delay_len = ((sr * 0.31) as usize).clamp(1, self.delay.len());
+        let times = Times::new(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
         // Each sample consumes [clock, end), including either side of a loop wrap.
         let mut cursors = self
@@ -229,7 +379,7 @@ impl Engine {
                         0.23 * tone * (t * 220.).min(1.)
                             / (1. + t * if style == 1 { 0.6 } else { 3.6 })
                     }
-                    1 => 0.075 * (sine(p) + 0.42 * sine(v.second)) * (t * 5.).min(1.),
+                    1 => 0.16 * sine(p) * (t * 5.).min(1.),
                     2 => 0.29 * (sine(p) + 0.22 * sine(p.wrapping_mul(2))) * (t * 140.).min(1.),
                     4 => 0.64 * (TAU * (47. * t + 2.4 * (1. - (-58. * t).exp()))).sin(),
                     5 => 0.32 * noise + 0.17 * (TAU * 183. * t).sin(),
@@ -238,24 +388,16 @@ impl Engine {
                 lanes[v.id.min(3)] += sample * release * v.velocity;
                 v.age += dt;
                 v.phase = p.wrapping_add(v.step);
-                v.second = v.second.wrapping_add(v.detune);
             }
             let mut mix = 0.;
             for (k, level) in lanes.iter().enumerate() {
                 let delta = self.targets[k] - self.gains[k];
                 self.gains[k] += delta.clamp(-150. * dt, 150. * dt);
-                let value = level * self.gains[k];
+                let value = self.effects[k].process(*level, &times, sr) * self.gains[k];
                 self.peaks[k] = self.peaks[k].max(value.abs());
                 mix += value;
             }
-            let echo = self.delay[self.head];
-            self.delay[self.head] = mix + echo * 0.36;
-            self.head += 1;
-            if self.head >= delay_len {
-                self.head = 0;
-            }
-            self.low += (mix + wet * echo - self.low) * brightness;
-            self.out[i] = self.low / (1. + 0.42 * self.low.abs());
+            self.out[i] = mix / (1. + 0.42 * mix.abs());
         }
     }
 }
@@ -274,8 +416,16 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn levels() -> *mut f32 {
-        std::ptr::addr_of_mut!(E.targets).cast()
+    pub unsafe extern "C" fn lane(
+        index: usize,
+        level: f32,
+        delay: f32,
+        reverb: f32,
+        filter: f32,
+        replaced: bool,
+    ) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.lane(index, level, delay, reverb, filter, replaced);
     }
 
     #[no_mangle]
@@ -293,27 +443,19 @@ mod wasm {
         let e = &mut *std::ptr::addr_of_mut!(E);
         // Keep the resident score, reset only the state of synthesis.
         e.active = 0;
-        e.delay.fill(0.);
+        for effects in &mut e.effects {
+            effects.clear();
+        }
         e.next = 0;
-        e.head = 0;
-        e.noise = 5;
         e.previous = 0.;
-        e.low = 0.;
         e.mix_ready = false;
         e.clock = pos;
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn render(
-        n: usize,
-        sr: f32,
-        bpm: f32,
-        wet: f32,
-        style: u32,
-        bright: f32,
-    ) -> f64 {
+    pub unsafe extern "C" fn render(n: usize, sr: f32, bpm: f32, style: u32) -> f64 {
         let e = &mut *std::ptr::addr_of_mut!(E);
-        e.render(n, sr, bpm, wet, style, bright);
+        e.render(n, sr, bpm, style);
         e.clock
     }
 
@@ -354,10 +496,13 @@ mod tests {
                 };
             }
         }
+        for i in 0..4 {
+            e.lane(i, 1., 0.5, 0.4, 0.3, false);
+        }
         let mut times = Vec::new();
         for _ in 0..6400 {
             let now = std::time::Instant::now();
-            e.render(128, 48000., 160., 0.3, 2, 0.8);
+            e.render(128, 48000., 160., 2);
             times.push(now.elapsed());
             assert!(e.out[..128].iter().all(|v| v.is_finite()));
         }

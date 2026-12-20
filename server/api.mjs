@@ -123,12 +123,9 @@ export async function api(request, env) {
     const recording = path === "/api/take";
     if (recording) {
       if (!validTake(take)) return failure("Invalid performance data.");
-      if (
-        typeof model !== "string" ||
-        audioCapable(vendor, model) !== (audio !== undefined)
-      )
+      if (typeof model !== "string" || !audioCapable(vendor, model))
         return failure("Audio input does not match the selected model.");
-      if (audio !== undefined && !validAudio(audio, take.durationMs))
+      if (!validAudio(audio, take.durationMs))
         return failure("Invalid WAV clip.");
     } else {
       if (audio !== undefined)

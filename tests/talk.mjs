@@ -1,34 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spokenIntent } from "../src/speech.ts";
+import { applyPatch } from "../src/patch.ts";
 import { PhraseGate } from "../src/phrase.ts";
-import { demo, command } from "../src/score.ts";
+import { demo } from "./fixture.js";
 import { changes, grid, reuseLanes, schedule } from "../src/schedule.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-test("speech routes English transport, edits and explicitly addressed model prompts", () => {
-  for (const [s, kind, text] of [
-    ["Pause.", "transport", "pause"],
-    ["Stop listening", "transport", "stop listening"],
-    ["Mute the drums!", "edit", "mute the drums"],
-    ["Please un mute base", "edit", "unmute bass"],
-    ["one hundred and twelve beats per minute", "edit", "112 bpm"],
-    ["ninety-six b p m", "edit", "96 bpm"],
-    ["Phonon, make it feel cinematic", "agent", "make it feel cinematic"],
-    ["la da ba", "ignore", "la da ba"],
-    ["do not mute the drums", "ignore", "do not mute the drums"],
-  ])
-    assert.deepEqual(spokenIntent(s), { kind, text });
+const drumPattern = JSON.stringify({
+  tracks: {
+    3: Array.from({ length: 64 }, (_, i) => [i * 2, i % 2 ? 3 : 1, 1]),
+  },
 });
-test("gate preserves isolated hits, closes sustained notes quickly, ignores clicks and caps memory", () => {
+
+test("gate preserves isolated hits, allows a breath, ignores clicks and caps memory", () => {
   const gate = new PhraseGate(48000, true);
   const chunk = (r) => gate.push(new Float32Array(960).fill(r), r, 96);
   for (let n = 0; n < 500; n++) assert.equal(chunk(0.0001), undefined);
   chunk(0.1);
   for (let n = 0; n < 60; n++) assert.equal(chunk(0), undefined);
   for (let n = 0; n < 40; n++) chunk(0.1);
-  for (let n = 0; n < 7; n++) assert.equal(chunk(0), undefined);
+  for (let n = 0; n < 30; n++) assert.equal(chunk(0), undefined);
   assert.ok(chunk(0));
   for (let j = 0; j < 2; j++) {
     for (let i = 0; i < 4; i++) chunk(0.25);
@@ -44,28 +36,45 @@ test("gate preserves isolated hits, closes sustained notes quickly, ignores clic
 test("cadence respects earlier rests, including a late hit after a shorter pattern", () => {
   for (const sr of [44100, 48000, 96000]) {
     const gate = new PhraseGate(sr, true);
-    const push = (r) => gate.push(new Float32Array(sr / 50).fill(r), r, 96);
-    for (const gap of [7, 12, 6, 15]) {
+    const push = (r) => gate.push(new Float32Array(sr / 50).fill(r), r, 75);
+    for (const gap of [35, 25, 2, 38]) {
       for (let i = 0; i < 4; i++) assert.equal(push(0.15), undefined);
       for (let i = 0; i < gap; i++) assert.equal(push(0), undefined);
     }
     assert.ok(push(0));
   }
 });
-test("command confirmation uses elapsed quiet time without another timer", () => {
-  const gate = new PhraseGate(48000, true);
-  const push = (r, state) =>
-    gate.push(new Float32Array(960).fill(r), r, 96, state);
-  for (let n = 0; n < 40; n++) push(0.1, "waiting");
-  for (let n = 0; n < 20; n++) assert.equal(push(0, "waiting"), undefined);
-  for (let n = 0; n < 20; n++) assert.equal(push(0, "partial"), undefined);
-  assert.ok(push(0, "command"));
+test("a first take allows eight slow bars without lengthening the pause between phrases", () => {
+  const sr = 8000;
+  const gate = new PhraseGate(sr, true);
+  const block = new Float32Array(sr / 50).fill(0.1);
+  const quiet = new Float32Array(block.length);
+  for (let i = 0; i < 2400; i++)
+    assert.equal(gate.push(block, 0.1, 96, 40), undefined);
+  let clip;
+  for (let i = 0; i < 11 && !clip; i++) clip = gate.push(block, 0.1, 96, 40);
+  assert.ok(clip.length >= 48 * sr && clip.length <= 48.21 * sr);
+  for (let i = 0; i < 4; i++) gate.push(block, 0.1, 96, 40);
+  for (let i = 0; i < 31; i++)
+    assert.equal(gate.push(quiet, 0, 96, 40), undefined);
+  assert.ok(gate.push(quiet, 0, 96, 40));
 });
+
+test("manual takes keep long pauses until stopped", () => {
+  const gate = new PhraseGate(48000, false);
+  const chunk = (r) => gate.push(new Float32Array(960).fill(r), r, 96);
+  for (let i = 0; i < 10; i++) chunk(0.2);
+  for (let i = 0; i < 100; i++) assert.equal(chunk(0), undefined);
+  for (let i = 0; i < 5; i++) chunk(0.2);
+  assert.equal(gate.finish().length, 115 * 960);
+  assert.equal(gate.active, false);
+});
+
 test("10,000 rapid updates coalesce, preserve seek and leave the last change audible", () => {
   const a = demo(),
-    b = reuseLanes(a, command(a, "mute drums"));
+    b = reuseLanes(a, applyPatch(a, '{"levels":{"3":0}}'));
   assert.equal(changes(b, a).length, 0);
-  const c = reuseLanes(b, command(b, "add a house beat"));
+  const c = reuseLanes(b, applyPatch(b, drumPattern));
   assert.equal(changes(c, b).length, 1);
   const mail = [],
     queue = schedule((x) => mail.push(x));
@@ -113,7 +122,7 @@ test("live worklet stress with 10,000 rendered blocks, independent lane changes,
   const block = new Float32Array(128);
   const outputs = [[block]];
   const a = demo(),
-    b = reuseLanes(a, command(a, "house beat"));
+    b = reuseLanes(a, applyPatch(a, drumPattern));
   const times = new Float64Array(10000);
   for (let i = 0; i < times.length; i++) {
     if (i % 5 === 0)

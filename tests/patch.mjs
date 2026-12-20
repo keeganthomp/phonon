@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
-import { demo } from "../src/score.ts";
+import { demo } from "./fixture.js";
 
 test("partial edits preserve untouched lanes, snapshot and mix", () => {
   const score = demo();
@@ -56,4 +56,35 @@ test("invalid model edits fail atomically with no inherited property writes", ()
   ])
     assert.throws(() => applyPatch(score, raw), /No changes applied/);
   assert.deepEqual(score, copy);
+});
+
+test("new work and legacy sessions start dry, per-track effects require a separate edit", async () => {
+  const { emptyScore, readScore, dry } = await import("../src/score.ts");
+  const empty = emptyScore();
+  assert.deepEqual(empty.tracks, [[], [], [], []]);
+  assert.ok(
+    empty.effects.every((fx) => Object.values(fx).every((x) => x === 0)),
+  );
+  const { effects, ...legacy } = demo();
+  const restored = readScore({ ...legacy, wet: 0.24, bright: 0.72 });
+  assert.deepEqual(restored, demo());
+  const verb = { effects: { 0: { reverb: 0.22 } } };
+  const result = applyPatch(restored, verb);
+  assert.deepEqual(result.effects[0], { ...dry(), reverb: 0.22 });
+  assert.deepEqual(result.effects.slice(1), effects.slice(1));
+  assert.equal(result.tracks, restored.tracks);
+  const echo = applyPatch(result, { effects: { 0: { delay: 0.2 } } });
+  assert.equal(echo.effects[0].reverb, 0.22);
+  assert.deepEqual(applyPatch(echo, { tracks: { 0: [] } }).effects[0], dry());
+  assert.throws(() => applyPatch(empty, verb));
+  for (const change of [
+    { wet: 0.3 },
+    { bright: 0.8 },
+    { ...verb, tracks: { 1: [] } },
+    { ...verb, bpm: 100 },
+    { effects: { 4: { reverb: 1 } } },
+    { effects: { 0: { reverb: 1.1 } } },
+    { effects: { 0: { other: 1 } } },
+  ])
+    assert.throws(() => applyPatch(restored, change));
 });

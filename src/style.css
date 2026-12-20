@@ -297,6 +297,9 @@ button[aria-pressed="false"] {
   font: 10px var(--mono);
   color: #8b8a85;
 }
+.labels .fx {
+  color: var(--track);
+}
 .labels i {
   position: absolute;
   right: 14px;
@@ -865,7 +868,7 @@ aside .begin:hover {
   content: "";
   left: 0;
   bottom: -1px;
-  width: 33.333%;
+  width: calc(100% / var(--tabs));
   height: 2px;
   background: var(--paper);
   transform: translateX(calc(var(--tab) * 100%));
@@ -967,12 +970,6 @@ aside .begin:hover {
   transform: rotate(42deg);
   border: solid var(--paper);
   border-width: 0 1.5px 1.5px 0;
-}
-.local-mode {
-  border-top: 1px solid #363632;
-  border-radius: 0;
-  min-height: 48px;
-  padding: 10px 1px;
 }
 @media (max-width: 720px) {
   .model span {

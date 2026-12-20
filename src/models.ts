@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
-import { applyPatch, instructions } from "./patch.ts";
-import { audioCapable, takeInstructions, type Phrase } from "./performance.ts";
+import { applyPatch, instructions, parseReply } from "./patch.ts";
+import { audioCapable, type Phrase } from "./performance.ts";
 import type { Score } from "./score.ts";
 
 export const services = {
@@ -81,23 +81,18 @@ async function generate(
   c: Provider,
   input:
     | { score: Score; request: string }
-    | { score: Score; take: Phrase; audio?: string },
+    | { score: Score; take: Phrase; audio: string },
   signal?: AbortSignal,
 ): Promise<string> {
-  const phrase = "take" in input;
   if ("vendor" in c) {
     const { raw } = await modelRequest(
-      phrase ? "take" : "edit",
-      {
-        ...input,
-        vendor: c.vendor,
-        model: c.model,
-        ticket: c.ticket,
-      },
+      "take" in input ? "take" : "edit",
+      { ...input, vendor: c.vendor, model: c.model, ticket: c.ticket },
       signal,
     );
     return raw;
   }
+  if ("take" in input) throw Error("Choose an audio model.");
   const res = await fetch(customEndpoint(c.url) + "/chat/completions", {
     method: "POST",
     redirect: "error",
@@ -109,7 +104,7 @@ async function generate(
     body: JSON.stringify({
       model: c.model,
       messages: [
-        { role: "system", content: phrase ? takeInstructions : instructions },
+        { role: "system", content: instructions },
         { role: "user", content: JSON.stringify(input) },
       ],
     }),
@@ -121,18 +116,24 @@ async function generate(
 }
 
 export async function agent(score: Score, request: string, c: Provider) {
-  return applyPatch(score, await generate(c, { score, request }));
+  const reply = parseReply(await generate(c, { score, request }));
+  if (
+    Object.keys(reply).length === 1 &&
+    typeof reply.transport === "string" &&
+    /^(play|pause|stop|rewind|undo|redo)$/.test(reply.transport)
+  )
+    return { transport: reply.transport };
+  return applyPatch(score, reply);
 }
 
 export function perform(
   score: Score,
   take: Phrase,
   c: Provider,
-  audio?: string,
+  audio: string,
   signal?: AbortSignal,
 ) {
-  if (receivesAudio(c) !== (audio !== undefined))
-    throw Error("Audio mode changed. Start Talk again.");
+  if (!receivesAudio(c) || !audio) throw Error("Choose an audio model.");
   return generate(c, { score, take, audio }, signal);
 }
 

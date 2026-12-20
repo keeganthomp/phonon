@@ -1,13 +1,4 @@
-import { clamp, type Note } from "./score.ts";
-
-export type Interpretation = {
-  mode: "Hum" | "Bass" | "Beatbox" | "Unsure";
-  notes: Note[];
-  confidence: number;
-};
-
-const median = (values: number[]) =>
-  values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+import { clamp } from "./score.ts";
 
 // A reduced sample rate keeps pitch search independent of the device sample rate.
 // Retain original-rate spectral information for consonants and drum transients.
@@ -70,7 +61,7 @@ function contour(input: Float32Array, sr: number) {
   };
 }
 
-// Keep detector times in frames until the consumer chooses a time base.
+// Measure 10 ms energy and spectral change before locating individual attacks.
 function scan(input: Float32Array, sr: number, bpm: number) {
   if (
     !Number.isFinite(sr) ||
@@ -83,7 +74,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     return;
   const hop = Math.round(sr * 0.01),
     count = Math.floor(input.length / hop),
-    step = (sr * 15) / bpm / hop;
+    maxFrames = (sr * 1920) / bpm / hop;
   if (count < 4) return;
   const envelope = new Float32Array(count),
     high = new Float32Array(count);
@@ -91,12 +82,14 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   for (let i = 0; i < count; i++) {
     let energy = 0,
       edge = 0;
-    for (let j = hop * i; j < hop * (i + 1); j++) {
+    const from = hop * i;
+    for (let j = from; j < from + hop; j++) {
       const x = input[j];
       energy += x * x;
-      edge += (x - (j ? input[j - 1] : x)) ** 2;
+      if (j > from) edge += (x - input[j - 1]) ** 2;
     }
     envelope[i] = Math.sqrt(energy / hop);
+    // RMS first differences relative to amplitude, normalized to 48 kHz.
     high[i] = energy ? (Math.sqrt(edge / energy) * sr) / 48000 : 0;
     peak = Math.max(peak, envelope[i]);
   }
@@ -118,17 +111,20 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     const rms = envelope[i];
     if (rms >= gate) {
       if (first < 0) first = i;
-      if (i - first >= 128 * step) break;
+      if (i - first >= maxFrames) break;
       active.push(i);
-      if (i - last >= 6 && (!attacks.length || rms > baseline * 1.85)) {
+      if (
+        attacks.length < 128 &&
+        i - last >= 5 &&
+        (!attacks.length || rms > baseline * 1.85)
+      ) {
         last = i;
         let index = i;
         for (let j = i + 1; j < Math.min(i + 4, count); j++)
           if (envelope[j] > envelope[index]) index = j;
-        const brightness = high[index];
         attacks.push([
           i,
-          brightness < 0.15 ? 1 : brightness > 0.86 ? 3 : 2,
+          Math.round(high[index] * 1000) / 1000,
           envelope[index],
         ]);
       }
@@ -136,48 +132,36 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     baseline = Math.max(baseline * 0.67, rms);
   }
   if (first < 0) return;
-  return { active, first, step, hop, envelope, attacks, peak, gate };
+  return { active, hop, envelope, attacks, peak, gate };
 }
 
 function pitched(
   input: Float32Array,
   sr: number,
   frames: NonNullable<ReturnType<typeof scan>>,
-  allowDrift: boolean,
 ) {
   const { hop, active } = frames;
   const pitch = contour(input, sr);
-  const pitches: number[] = [],
-    spans: [number, number, number][] = [];
-  let voiced = 0,
-    fragment: number[] = [],
-    start = 0,
+  const spans: [number, number, number][] = [];
+  const fragment: number[] = [];
+  let start = 0,
     end = 0;
   function flush() {
     if (fragment.length >= 4) {
-      // Reject gliding speech-like fragments before snapping pitches to keys.
-      const edge = Math.floor(fragment.length / 3);
-      const drift = Math.abs(
-        median(fragment.slice(0, edge)) - median(fragment.slice(-edge)),
-      );
-      if (drift > 0.6 && !allowDrift) {
-        fragment = [];
-        return;
-      }
-      const note = Math.round(median(fragment));
+      fragment.sort((a, b) => a - b);
+      const note = Math.round(fragment[fragment.length >> 1]);
       const previous = spans.at(-1);
       // Bridge brief losses of pitch lock, preserving deliberate rests.
       if (previous && previous[1] === note && start - previous[2] <= 5)
         previous[2] = end;
       else spans.push([start, note, end]);
-      pitches.push(...fragment);
     }
-    fragment = [];
+    fragment.length = 0;
   }
   for (const i of active) {
+    if (spans.length >= 128) return spans;
     const midi = pitch(i * hop);
     if (!midi) continue;
-    voiced++;
     if (
       fragment.length &&
       (i - end > 3 || Math.abs(midi - fragment[fragment.length >> 1]) > 0.77)
@@ -188,7 +172,7 @@ function pitched(
     end = i;
   }
   flush();
-  return { pitches, spans, voiced };
+  return spans;
 }
 
 export type Measurements = { hits: number[][]; tones: number[][] };
@@ -206,22 +190,23 @@ export function measure(
   const ms = (sample: number) => Math.round((sample * 1000) / sr);
   const velocity = (rms: number) =>
     clamp(Math.round(100 * Math.sqrt(rms / peak)), 1, 100) / 100;
-  const hits = attacks.slice(0, 128).map(([frame, kit, rms]) => {
+  const lastMs = ms(samples.length) - 1;
+  const hits = attacks.map(([frame, brightness, rms]) => {
     // Locate the leading edge inside the 10 ms analysis window.
     let sample = frame * hop;
     const limit = sample + hop;
     const threshold = Math.max(gate, rms * 0.15);
     while (sample < limit && Math.abs(samples[sample]) < threshold) sample++;
-    return [ms(sample), kit, velocity(rms)];
+    return [Math.min(ms(sample), lastMs), brightness, velocity(rms)];
   });
-  const { spans } = pitched(samples, sr, frames, true);
+  const spans = pitched(samples, sr, frames);
   let attack = 0;
-  const tones = spans.slice(0, 128).map(([start, note, end]) => {
+  const tones = spans.map(([start, note, end]) => {
     let energy = 0;
     for (let i = start; i <= end; i++) energy += envelope[i] ** 2;
     const rms = Math.sqrt(energy / (end - start + 1));
-    // A stable pitch can arrive a frame or two after the syllable begins.
-    while (attack < hits.length && attacks[attack][0] < start - 2) attack++;
+    // A stable pitch can take up to 30 ms after the syllable begins.
+    while (attack < hits.length && attacks[attack][0] < start - 3) attack++;
     const at =
       attack < hits.length && attacks[attack][0] <= start
         ? hits[attack][0]
@@ -230,89 +215,3 @@ export function measure(
   });
   return { hits, tones };
 }
-
-function detect(
-  input: Float32Array,
-  sr: number,
-  bpm: number,
-  force?: "beat" | "pitch",
-): Interpretation {
-  const unsure: Interpretation = { mode: "Unsure", notes: [], confidence: 0 };
-  const frames = scan(input, sr, bpm);
-  if (!frames) return unsure;
-  const { first, step, active, attacks } = frames;
-  const drums: Note[] = [];
-  for (const [i, kit] of attacks) {
-    const s = Math.round((i - first) / step);
-    if (s < 128 && drums.at(-1)?.[0] !== s) drums.push([s, kit, 1]);
-  }
-  if (force === "beat") return { mode: "Beatbox", notes: drums, confidence: 1 };
-  // Repeated short bursts unambiguously take the percussion path.
-  const short = active.length / Math.max(drums.length, 1) < 8;
-  const percussion = (): Interpretation => ({
-    mode: "Beatbox",
-    notes: drums,
-    confidence: Math.min(0.98, 0.6 + 0.08 * drums.length + (short ? 0.07 : 0)),
-  });
-  if (!force && short && drums.length >= 2) return percussion();
-  const { spans, pitches, voiced } = pitched(
-    input,
-    sr,
-    frames,
-    force === "pitch",
-  );
-  const tones: Note[] = [];
-  for (const [start, note, end] of spans) {
-    const s = Math.round((start - spans[0][0]) / step);
-    if (s >= 128) break;
-    const previous = tones.at(-1);
-    if (previous && previous[0] === s) tones.pop();
-    else if (previous) previous[2] = Math.min(previous[2], s - previous[0]);
-    tones.push([
-      s,
-      note,
-      clamp(Math.round((end - start + 2) / step), 1, 128 - s),
-    ]);
-  }
-  const tonal = pitches.length / active.length;
-
-  if (
-    tones.length &&
-    (force === "pitch" ||
-      (!short && tonal >= 0.47 && pitches.length / voiced >= 0.7))
-  ) {
-    return {
-      mode: median(pitches) < 48 ? "Bass" : "Hum",
-      notes: tones,
-      confidence: clamp(0.48 + 0.5 * tonal, 0, 1),
-    };
-  }
-  // Sparse bursts can be pitched kicks. Long bed noise and speech-like glides
-  // should not silently write a drum track.
-  const span = active.at(-1)! - first + 1;
-  const sparse = active.length / span < 0.73;
-  if (
-    force !== "pitch" &&
-    drums.length &&
-    active.length >= 2 &&
-    ((drums.length >= 2 &&
-      sparse &&
-      tonal < 0.28 &&
-      voiced / active.length < 0.6) ||
-      (drums.length === 1 &&
-        active.length < 14 &&
-        voiced / active.length < 0.3))
-  ) {
-    return percussion();
-  }
-  return unsure;
-}
-
-export const interpret = (samples: Float32Array, sr: number, bpm: number) =>
-  detect(samples, sr, bpm);
-export const analyze = (
-  samples: Float32Array,
-  sr: number,
-  bpm: number,
-  beat: boolean,
-) => detect(samples, sr, bpm, beat ? "beat" : "pitch").notes;

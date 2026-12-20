@@ -1,11 +1,18 @@
-import { providerName, receivesAudio } from "./models.ts";
-import { ModelPicker } from "./ModelPicker";
 import { For, Show } from "solid-js";
 import { I } from "./Icon";
-import type { Studio } from "./studio";
+import { ModelPicker } from "./ModelPicker";
 import { download, wav } from "./audio";
-import { speechAvailable } from "./speech";
-import { command, demo } from "./score.ts";
+import { providerName, receivesAudio } from "./models.ts";
+import { destinations, type Take } from "./performance.ts";
+import { emptyScore, names } from "./score.ts";
+import type { Studio } from "./studio";
+
+const examples = [
+  "Write a four-bar melody on Keys",
+  "Add a short delay to Keys",
+  "Add a syncopated bass line",
+];
+
 export function Dialogs(props: { studio: Studio }) {
   const {
     p,
@@ -20,16 +27,13 @@ export function Dialogs(props: { studio: Studio }) {
     wait,
     error,
     start,
-    suggestions,
+    requestAudio,
     send,
   } = props.studio;
-  const examples = [
-    "Make the bass louder",
-    "Play the melody on bells",
-    "Add a house beat",
-    "Dark and dreamy",
-    "Undo",
-  ];
+  const audioModel = () => {
+    const chosen = provider();
+    return chosen && receivesAudio(chosen) ? chosen : undefined;
+  };
   return (
     <Show
       when={popup() === "Model"}
@@ -58,22 +62,11 @@ export function Dialogs(props: { studio: Studio }) {
                     save();
                   }}
                 />
-                <button
-                  onclick={() => {
-                    loadSession(command(p(), "clear"), "Untitled");
-                  }}
-                >
+                <button onclick={() => loadSession(emptyScore(), "Untitled")}>
                   New empty session
                 </button>
                 <button onclick={() => pick("project")}>
                   Open .phonon file
-                </button>
-                <button
-                  onclick={() => {
-                    loadSession(demo(), "Midnight Drift");
-                  }}
-                >
-                  Load demo
                 </button>
               </Show>
               <Show when={popup() === "Export"}>
@@ -104,113 +97,80 @@ export function Dialogs(props: { studio: Studio }) {
                   Save .phonon project
                 </button>
               </Show>
-              <Show when={popup() === "Talk"}>
-                <Show
-                  when={provider()}
-                  keyed
-                  fallback={
-                    <>
+              <Show
+                when={
+                  (popup() === "Talk" || popup() === "Capture") && audioModel()
+                }
+                keyed
+              >
+                {(chosen) => (
+                  <>
+                    <p class="route">{chosen.model}</p>
+                    <Show
+                      when={popup() === "Talk"}
+                      fallback={
+                        <>
+                          <p>
+                            Record or import a take to replace a track and clear
+                            its effects. You can undo this.{" "}
+                            {providerName(chosen)} receives the audio and your
+                            score. API charges may apply.
+                          </p>
+                          <For each={Object.keys(destinations) as Take[]}>
+                            {(m) => (
+                              <div class="choice">
+                                <button onclick={() => start(m)}>
+                                  <I n="mic" />
+                                  {m} → {names[destinations[m]]}
+                                </button>
+                                <button
+                                  aria-label={"Import " + m}
+                                  onclick={() => pick(m)}
+                                >
+                                  Import
+                                </button>
+                              </div>
+                            )}
+                          </For>
+                          <button onclick={() => requestAudio("Talk")}>
+                            Talk settings
+                          </button>
+                        </>
+                      }
+                    >
                       <p>
-                        Hum, scat or beatbox. Pause to hear the result. Choose a
-                        model beside the prompt for model interpretation.
-                      </p>
-                      <Show when={speechAvailable}>
-                        <p>
-                          Use “mute drums” or “undo”. Your browser may send
-                          audio to its speech service.
-                        </p>
-                        <button
-                          class="begin"
-                          onclick={() => start("Talk", true)}
-                        >
-                          <I n="mic" /> Start Talk
-                        </button>
-                      </Show>
-                      <button
-                        classList={{ begin: !speechAvailable }}
-                        onclick={() => start("Talk")}
-                      >
-                        Music only · on device
-                      </button>
-                    </>
-                  }
-                >
-                  {(chosen) => (
-                    <>
-                      <p class="route">{chosen.model}</p>
-                      <p>
-                        Speak, hum or beatbox. Pause to hear the result. Use
-                        headphones to keep the loop out of your mic.
+                        Speak, hum or beatbox. Pause between phrases. Headphones
+                        help keep the loop out of your mic.
                       </p>
                       <p>
-                        {receivesAudio(chosen)
-                          ? "Each finished phrase sends audio, timing and your score to " +
-                            providerName(chosen) +
-                            "."
-                          : "This model receives measured notes, timing and your score, without audio." +
-                            (speechAvailable
-                              ? " For spoken edits, your browser may send audio to its speech service and share the transcript with the model."
-                              : " Spoken edits are unavailable here.")}{" "}
-                        API charges may apply.
+                        Each phrase sends audio and your score to{" "}
+                        {providerName(chosen)}. API charges may apply.
                       </p>
-                      <button
-                        class="begin"
-                        onclick={() =>
-                          start(
-                            "Talk",
-                            !receivesAudio(chosen) && speechAvailable,
-                          )
-                        }
-                      >
+                      <button class="begin" onclick={() => start("Talk")}>
                         <I n="mic" /> Talk with {providerName(chosen)}
                       </button>
-                      <button onclick={() => open("Model")}>
-                        Change model or use Local
-                      </button>
-                    </>
-                  )}
-                </Show>
-              </Show>
-              <Show when={popup() === "Capture"}>
-                <button onclick={() => open("Talk")}>
-                  <I n="mic" />
-                  Talk settings
-                </button>
-                <p>
-                  Choose what to record at {p().bpm} BPM. Each take replaces one
-                  track. You can undo it.
-                  <Show when={provider()} keyed>
-                    {(c) =>
-                      " Recording or importing sends " +
-                      (receivesAudio(c) ? "audio, timing" : "notes, timing") +
-                      " and your score to " +
-                      providerName(c) +
-                      " (" +
-                      c.model +
-                      "). API charges may apply."
-                    }
-                  </Show>
-                </p>
-                <For each={["Hum", "Beatbox", "Bass"] as const}>
-                  {(m) => (
-                    <div class="choice">
-                      <button onclick={() => start(m)}>
-                        <I n="mic" />
-                        {m} →{" "}
-                        {m === "Hum" ? "Keys" : m === "Bass" ? "Bass" : "Drums"}
-                      </button>
-                      <button onclick={() => pick(m)}>Import</button>
-                    </div>
-                  )}
-                </For>
+                    </Show>
+                    <button
+                      onclick={() =>
+                        requestAudio(
+                          popup() === "Talk" ? "Talk" : "Capture",
+                          true,
+                        )
+                      }
+                    >
+                      Change audio model
+                    </button>
+                  </>
+                )}
               </Show>
               <Show when={popup() === "Quick start"}>
                 <p>
-                  Play the demo or tap Talk. Pause between phrases. Choose Auto
-                  or a target track while listening. To import audio, use the
-                  arrow beside Talk. Tap the model name to switch providers.
+                  Connect a model to create or edit music. For Talk and imports,
+                  choose an audio model. Hum or beatbox a phrase and pause. The
+                  model infers your timing and key.
                 </p>
-                <For each={[...suggestions(), ...examples]}>
+                <p>Takes start dry. Add effects later by naming the track.</p>
+                <For each={examples}>
                   {(s) => <button onclick={() => send(s, true)}>{s}</button>}
                 </For>
               </Show>

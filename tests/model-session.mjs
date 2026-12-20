@@ -4,7 +4,7 @@ import { api } from "../server/api.mjs";
 import { agent, connect, perform } from "../src/models.ts";
 import { audioClip } from "../src/wave.ts";
 import { interpretReply, takeInstructions } from "../src/performance.ts";
-import { demo } from "../src/score.ts";
+import { demo } from "./fixture.js";
 
 const key = "test-only-provider-key";
 const ids = { openai: "gpt-6.3-astra", gemini: "gemini-helium" };
@@ -199,7 +199,6 @@ const take = {
   durationMs: 1000,
   tones: [[30, 57, 0.8, 650]],
   hits: [],
-  transcript: "la",
 };
 const labels = '{"keys":[57]}';
 const clip = audioClip(new Float32Array(16000), 16000);
@@ -260,15 +259,11 @@ for (const vendor of Object.keys(ids))
     },
   );
 
-test("non-audio model receives only the score and performance events", async (t) => {
-  const state = studio(t, labels);
+test("text-only selections never receive microphone data", async (t) => {
+  const state = studio(t);
   const p = { ...(await select("openai")), model: "gpt-4.1-mini" };
-  const score = demo();
-  assert.equal(await perform(score, take, p), labels);
-  assert.deepEqual(
-    JSON.parse(JSON.parse(state.upstream[1].options.body).input),
-    { score, take },
-  );
+  assert.throws(() => perform(demo(), take, p, clip), /audio model/);
+  assert.equal(state.upstream.length, 1);
 });
 
 test("malformed, missing, unwanted or mismatched audio never reaches a model", async (t) => {

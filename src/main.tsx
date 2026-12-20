@@ -3,7 +3,6 @@ import { For, Show } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
 import { destinations } from "./performance.ts";
-import { receivesAudio } from "./models.ts";
 import { names } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
@@ -31,7 +30,6 @@ function App() {
     locked,
     sessionLocked,
     capture,
-    start,
     travel,
     jump,
     toggle,
@@ -42,25 +40,24 @@ function App() {
     lanes,
     suggestions,
   } = studio;
-  const { automatic, manual, opening, working, active, words, speech } =
-    capture;
+  const { automatic, manual, opening, working, active } = capture;
   const listening = () => !!rec() || opening();
-  const route = () => {
-    const chosen = provider();
-    if (!chosen) return "On device";
-    return chosen.model + (receivesAudio(chosen) ? " · Audio" : " · Notes");
-  };
-  const processing = () => working() && !!provider();
+  const route = () => provider()?.model + " · Audio";
+  const effects = (lane: number) =>
+    Object.entries(p().effects[lane])
+      .filter(([, amount]) => amount > 0)
+      .map(([name, amount]) => name + " " + Math.round(amount * 100) + "%")
+      .join(" · ");
   const readout = () =>
     opening()
       ? "Opening mic…"
       : busy() ||
-        (processing() ? provider()!.model + " · Interpreting…" : "") ||
+        (working() ? provider()!.model + " · Interpreting…" : "") ||
         (manual()
           ? rec() + "  ·  Tap stop to finish"
-          : working()
+          : active()
             ? ""
-            : words() || (active() ? "" : toast()));
+            : toast());
   const time = (n: number) =>
     [Math.floor(n / 60), Math.floor(n % 60)]
       .map((v) => String(v).padStart(2, "0"))
@@ -129,7 +126,12 @@ function App() {
                   ? "Paused"
                   : "Ready"}
         </div>
-        <button class="help" title="Help" onclick={() => open("Quick start")}>
+        <button
+          class="help"
+          disabled={sessionLocked()}
+          title="Help"
+          onclick={() => open("Quick start")}
+        >
           Quick start <I n="help" />
         </button>
         <div class="message" aria-live="polite">
@@ -142,7 +144,7 @@ function App() {
                       ? accent()
                       : "",
                 }}
-                classList={{ working: !!busy() || processing() }}
+                classList={{ working: !!busy() || working() }}
               >
                 {text}
               </span>
@@ -200,7 +202,12 @@ function App() {
                   style={{ "--track": colors[i()] }}
                   classList={{ muted: !p().levels[i()] }}
                 >
-                  <small>0{i() + 1}</small>
+                  <small
+                    classList={{ fx: !!effects(i()) }}
+                    title={effects(i()) || "Dry"}
+                  >
+                    {effects(i()) ? "FX" : "0" + (i() + 1)}
+                  </small>
                   {i() === 0 ? ["Keys", "Synth", "Bells"][p().style] : name}
                   <i ref={(el) => (meters[i()] = el)} />
                 </div>
@@ -279,31 +286,27 @@ function App() {
               class="mic"
               title={
                 listening()
-                  ? processing()
+                  ? working()
                     ? "Cancel pending take"
                     : "Stop listening"
                   : "Talk"
               }
               disabled={!listening() && locked()}
               onclick={() =>
-                listening()
-                  ? finish()
-                  : provider() || studio.talkPreference() === undefined
-                    ? open("Talk")
-                    : start("Talk", studio.talkPreference())
+                listening() ? finish() : studio.requestAudio("Talk")
               }
             >
               <Show when={listening()} fallback={<I n="mic" />}>
                 <i />
               </Show>
-              {listening() ? (processing() ? "Cancel" : "Stop") : "Talk"}
+              {listening() ? (working() ? "Cancel" : "Stop") : "Talk"}
             </button>
             <Show when={!listening()}>
               <button
                 class="options"
                 title="Capture music"
                 disabled={locked()}
-                onclick={() => open("Capture")}
+                onclick={() => studio.requestAudio("Capture")}
               >
                 <I n="down" />
               </button>
@@ -326,7 +329,9 @@ function App() {
                   aria-label="Describe a change"
                   value={q()}
                   onInput={(e) => write(e.currentTarget.value)}
-                  placeholder={rec() ? "Listening…" : "Describe a change…"}
+                  placeholder={
+                    provider() ? "Describe a change…" : "Describe your idea…"
+                  }
                   disabled={locked()}
                 />
                 <button
@@ -341,7 +346,7 @@ function App() {
                   disabled={locked()}
                   onclick={() => open("Model")}
                 >
-                  <Show when={provider()?.model || "Local"} keyed>
+                  <Show when={provider()?.model || "Choose model"} keyed>
                     {(m) => <span>{m}</span>}
                   </Show>
                   <I n="down" />
@@ -373,11 +378,7 @@ function App() {
                   ? "Queued · Wait for playback"
                   : active()
                     ? "Pause to finish"
-                    : provider()
-                      ? route()
-                      : speech()
-                        ? "Speak, hum or beatbox"
-                        : "Hum, scat or beatbox"}
+                    : route()}
               </span>
               <button
                 title="Undo last edit"

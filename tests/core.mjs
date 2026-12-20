@@ -1,46 +1,50 @@
 import { agent } from "../src/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { grid, reuseLanes } from "../src/schedule.ts";
-import { demo, command, validate } from "../src/score.ts";
-import { analyze } from "../src/listen.ts";
+import { grid, mix, reuseLanes } from "../src/schedule.ts";
+import { demo } from "./fixture.js";
+import { emptyScore, validate } from "../src/score.ts";
+import { applyPatch } from "../src/patch.ts";
 import { readFileSync } from "node:fs";
-test("monophonic notes", () => {
-  for (const f of [110, 220, 330, 440, 523]) {
-    const samples = Float32Array.from({ length: 48000 }, (_, i) =>
-      Math.sin((2 * Math.PI * i * f) / 48000),
-    );
-    const notes = analyze(samples, 48000, 96, false);
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0][1], Math.round(69 + 12 * Math.log2(f / 440)));
+
+const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+function engine(score) {
+  const e = new WebAssembly.Instance(wasm).exports;
+  const data = new Float32Array(e.memory.buffer, e.grid(), e.grid_len());
+  const output = new Float32Array(e.memory.buffer, e.output(), 4096);
+  let previous;
+  function update(p) {
+    data.set(grid(p));
+    mix(p, previous).forEach((lane, i) => e.lane(i, ...lane));
+    previous = p;
   }
-});
-test("beat timing", () => {
-  const samples = Float32Array.from({ length: 48000 }, (_, i) =>
-    i % 12000 < 2000 ? Math.sin(i * 0.02) : 0,
-  );
-  assert.deepEqual(
-    analyze(samples, 48000, 120, true).map((n) => n[0]),
-    [0, 2, 4, 6],
-  );
-});
+  function render(frames, block = 128, sr = 48000) {
+    const out = new Float32Array(frames);
+    for (let i = 0; i < frames; i += block) {
+      const n = Math.min(frames - i, block);
+      e.render(n, sr, previous.bpm, previous.style);
+      out.set(output.subarray(0, n), i);
+    }
+    return out;
+  }
+  update(score);
+  return { e, render, update };
+}
+
 test("edit isolation and validation", () => {
   const p = demo(),
-    x = command(p, "mute drums");
+    x = applyPatch(p, { levels: { 3: 0 } });
   assert.equal(x.levels[3], 0);
   assert.ok(p.levels[3] > 0);
-  assert.throws(() => command(p, "900 bpm"));
+  assert.throws(() => applyPatch(p, { bpm: 900 }));
   assert.throws(() => validate({ ...p, tracks: [[[0, 0, 0]], [], [], []] }));
 });
 test("WASM render and seek", () => {
-  const e = new WebAssembly.Instance(
-    new WebAssembly.Module(readFileSync("src/core.wasm")),
-  ).exports;
+  const { e } = engine(demo());
   const audio = new Float32Array(e.memory.buffer, e.output(), 128);
   for (const pos of [0, 10, 127]) {
     e.seek(pos);
-    new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(demo()));
-    const clock = e.render(128, 48000, 96, 0.3, 0, 0.8);
+    const clock = e.render(128, 48000, 96, 0);
     assert.ok(clock > pos);
     assert.ok(audio.every(Number.isFinite));
     if (!pos) assert.ok(audio.some((v) => v > 0.1));
@@ -49,19 +53,14 @@ test("WASM render and seek", () => {
 test("WASM preserves two hits in a step and their accents across blocks and loop wraps", () => {
   // 4096 frames per step. Both onsets land exactly on worklet boundaries.
   function render(hits, block, seek = 0) {
-    const e = new WebAssembly.Instance(
-      new WebAssembly.Module(readFileSync("src/core.wasm")),
-    ).exports;
-    const p = validate({ ...demo(), tracks: [[], [], [], hits] });
-    new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
-    const out = new Float32Array(4096);
-    const chunk = new Float32Array(e.memory.buffer, e.output(), block);
-    e.seek(seek);
-    for (let i = 0; i < out.length; i += block) {
-      e.render(block, 49152, 180, 0, 0, 1);
-      out.set(chunk, i);
-    }
-    return out;
+    const p = validate({
+      ...emptyScore(),
+      bpm: 180,
+      tracks: [[], [], [], hits],
+    });
+    const take = engine(p);
+    take.e.seek(seek);
+    return take.render(4096, block, 49152);
   }
   const hits = [
     [0.875, 3, 1, 0.25],
@@ -96,14 +95,11 @@ test("WASM preserves two hits in a step and their accents across blocks and loop
   assert.ok(ratio >= 0.25 && ratio < 0.28);
 });
 
-test("validation, transposition and lane reuse preserve expressive notes", () => {
+test("validation and lane reuse preserve expressive notes", () => {
   const score = (n) => validate({ ...demo(), tracks: [[n], [], [], []] });
   const a = score([127.5, 60, 0.75, 0.4]);
   const b = score([127.5, 60, 0.75, 0.8]);
   assert.equal(reuseLanes(a, b).tracks[0][0][3], 0.8);
-  assert.deepEqual(command(a, "keys up an octave").tracks[0], [
-    [127.5, 72, 0.75, 0.4],
-  ]);
   for (const velocity of [0, -1, 1.01, NaN, Infinity, null]) {
     assert.throws(() => score([0, 60, 1, velocity]));
   }
@@ -126,36 +122,86 @@ test("provider contract and invalid reply", async (t) => {
   }
 });
 test("live gain changes fade sustained notes and expose independent meters", () => {
-  const e = new WebAssembly.Instance(
-    new WebAssembly.Module(readFileSync("src/core.wasm")),
-  ).exports;
-  const levels = new Float32Array(e.memory.buffer, e.levels(), 4);
+  const { e } = engine(demo());
   const peaks = new Float32Array(e.memory.buffer, e.peaks(), 4);
-  const data = new Float32Array(e.memory.buffer, e.grid(), e.grid_len());
-  data.set(grid(demo()));
-  const render = () => e.render(128, 48000, 96, 0, 0, 1);
+  const render = () => e.render(128, 48000, 96, 0);
   render();
   assert.ok(peaks.every((v) => v > 0));
-  levels[0] = 0;
+  e.lane(0, 0, 0, 0, 0, false);
   render();
   assert.ok(peaks[0] > 0);
   for (let n = 0; n < 4; n++) render();
   assert.equal(peaks[0], 0);
   assert.ok(peaks[1] > 0);
-  levels[0] = 1;
+  e.lane(0, 1, 0, 0, 0, false);
   render();
   assert.ok(peaks[0] > 0);
-  levels.fill(0);
+  for (let i = 0; i < 4; i++) e.lane(i, 0, 0, 0, 0, false);
   for (let n = 0; n < 6; n++) render();
   assert.ok(peaks.every((v) => v === 0));
 });
 test("editing one lane shares untouched lanes and leaves the undo snapshot intact", () => {
   const p = demo();
   const snapshot = structuredClone(p);
-  const next = command(p, "bass up an octave");
+  const next = applyPatch(p, {
+    tracks: { 2: p.tracks[2].map(([s, n, d]) => [s, n + 12, d]) },
+  });
   for (const k of [0, 1, 3]) assert.equal(next.tracks[k], p.tracks[k]);
   assert.equal(next.tracks[2][0][1], p.tracks[2][0][1] + 12);
   assert.deepEqual(p, snapshot);
-  assert.throws(() => command(p, "lower bass 90 semitones"));
+  assert.throws(() => applyPatch(p, { tracks: { 2: [[0, -32, 1]] } }));
   assert.deepEqual(p, snapshot);
+});
+
+function hat(fx = {}) {
+  const p = emptyScore();
+  p.tracks[3] = [[0, 3, 1]];
+  Object.assign(p.effects[3], fx);
+  return p;
+}
+
+test("dry bypass, quarter-second delay, diffuse room and low-pass are independent per track", () => {
+  const samples = (fx) => engine(hat(fx)).render(24000);
+  const dry = samples();
+  assert.equal(dry.subarray(3000).some(Boolean), false);
+  const delay = samples({ delay: 1 });
+  assert.deepEqual(delay.subarray(0, 12000), dry.subarray(0, 12000));
+  assert.ok(delay[12000] !== 0);
+  const room = samples({ reverb: 1 });
+  assert.ok(room.subarray(3000, 12000).some(Boolean));
+  const filtered = samples({ filter: 1 });
+  assert.ok(Math.abs(filtered[0]) < Math.abs(dry[0]) / 10);
+  const other = hat();
+  other.tracks[0] = [[32, 72, 1]];
+  other.effects[0] = { delay: 1, reverb: 1, filter: 1 };
+  assert.deepEqual(engine(other).render(24000), dry);
+  const p = hat({ delay: 1, reverb: 1, filter: 0.4 });
+  assert.deepEqual(engine(p).render(24000, 4096), engine(p).render(24000));
+});
+
+test("seek, mute, replace and bypass discard old tails before effects are re-enabled", () => {
+  for (const reset of ["seek", "mute", "replace", "bypass"]) {
+    const p = hat({ delay: 1, reverb: 1, filter: 0.4 });
+    const { e, update, render } = engine(p);
+    render(4096);
+    if (reset === "seek") e.seek(4);
+    else {
+      if (reset === "mute") update({ ...p, levels: [1, 1, 1, 0] });
+      if (reset === "replace")
+        update({ ...p, tracks: [[], [], [], [[73, 3, 1]]] });
+      if (reset === "bypass") update({ ...p, effects: emptyScore().effects });
+      update(p);
+    }
+    assert.equal(render(24000).some(Boolean), false, reset);
+  }
+});
+
+test("pads play the requested pitch alone", () => {
+  const p = emptyScore();
+  p.tracks[1] = [[0, 69, 12]];
+  const signal = engine(p).render(24000).subarray(12000);
+  let crossings = 0;
+  for (let i = 1; i < signal.length; i++)
+    if (signal[i - 1] < 0 && signal[i] >= 0) crossings++;
+  assert.ok(Math.abs(crossings - 110) <= 1);
 });
