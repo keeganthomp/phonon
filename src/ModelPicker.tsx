@@ -61,14 +61,13 @@ export function ModelPicker(props: { studio: Studio }) {
     const current = (controller = new AbortController());
     checking(true);
     fail("");
-    const request = connect(
-      vendor,
-      field.value,
-      AbortSignal.any([current.signal, AbortSignal.timeout(12000)]),
-    );
-    field.value = "";
     try {
-      const link = await request;
+      const link = await connect(
+        vendor,
+        field.value,
+        AbortSignal.any([current.signal, AbortSignal.timeout(12000)]),
+      );
+      field.value = "";
       if (!current.signal.aborted) models.save(link);
     } catch (e) {
       if (!current.signal.aborted) inputError(e);
@@ -249,6 +248,7 @@ export function ModelPicker(props: { studio: Studio }) {
                         autocomplete="off"
                         spellcheck={false}
                         disabled={pending()}
+                        onInput={() => fail("")}
                         placeholder="Paste API key"
                       />
                       <p>

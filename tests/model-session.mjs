@@ -157,7 +157,7 @@ test("anonymous, cross-origin and mismatched sessions stop before upstream reque
 test("failed key and HTTP errors are redacted, with no silent retry", async (t) => {
   const state = studio(t);
   state.status = 401;
-  await assert.rejects(select("gemini"), /key rejected/);
+  await assert.rejects(select("gemini"), /Gemini rejected the key.*minute/);
   state.status = 200;
   const provider = await select("gemini");
   state.status = 503;

@@ -23,7 +23,8 @@ async function request(url, key, body) {
   try {
     response = await fetch(url, {
       method: body ? "POST" : "GET",
-      redirect: "error",
+      // Older Workers reject "error" before sending. Never forward a key.
+      redirect: "manual",
       headers: body
         ? { ...headers, "Content-Type": "application/json" }
         : headers,
@@ -33,9 +34,14 @@ async function request(url, key, body) {
     if (response.ok) return await response.json();
   } catch {
     if (signal.aborted) fail(504, "Model timed out. Try a faster model.");
+    if (response) fail(502, "Invalid provider response. Try again.");
     fail(502, "Couldn’t reach the model provider. Try again.");
   }
   const { status } = response;
+  if (status >= 300 && status < 400)
+    fail(502, "Provider redirect blocked to protect your API key.");
+  if (status === 401 && !body && url.startsWith(gemini))
+    fail(401, "Gemini rejected the key. If it’s new, wait a minute and retry.");
   if (status === 401 || (!body && status === 400))
     fail(401, "API key rejected. Check your key.");
   if (status === 403) fail(403, "Check the model and API key permissions.");

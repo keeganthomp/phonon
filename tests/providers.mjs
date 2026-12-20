@@ -10,7 +10,7 @@ const run = (provider, model) => complete(provider, key, model, prompt, input);
 test("OpenAI discovery and Responses output ignore non-message items", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(init.headers.Authorization, "Bearer " + key);
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     if (url === "https://api.openai.com/v1/models")
       return Response.json({
         data: [
@@ -48,7 +48,7 @@ test("Gemini discovery, generation and thought exclusion", async (t) => {
   const api = "https://generativelanguage.googleapis.com/v1beta/models";
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(init.headers["x-goog-api-key"], key);
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     if (url === api + "?pageSize=1000")
       return Response.json({
         models: [
@@ -86,6 +86,34 @@ test("Gemini discovery, generation and thought exclusion", async (t) => {
   const models = await listModels("gemini", key);
   assert.deepEqual(models, ["gemini-2.5-flash-lite", "gemini-4-carbon"]);
   assert.equal(await run("gemini", models[0]), '{"bpm":85}');
+});
+
+test("provider redirects stop at the first hop for discovery and edits", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.redirect("https://example.com/" + key, 307),
+  );
+  for (const [vendor, model] of [
+    ["gemini", "gemini-2.5-flash"],
+    ["openai", "gpt-4o"],
+  ]) {
+    for (const request of [
+      () => listModels(vendor, key),
+      () => run(vendor, model),
+    ]) {
+      await assert.rejects(
+        request,
+        (e) =>
+          e.status === 502 &&
+          /redirect blocked/.test(e.message) &&
+          !e.message.includes(key),
+      );
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 4);
+  for (const {
+    arguments: [, options],
+  } of fetch.mock.calls)
+    assert.equal(options.redirect, "manual");
 });
 
 test("invalid providers and models never receive credentials", async (t) => {
