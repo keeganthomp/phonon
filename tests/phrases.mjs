@@ -333,14 +333,12 @@ test("repeated mouth percussion stays grouped when hits straddle analysis frames
         0.18 * edge * Math.exp(-u / 0.006)
       );
     });
-    const cue = sectionCue({
+    const { text: cue } = sectionCue({
       ...measure(samples, sr, 120),
       target: "Beatbox",
       durationMs: 2000,
       shape: true,
     });
-    assert.match(cue, /Lowest brightness at steps \[0,8\]/);
-    assert.match(cue, /Middle brightness at steps \[4,12\]/);
-    assert.match(cue, /Highest brightness at steps \[2,6,10,14\]/);
+    assert.match(cue, /attack order \[low,high,mid,high,low,high,mid,high\]/);
   }
 });

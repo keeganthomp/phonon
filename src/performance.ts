@@ -1,12 +1,13 @@
 import { chatAudioModel } from "./catalog.ts";
 import { shapeInstructions, shapedPart } from "./shape.ts";
-import { timingReference } from "./timing.ts";
+import { timingReference, type Cue } from "./timing.ts";
 import {
   adjustRules,
   applyPatch,
   arrange,
   drumMap,
   editRules,
+  patternRules,
   parseReply,
   transportCommands,
 } from "./patch.ts";
@@ -131,7 +132,7 @@ function spacing(events: number[][]) {
     return Math.round(ms) + "ms = " + equivalents.join(" or ");
 }
 
-export function sectionCue(take: Phrase, bpm?: number) {
+export function sectionCue(take: Phrase, bpm?: number): Cue {
   const starts = phraseStarts(take);
   if (take.shape) {
     // A breath can split a melody into sections. Keep the same time origin
@@ -143,12 +144,14 @@ export function sectionCue(take: Phrase, bpm?: number) {
       starts.length === 2 ? starts[1] : undefined,
     );
     if (starts.length === 1) return reference;
-    return [
-      reference,
-      `Breaks before [${starts.slice(1)}] ms. Keep the rests. If a spoken direction introduces music, use the requested sound and return {lead,bpm,bars,tracks} for the music only. Exclude ALL speech notes, move the musical entrance to step 0 and omit edit and transport.`,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    return {
+      text: [
+        reference.text,
+        `Breaks before [${starts.slice(1)}] ms. Keep the rests. If a spoken direction introduces music, use the requested sound and return {lead,bpm,bars,tracks} for the music only. Exclude ALL speech notes, move the musical entrance to step 0 and omit edit and transport.`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
   }
   const lines: string[] = [];
   function describe(from: number, to: number) {
@@ -182,10 +185,12 @@ export function sectionCue(take: Phrase, bpm?: number) {
     );
   } else describe(0, Infinity);
   if (lines.length)
-    return (
-      lines.join("\n") +
-      "\nUse the audio and accents to choose the pulse. The same spacing can have different subdivisions."
-    );
+    return {
+      text:
+        lines.join("\n") +
+        "\nUse the audio and accents to choose the pulse. The same spacing can have different subdivisions.",
+    };
+  return {};
 }
 
 export function takeInstructions(
@@ -210,7 +215,7 @@ export function takeInstructions(
       `The user is correcting previous, their last interpretation. Use previous.lead for unnamed notes or "that" unless the user specifies a track. Each previous track contains [start,pitch,length,velocity] in sixteenths. For a local correction on the same part, return a top-level adjust only, applied to previous. ${adjustRules} For another instrument or a new interpretation, rework the recording with the requested changes. Respect the current target and preserve everything else.`,
     auto &&
       !correcting &&
-      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${editRules}`,
+      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${score && !hasMusic(score) ? patternRules : editRules}`,
   ]
     .filter(Boolean)
     .join("\n");

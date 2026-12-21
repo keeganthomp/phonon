@@ -195,3 +195,27 @@ test("an abrupt return in a connected run keeps the two closing notes", () => {
     );
   }
 });
+
+test("identical scooped entrances after a breath agree within a take", () => {
+  for (const sr of rates) {
+    let phase = 0;
+    const note = Float32Array.from({ length: sr * 0.4 }, (_, i) => {
+      const t = i / sr - 0.1;
+      if (t < 0 || t >= 0.216) return 0;
+      const vibrato = 0.38 * Math.sin(tau * 5.3 * t) * Math.min(1, 14 * t);
+      const drift =
+        -0.28 - 0.97 * Math.exp(-24 * t) + vibrato - 0.115 * (t / 0.216) ** 3;
+      phase += (tau * 196 * 2 ** (drift / 12)) / sr;
+      return (
+        0.3 * Math.sin(phase) * Math.min(1, t / 0.022, (0.216 - t) / 0.046)
+      );
+    });
+    const samples = new Float32Array(2 * note.length);
+    samples.set(note);
+    samples.set(note, note.length);
+    assert.deepEqual(
+      measure(samples, sr, 40).tones.map((t) => t[1]),
+      [55, 55],
+    );
+  }
+});

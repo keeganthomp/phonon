@@ -23,6 +23,12 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
     minLag = Math.floor(rate / 930);
   const scores = new Float32Array(maxLag + 2);
   const length = Math.round(rate * 0.025);
+  // Adjacent sample sums give a lower bound on squared error.
+  // Six samples are under a millisecond at every analysis rate.
+  const width = 6,
+    margin = 0.1;
+  let coarse = false;
+  const groups = new Float64Array(length + maxLag + 1);
   const energyAt = new Float64Array(length + maxLag + 2);
   // The normalized correlation is 1 - squared distance / total energy.
   // If the first ~10 ms already exceed the error budget, the remaining
@@ -46,6 +52,17 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
   function similarity(start: number, lag: number, threshold = -2) {
     const energy = energyAt[length] + energyAt[length + lag] - energyAt[lag];
     if (!energy) return 0;
+    if (coarse && threshold > 0) {
+      let bound = 0;
+      // For each block, (sum d)² / width <= sum(d²). Reject only if
+      // even this bound misses the interpolation margin, with float slack.
+      const limit = energy * width * (1 - threshold + margin + 1e-6);
+      for (let i = width - 1; i < length; i += width) {
+        const d = groups[i] - groups[i + lag];
+        bound += d * d;
+        if (bound > limit) return -2;
+      }
+    }
     const cut = start + screen;
     const first = distance(start, cut, lag);
     if (first > energy * (1 - threshold)) return -2;
@@ -56,10 +73,20 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
     if (start < 0 || start + length + maxLag >= signal.length) return 0;
     // Each lag compares two same-length windows. A frame-local energy sum
     // lets us normalize every lag in constant time without a second dot product.
+    let sum = 0;
     for (let k = 0; k <= length + maxLag; k++) {
       const x = signal[start + k];
       energyAt[k + 1] = energyAt[k] + x * x;
+      sum += x;
+      if (k >= width) sum -= signal[start + k - width];
+      groups[k] = sum;
     }
+    // Skip the extra pass on percussive frames with little energy left
+    // after averaging. Their block sums are unlikely to rule out lags.
+    let power = 0;
+    for (let i = width - 1; i < length; i += width)
+      power += groups[i] * groups[i];
+    coarse = power > energyAt[length] * width * 0.3;
     let best = 0.69,
       period = 0;
     for (let l = minLag - 1; l <= maxLag + 1; l++) {
@@ -69,7 +96,7 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
       // twice that period lands on an integer. Compare interpolated
       // peak heights before choosing a period, not just at the end.
       const b = scores[l - 1];
-      if (b < scores[l - 2] || b <= scores[l] || b <= best - 0.1) continue;
+      if (b < scores[l - 2] || b <= scores[l] || b <= best - margin) continue;
       // Recover neighbors skipped by the error budget before interpolation.
       const a = scores[l - 2] < -1 ? similarity(start, l - 2) : scores[l - 2];
       const c = scores[l] < -1 ? similarity(start, l) : scores[l];
@@ -107,13 +134,16 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   let totalEnergy = 0,
     peak = 0;
   for (let i = 0; i < count; i++) {
-    let energy = 0,
-      edge = 0;
     const from = hop * i;
-    for (let j = from; j < from + hop; j++) {
-      const x = input[j];
+    let previous = input[from],
+      energy = previous * previous,
+      edge = 0;
+    for (let j = from + 1; j < from + hop; j++) {
+      const x = input[j],
+        d = x - previous;
       energy += x * x;
-      if (j > from) edge += (x - input[j - 1]) ** 2;
+      edge += d * d;
+      previous = x;
     }
     envelope[i] = Math.sqrt(energy / hop);
     edges[i] = Math.sqrt(edge / hop);
@@ -250,15 +280,20 @@ function pitched(
           ? ticks[0]
           : ticks[a],
       end = ticks[b - 1];
-    // Allow 30 ms for a scooped entrance. Inside a phrase, use both
-    // sides of each vowel so vibrato doesn't bias short notes.
-    const settled = !spans.length && b - a >= 12 ? a + 3 : a;
+    // After a breath, give a new scoop the same 30 ms to settle as
+    // the opening note. Keep both sides of connected notes with vibrato.
+    const previous = spans.at(-1);
+    const entrance =
+      !previous ||
+      (a === 0 &&
+        start - previous[2] >= 10 &&
+        Math.abs(pitches[a + 3] - pitches[a]) > 0.25);
+    const settled = entrance && b - a >= 12 ? a + 3 : a;
     const segment = pitches.subarray(settled, b).sort();
     // A brief pitch sweep without a stable center is not a separate tone.
     if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
       return;
     const note = Math.round(segment[segment.length >> 1]);
-    const previous = spans.at(-1);
     // Bridge brief losses of pitch lock, preserving deliberate rests.
     if (previous && previous[1] === note && start - previous[2] <= 5)
       previous[2] = end;

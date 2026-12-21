@@ -407,3 +407,20 @@ test("a quiet held pitch stays intact above steady hiss", () => {
     assert.ok(tones[0][3] >= 760);
   }
 });
+
+test("a soft first note opens Talk without waiting for room calibration", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    const { gate, push } = room(rate);
+    for (let i = 0; i < 40; i++) push(0, (t) => 0.008 * Math.sin(220 * t));
+    assert.ok(gate.active);
+    for (let i = 0; i < 30; i++) assert.equal(push(0), undefined);
+    assert.equal(push(0).length, Math.round(0.89 * rate));
+    for (const frequency of [50, 60]) {
+      const mains = room(rate);
+      for (let i = 0; i < 40; i++) {
+        mains.push(0, (t) => 0.008 * Math.sin(frequency * t));
+        assert.ok(!mains.gate.active);
+      }
+    }
+  }
+});

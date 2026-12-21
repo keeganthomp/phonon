@@ -9,9 +9,11 @@ import {
   partLanes,
   validTake,
   takeInstructions,
-  sectionCue,
+  sectionCue as cueFor,
 } from "../src/performance.ts";
 import { responseSchema } from "../server/schema.mjs";
+
+const sectionCue = (...args) => cueFor(...args).text;
 
 const take = {
   target: "Auto",
@@ -281,7 +283,7 @@ test("the model gets comparable rhythm and pitch measurements for uneven syllabl
   ]);
   assert.match(
     sectionCue({ ...take, tones: [], hits }),
-    /Middle brightness at steps .4,12/,
+    /attack order \[low,high,mid,high,low,high,mid,high\]/,
   );
   assert.match(
     sectionCue({ ...take, tones: [], hits }),
@@ -671,4 +673,28 @@ test("Auto uses the attack clock for brief kick tails and preserves an accented 
     tones.map(([ms, p]) => [ms, p, 0.43, 225]),
   ])
     assert.match(sectionCue({ ...phrase, tones: vocal }), /MIDI contour/);
+});
+
+test("a repeated syncopated melody keeps the performed bar despite small changes", () => {
+  for (const bars of [2, 4]) {
+    const tones = [],
+      grid = [];
+    for (let bar = 0; bar < bars; bar++) {
+      const starts =
+        bar % 2
+          ? [128, 479, 706, 1353, 1604, 1940]
+          : [120, 475, 700, 1365, 1600, 1950];
+      const notes = [bar % 2 ? 54 : 55, 55, 58, 60, 58, 55];
+      starts.forEach((at, i) => {
+        tones.push([2400 * bar + at, notes[i], 0.85, i % 3 === 2 ? 450 : 200]);
+        grid.push(16 * bar + [0, 2, 4, 8, 10, 12][i]);
+      });
+    }
+    const phrase = { ...take, tones, durationMs: 2400 * bars };
+    const { guide } = cueFor(phrase);
+    assert.equal(guide.bpm, 100);
+    assert.equal(guide.bars, bars);
+    assert.deepEqual(guide.grid, grid);
+    assert.equal(cueFor(phrase, 112).guide.bpm, 112);
+  }
 });

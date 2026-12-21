@@ -32,9 +32,14 @@ export class PhraseGate {
     // Use a lower threshold once singing starts. Bound the extra level
     // needed in louder rooms so the floor doesn't mask a quiet voice.
     const threshold = this.size
-      ? Math.max(0.0025, Math.min(1.8 * this.floor, 1.25 * this.floor + 0.004))
-      : Math.max(0.004, Math.min(3.2 * this.floor, 1.4 * this.floor + 0.006));
-    const heard = rms > threshold;
+      ? Math.min(1.8 * this.floor, 1.25 * this.floor + 0.004)
+      : Math.min(3.2 * this.floor, 1.4 * this.floor + 0.006);
+    // A soft pitched entrance can sit below the initial threshold.
+    // Check for repeating cycles before learning that note as room noise.
+    const heard =
+      rms > (this.size ? 0.0025 : 0.004) &&
+      (rms > threshold ||
+        (rms > 1.35 * this.floor && !diffuse(block, this.sr, true)));
     if (
       !this.automatic ||
       (!this.size && !heard) ||

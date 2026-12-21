@@ -404,6 +404,12 @@ impl Engine {
         let phase_step = bpm as f64 / (15. * sr as f64);
         let steps = self.loop_steps();
         let slew = 150. * dt;
+        // Only UI edits can change targets and sends, between render calls.
+        let needs_processing = self.gains != self.targets
+            || self
+                .effects
+                .iter()
+                .any(|fx| fx.delay > 0. || fx.reverb > 0. || fx.filter > 0.);
         let filters = self.effects.each_ref().map(|fx| fx.low_pass(sr));
         let times = Times::new(sr);
         let bands = Noise::bands(sr);
@@ -442,13 +448,19 @@ impl Engine {
                     self.active &= !(1_u64 << slot);
                 }
             }
+
+            if needs_processing {
+                for (k, level) in lanes.iter_mut().enumerate() {
+                    let delta = self.targets[k] - self.gains[k];
+                    if delta != 0. {
+                        self.gains[k] += delta.abs().min(slew).copysign(delta);
+                    }
+                    *level = self.effects[k].process(*level, &times, filters[k]);
+                }
+            }
             let mut mix = 0.;
             for (k, level) in lanes.iter().enumerate() {
-                let delta = self.targets[k] - self.gains[k];
-                if delta != 0. {
-                    self.gains[k] += delta.abs().min(slew).copysign(delta);
-                }
-                let value = self.effects[k].process(*level, &times, filters[k]) * self.gains[k];
+                let value = *level * self.gains[k];
                 self.peaks[k] = self.peaks[k].max(value.abs());
                 mix += value;
             }

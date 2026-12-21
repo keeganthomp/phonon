@@ -775,3 +775,144 @@ test("busy, zero grant, unknown quota and per-minute limits stay distinct withou
   assert.equal(state.upstream.length, 5);
   assert.equal(retryModel(provider), undefined);
 });
+
+const sung = {
+  ...take,
+  shape: true,
+  target: "Auto",
+  tones: [55, 57, 59, 55].map((pitch, i) => [
+    i * 250,
+    pitch,
+    i % 2 ? 0.5 : 1,
+    200,
+  ]),
+};
+
+for (const vendor of Object.keys(ids))
+  test(
+    vendor + " can adopt a rhythm and correct a sung pitch in one request",
+    async (t) => {
+      const answer = {
+        lead: 4,
+        synth: 1,
+        guide: [55, 57, 60, 55],
+        backing: { lane: 2, notes: [[0, 36, 6, 0.18]] },
+      };
+      const state = studio(t, JSON.stringify(answer));
+      const provider = await select(vendor);
+      const base = emptyScore();
+      const raw = await perform(base, sung, provider, clip);
+      const { score, lanes } = interpretReply(base, sung, raw);
+      assert.deepEqual(lanes, [4, 2]);
+      assert.equal(score.synth, 1);
+      assert.equal(score.bars, 1);
+      assert.equal(score.bpm, 120);
+      assert.deepEqual(
+        score.tracks[4],
+        answer.guide.map((pitch, i) => [i * 2, pitch, 1.6, i % 2 ? 0.45 : 0.9]),
+      );
+      assert.deepEqual(score.tracks[2], answer.backing.notes);
+      assert.equal(state.upstream.length, 2);
+      const body = JSON.parse(state.upstream[1].options.body);
+      const parts = body.input?.[0].content ?? body.contents[0].parts;
+      assert.match(parts.at(-1).text, /4 corrected MIDI pitches/);
+      if (vendor === "gemini") {
+        const schemas = body.generationConfig.responseJsonSchema.anyOf;
+        const guided = schemas.find((s) => s.properties.guide).properties;
+        assert.deepEqual(guided.lead.enum, [0, 1, 2, 4]);
+        assert.equal(guided.guide.maxItems, 4);
+        assert.ok(guided.backing);
+        assert.ok(!guided.tracks);
+        assert.ok(schemas.some((s) => s.properties.tracks));
+      }
+    },
+  );
+
+test("the model assigns each timbre once and keeps every offbeat and accent", async (t) => {
+  const state = studio(t, '{"lead":3,"guide":[6,4,3]}');
+  const provider = await select("gemini");
+  const beat = {
+    ...sung,
+    tones: [],
+    hits: [0.08, 0.58, 0.33, 0.57].map((brightness, i) => [
+      [0, 300, 500, 800][i],
+      brightness,
+      i % 2 ? 0.5 : 1,
+    ]),
+  };
+  const base = emptyScore();
+  base.bpm = 120;
+  base.bars = 1;
+  base.tracks[0] = [[0, 60, 1]];
+  const raw = await perform(base, beat, provider, clip);
+  const { score } = interpretReply(base, beat, raw);
+  assert.deepEqual(score.tracks[3], [
+    [0, 6, 1, 0.9],
+    [2.4, 3, 1, 0.45],
+    [4, 4, 1, 0.9],
+    [6.4, 3, 1, 0.45],
+  ]);
+  assert.equal(score.tracks[0], base.tracks[0]);
+  const body = JSON.parse(state.upstream.at(-1).options.body);
+  const schema = body.generationConfig.responseJsonSchema.anyOf[0].properties;
+  assert.equal(schema.guide.maxItems, 3);
+  assert.deepEqual(schema.lead.enum, [3]);
+  assert.ok(!schema.backing);
+});
+
+test("ambiguous or incomplete guide replies fail without adding notes or a second call", async (t) => {
+  const valid = { lead: 0, guide: [55, 57, 60, 55] };
+  const state = studio(t);
+  const provider = await select("gemini");
+  const base = emptyScore();
+  for (const change of [
+    { guide: [55, 57] },
+    { lead: 3 },
+    { tracks: { 0: [[0, 55, 2]] } },
+    { backing: { lane: 0, notes: [[0, 55, 2]] } },
+    { transport: "undo" },
+  ]) {
+    state.reject = [
+      Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [{ text: JSON.stringify({ ...valid, ...change }) }],
+            },
+          },
+        ],
+      }),
+    ];
+    await assert.rejects(
+      perform(base, sung, provider, clip),
+      /lost the rhythm/,
+    );
+  }
+  assert.equal(state.upstream.length, 6);
+  assert.deepEqual(base, emptyScore());
+});
+
+test("a pinned lane has no guide backing and corrections or breaks use a full score", async (t) => {
+  const state = studio(t, "{}");
+  const provider = await select("gemini");
+  const send = async (phrase, options) => {
+    await perform(emptyScore(), phrase, provider, clip, options);
+    return JSON.parse(
+      state.upstream.at(-1).options.body,
+    ).generationConfig.responseJsonSchema.anyOf.find((s) => s.properties.guide)
+      ?.properties;
+  };
+  const pinned = await send({ ...sung, target: "Bass" });
+  assert.deepEqual(pinned.lead.enum, [2]);
+  assert.ok(!pinned.backing);
+  assert.equal(
+    await send(sung, { correction: "Make the last note longer" }),
+    undefined,
+  );
+  const tones = sung.tones.map(([at, ...note], i) => [
+    i === 0 ? 0 : at + 230,
+    ...note,
+  ]);
+  assert.equal(await send({ ...sung, tones }), undefined);
+});

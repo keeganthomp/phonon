@@ -1,7 +1,6 @@
 import { flashLite, helium, chatAudioModel } from "../src/catalog.ts";
-import { sectionCue } from "../src/performance.ts";
+import { recordingContext, expandGuide } from "./guide.mjs";
 import { parseReply } from "../src/patch.ts";
-import { hasMusic } from "../src/score.ts";
 import { responseSchema } from "./schema.mjs";
 
 // Never accept an endpoint from a caller. Credentials belong to one provider.
@@ -283,18 +282,9 @@ export async function complete(
   checkProvider(provider, key);
   if (!isTextModel(provider, model))
     fail(400, "Choose a supported text model.");
-  // Empty project defaults used to bias the first recording toward 96 BPM
-  // and eight bars. Leave those decisions to the selected audio model.
-  const cue =
-    input?.take &&
-    sectionCue(
-      input.take,
-      input.score && hasMusic(input.score) ? input.score.bpm : undefined,
-    );
-  const context =
-    input?.take && input.score && !hasMusic(input.score)
-      ? { ...input, score: { ...input.score, bpm: undefined, bars: undefined } }
-      : input;
+  const { context, cue, guide } = input?.take
+    ? recordingContext(input)
+    : { context: input };
   const text = typeof context === "string" ? context : JSON.stringify(context);
   let parts;
   if (provider === "openai" && model === chatAudioModel) {
@@ -367,7 +357,7 @@ export async function complete(
         contents: [{ role: "user", parts: inputParts }],
         generationConfig: {
           responseMimeType: "application/json",
-          responseJsonSchema: responseSchema(input),
+          responseJsonSchema: responseSchema(input, guide),
           maxOutputTokens: maxTokens,
           thinkingConfig: thinkingConfig(model),
         },
@@ -385,10 +375,18 @@ export async function complete(
     )
       parts = candidate.content.parts.filter((p) => !p?.thought);
   }
+  let reply;
   try {
     const raw = parts?.map((p) => p?.text).join("");
-    return JSON.stringify(parseReply(raw));
+    reply = parseReply(raw);
   } catch {
     fail(502, "No complete score edit returned. Try a simpler request.");
   }
+  const result = expandGuide(reply, guide);
+  if (!result)
+    fail(
+      502,
+      "The model lost the rhythm. Retry the take or try a shorter phrase.",
+    );
+  return JSON.stringify(result);
 }

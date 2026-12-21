@@ -28,12 +28,14 @@ const indexed = (values: string[], start = 0) =>
   values.map((name, i) => `${i + start} ${name}`).join(", ");
 export const drumMap = indexed(kit, 1);
 export const adjustRules = `For precise edits use only {"adjust":{"lane":0,"notes":[3],"transpose":-1}} (third note down a semitone). Select notes by 1-based time order (ties in listed order) OR match every occurrence of a pitch/drum ID. Set pitch to a new ID, shift by signed steps, multiply velocity by gain. Pitched only: transpose by semitones instead of pitch, stretch multiplies length. Example {"adjust":{"lane":3,"match":2,"shift":0.1,"gain":0.8}}.`;
-export const editRules = `Change only requested fields. bpm 40–220, levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
-Keys style: 0 piano, 1 synth keys, 2 bells. Track 4 synth: ${indexed(synthNames)}. "That" means focus unless named. To change sound keep all notes: "make that a pluck" on Synth → {"synth":1}, on Keys → {"move":[0,4],"synth":1}. move:[from,to] transfers between pitched tracks only to an empty destination, combinable only with synth or style. Keep unrelated layers. Clear only by explicit removal ([]) or move.
-${adjustRules}
+export const patternRules = `Change only requested fields. bpm 40–220, levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
+Keys style: 0 piano, 1 synth keys, 2 bells. Track 4 synth: ${indexed(synthNames)}.
 New patterns: replace only changed tracks with [start,pitch,length,velocity] in sixteenth steps (16 per bar). First loop sets bars 1–8. Keep later parts locked unless asked. 0≤start<bars*16, length 0.1–128, optional velocity >0 to 1. Preserve fractional starts and accents. Integer MIDI 21–108 or drums: ${drumMap}. Allow chords, no duplicate pitch at same start.
-For loops write shortest pattern once and repeat by step count 16, 32 or 64. Max 128 events per lane after tiling. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}.
-Start dry. Only for explicit follow-up effects on existing parts use a separate edit e.g. {"effects":{"0":{"reverb":0.18}}}. delay, reverb and filter (low-pass) 0–1, zero bypasses.`;
+For loops write shortest pattern once and repeat by step count 16, 32 or 64. Max 128 events per lane after tiling. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}. Start dry.`;
+export const editRules = `${patternRules}
+"That" means focus unless named. To change sound keep all notes: "make that a pluck" on Synth → {"synth":1}, on Keys → {"move":[0,4],"synth":1}. move:[from,to] transfers between pitched tracks only to an empty destination, combinable only with synth or style. Keep unrelated layers. Clear only by explicit removal ([]) or move.
+${adjustRules}
+Only for explicit follow-up effects on existing parts use a separate edit e.g. {"effects":{"0":{"reverb":0.18}}}. delay, reverb and filter (low-pass) 0–1, zero bypasses.`;
 
 export const instructions = `Return one compact JSON object. No extra parts or decoration. Use {} if unclear. For playback return {"transport":"play"} with ${transportCommands.join(", ")}. For a musical change return the edit itself.
 ${editRules}`;

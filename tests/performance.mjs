@@ -437,7 +437,7 @@ test("timing evidence after a spoken direction gives the model the actual pulse 
       ...notes.map((at, i) => [at, 55, 1, i === 2 ? 493 : 230]),
     ],
   };
-  const cue = sectionCue(mixed);
+  const { text: cue } = sectionCue(mixed);
   assert.match(cue, /2025ms: 6 tones.*100 BPM at grid 8/);
   assert.match(cue, /50 BPM at grid 16/);
   assert.equal(
@@ -450,7 +450,7 @@ test("timing evidence after a spoken direction gives the model the actual pulse 
         [382, 1, 1],
         [540, 1, 1],
       ],
-    }),
+    }).text,
     undefined,
   );
   const raw = JSON.stringify({

@@ -29,6 +29,19 @@ function pairedPulse(times: number[]) {
   return 60000 / period;
 }
 
+// Corresponding attacks can establish the period even when different
+// syllables rush or drag. Require at least five attacks per pass to
+// avoid treating two halves of a simple eighth-note bar as a loop.
+function repeatSpan(times: number[]) {
+  for (const passes of [4, 2]) {
+    const width = times.length / passes;
+    if (width < 5 || !Number.isInteger(width)) continue;
+    const gaps = times.slice(width).map((t, i) => t - times[i]);
+    const span = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+    if (gaps.every((gap) => Math.abs(gap - span) <= 85)) return span;
+  }
+}
+
 // Weight the onset grid and the gaps between attacks. The latter help
 // distinguish a steady beat from a sequence of coincidental subdivisions.
 function pulse(
@@ -58,6 +71,7 @@ function pulse(
     if (Math.round(rate) >= floor)
       return { bpm: Math.round(rate), loose: true };
   }
+  const repeat = repeatSpan(times);
   for (let candidate = floor; candidate <= ceiling; candidate++) {
     const unit = 15000 / candidate;
     let cost = 0.07 * times.length * Math.abs(Math.log2(candidate / 110));
@@ -67,6 +81,12 @@ function pulse(
       cost += 0.7 * miss(at) + 0.3 * miss(at - previous);
       if (Math.round(at) === Math.round(previous)) cost += 0.4;
       previous = at;
+    }
+    if (repeat) {
+      // Prefer whole-bar repeats without overruling a clear onset grid.
+      const bars = repeat / (16 * unit);
+      cost +=
+        times.length * Math.min(0.14, 0.4 * Math.abs(bars - Math.round(bars)));
     }
     if (cost < best) {
       best = cost;
@@ -85,7 +105,11 @@ function pulse(
     cross += t * slot(t, bpm);
     energy += t * t;
   }
-  const fit = Math.round((15000 * cross) / energy);
+  const bars = repeat ? (repeat * bpm) / 240000 : 0;
+  const fit =
+    repeat && Math.abs(bars - Math.round(bars)) < 0.06
+      ? Math.round((240000 * Math.round(bars)) / repeat)
+      : Math.round((15000 * cross) / energy);
   if (
     fit >= floor &&
     fit <= ceiling &&
@@ -155,12 +179,21 @@ function percussiveTails(tones: number[][], hits: number[][]) {
   return strength(hits) > 1.5 * strength(tones);
 }
 
+export type Guide = {
+  bpm: number;
+  bars: number;
+  grid: number[];
+  lengths?: number[];
+  bands?: number[];
+};
+export type Cue = { text?: string; guide?: Guide };
+
 export function timingReference(
   tones: number[][],
   hits: number[][],
   tempo?: number,
   possibleEntrance?: number,
-) {
+): Cue {
   const anchors = pitchedAnchors(tones);
   const sustained = anchors.reduce((sum, t) => sum + t[3], 0);
   const tails =
@@ -171,20 +204,20 @@ export function timingReference(
       anchors.length >= 2 &&
       (anchors.length >= hits.length || sustained >= 100 * hits.length));
   const events = pitched ? anchors : hits;
-  if (!events.length || (events.length < 2 && !tempo)) return;
+  if (!events.length || (events.length < 2 && !tempo)) return {};
   const times = events.map(([t]) => t - events[0][0]);
   const tail = pitched ? anchors.at(-1)![3] : 0;
   const clock = pulse(times, tail, tempo, pitched ? undefined : hits);
   const melody = pitched
-    ? `If melodic, preserve the performed register and the entire MIDI contour [${anchors.map((t) => t[1])}]. Check short outliers against the audio. Consonants also make hits. Sing or hum → one pitched lead.`
+    ? `If melodic, preserve the performed register and the entire MIDI contour [${anchors.map((t) => t[1])}]. Check short outliers against the audio. In a repeated hook compare each pass and correct isolated pitch slips by ear. Consonants also make hits. Sing or hum → one pitched lead.`
     : "";
-  if (!clock) return melody || undefined;
+  if (!clock) return { text: melody || undefined };
   const { bpm, loose } = clock;
 
   const steps = (ms: number) => (ms * bpm) / 15000;
   const grid = gridPositions(times, bpm, loose, tempo !== undefined);
   const last = grid.at(-1)!;
-  if (last >= 128) return melody || undefined;
+  if (last >= 128) return { text: melody || undefined };
   const bars = phraseBars(last, steps(tail));
   const feel = grid.some((t) => !Number.isInteger(t))
     ? "Keep the fractional steps for swing, triplets and uneven phrasing. Preserve elapsed time."
@@ -193,61 +226,68 @@ export function timingReference(
     ? "Use this tempo."
     : `For these positions return "bpm":${bpm}. If the recording suggests another beat, multiply ALL positions and lengths by your BPM / ${bpm}. Keep the original spacing across breaths.`;
   const reference = `${tempo ? "Project" : "Possible"} pulse ${bpm} BPM, ${bars} bar${bars === 1 ? "" : "s"}. Sixteenth positions [${grid}] from ${events[0][0]} ms. Last attack +${times.at(-1)} ms. ${feel} ${timing}`;
+  // A model can explicitly adopt this exact timeline. Don't offer it for
+  // sparse evidence or after rounding two different attacks to the same step.
+  const guide: Guide | undefined =
+    grid.length >= 4 && grid.every((at, i) => !i || at > grid[i - 1])
+      ? { bpm, bars, grid }
+      : undefined;
   if (pitched) {
-    const lengths = anchors.map((t) => Math.round(steps(t[3]) * 10) / 10);
-    const guide = `${melody} ${reference} Measured lengths [${lengths}].${loose ? " Loose timing. Infer the rhythm from the recording and keep the full span." : ""}`;
+    const lengths = anchors.map((t) =>
+      Math.max(0.1, Math.min(128, Math.round(steps(t[3]) * 10) / 10)),
+    );
+    if (guide) guide.lengths = lengths;
+    const text = `${melody} ${reference} Measured lengths [${lengths}].${loose ? " Loose timing. Infer the rhythm from the recording and keep the full span." : ""}`;
     // A spoken direction can precede the hook. Offer a second origin on
     // the same clock only across a clear pause. A breath is not a command.
-    if (possibleEntrance === undefined) return guide;
+    if (possibleEntrance === undefined) return { text, guide };
     const start = anchors.findIndex(([ms]) => ms >= possibleEntrance);
-    if (start < 2 || anchors.length - start < 4) return guide;
+    if (start < 2 || anchors.length - start < 4) return { text, guide };
     const prev = anchors[start - 1];
     if (
       possibleEntrance - prev[0] - prev[3] < 400 ||
       possibleEntrance - anchors[0][0] >
         anchors.at(-1)![0] + anchors.at(-1)![3] - possibleEntrance
     )
-      return guide;
+      return { text, guide };
     const pitches = anchors.slice(start).map((t) => t[1]);
     const positions = grid
       .slice(start)
       .map((step) => Math.round((step - grid[start]) * 100) / 100);
-    return [
-      "Listen to the opening first. Are there spoken instructions before " +
-        possibleEntrance +
-        " ms? Decide by ear.",
-      `Music throughout, including sung lyrics: ${guide}`,
-      `Spoken request then music: apply the requested sound to ONLY the following ${pitches.length} notes. MIDI [${pitches}], positions [${positions}], lengths [${lengths.slice(start)}] in sixteenths at ${bpm} BPM. Do not play the spoken words.`,
-    ].join("\n");
+    return {
+      text: [
+        "Listen to the opening first. Are there spoken instructions before " +
+          possibleEntrance +
+          " ms? Decide by ear.",
+        `Music throughout, including sung lyrics: ${text}`,
+        `Spoken request then music: apply the requested sound to ONLY the following ${pitches.length} notes. MIDI [${pitches}], positions [${positions}], lengths [${lengths.slice(start)}] in sixteenths at ${bpm} BPM. Do not play the spoken words.`,
+      ].join("\n"),
+    };
   }
   const brightness = hits.map((h) => Math.round(h[1] * 100));
   // Expose clearly separated timbres without assigning drum sounds locally.
-  const bands: number[][] = [];
+  const bands: number[] = [];
+  let band = -1;
   // Brightness spans a wider range at higher device sample rates.
   const gap = Math.max(5, Math.round(Math.max(...brightness) / 10));
   let previous = -Infinity;
   for (const i of brightness
     .map((_, i) => i)
     .sort((a, b) => brightness[a] - brightness[b])) {
-    if (brightness[i] - previous >= gap) bands.push([]);
-    bands.at(-1)!.push(grid[i]);
+    if (brightness[i] - previous >= gap) band++;
+    bands[i] = band;
     previous = brightness[i];
   }
+  if (guide && band === 2) guide.bands = bands;
   const groups =
-    bands.length === 3
-      ? " Three distinct timbres. Keep them distinct. " +
-        bands
-          .map(
-            (group, i) =>
-              ["Lowest", "Middle", "Highest"][i] +
-              " brightness at steps [" +
-              group.sort((a, b) => a - b) +
-              "].",
-          )
-          .join(" ")
-      : "";
+    band === 2
+      ? ` Three distinct timbres in attack order [${bands.map((i) => ["low", "mid", "high"][i])}]. For mouth drums, match each low thump to kick 1, mid pop to snare 2 and high tick to closed hat 3 unless the audio clearly indicates another sound. Keep repeats consistent.`
+      : " If beatboxing, match timbre and brightness across the phrase. Low, weighty → kick 1. Mid, noisy → snare 2. High, thin → hat 3.";
   const ambiguity = tails
     ? " Short, weaker pitches follow these attacks. Listen for repeated sung notes versus resonant percussion."
     : "";
-  return `${hits.length} attacks, ${tones.length} measurable tones.${ambiguity} ${reference} Attack brightness ×100 in order [${brightness}].${groups} If beatboxing, match timbre and brightness across the phrase. Low, weighty → kick 1. Mid, noisy → snare 2. High, thin → hat 3. Brief tones beneath thumps can be kicks.`;
+  return {
+    guide,
+    text: `${hits.length} attacks, ${tones.length} measurable tones.${ambiguity} ${reference} Attack brightness ×100 in order [${brightness}].${groups} Brief tones beneath thumps can be kicks.`,
+  };
 }

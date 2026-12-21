@@ -172,18 +172,43 @@ function loopSchema(target) {
   );
 }
 
-function closeSchema(take) {
-  const { target, hits, tones } = take;
-  const auto = target === "Auto";
-  // Gemini expands bounded arrays into one grammar per position. For long
-  // takes, describe the count and let interpretReply enforce it as usual.
-  const labels = (count, items) => ({
+// Gemini expands bounded arrays into one grammar per position. For long
+// takes, describe the count and check it when applying the reply.
+function labels(count, items) {
+  return {
     type: "array",
     items,
     ...(count <= 32
       ? { minItems: count, maxItems: count }
       : { description: `Exactly ${count} labels in measurement order.` }),
-  });
+  };
+}
+
+function guideSchema({ leads, lengths, backing, count }) {
+  return object(
+    {
+      lead: choice(leads),
+      ...(leads.includes(4) && { synth }),
+      guide: labels(count, lengths ? midi : drum),
+      ...(backing && {
+        backing: object(
+          {
+            lane: choice(Object.values(destinations)),
+            notes: lane(anyPitch),
+          },
+          "lane",
+          "notes",
+        ),
+      }),
+    },
+    "lead",
+    "guide",
+  );
+}
+
+function closeSchema(take) {
+  const { target, hits, tones } = take;
+  const auto = target === "Auto";
   const starts = phraseStarts(take);
   const music =
     starts.length > 1
@@ -226,7 +251,8 @@ function closeSchema(take) {
   return object(music, "timing", ...(starts.length > 1 ? ["startMs"] : []));
 }
 
-export function responseSchema({ score, take, previous, correction }) {
+export function responseSchema(input, guide) {
+  const { score, take, previous, correction } = input;
   if (!take)
     return { anyOf: [...changes(score), transport(transportCommands)] };
   const { target } = take;
@@ -235,6 +261,7 @@ export function responseSchema({ score, take, previous, correction }) {
     take.shape ? loopSchema(target) : closeSchema(take),
     object({}),
   ];
+  if (guide) anyOf.unshift(guideSchema(guide));
   if (previous) {
     const lanes = previous.tracks.flatMap((t, i) => (t.length ? [i] : []));
     if (
