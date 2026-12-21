@@ -1,3 +1,5 @@
+import glint from "../examples/glint.json" with { type: "json" };
+import { modelName } from "./catalog.ts";
 import { readMidi, maxMidiBytes } from "./midi.ts";
 import {
   createModels,
@@ -23,7 +25,7 @@ import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
 
-type Snapshot = { score: Score; project?: string };
+type Snapshot = { score: Score; project?: { name: string; draft: string } };
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
 
 export function createStudio() {
@@ -46,6 +48,9 @@ export function createStudio() {
     [undo, U] = sig<Snapshot[]>([]),
     [redo, R] = sig<Snapshot[]>([]),
     [busy, wait] = sig(""),
+    [pendingEdit, setPendingEdit] = sig<AbortController>(),
+    [toolLane, setToolLane] = sig<number>(),
+    [example, setExample] = sig<Score>(),
     [pendingPrompt, setPendingPrompt] = sig(""),
     [audioIntent, setAudioIntent] = sig<AudioIntent>(),
     [loop, setLoop] = sig(true);
@@ -73,7 +78,8 @@ export function createStudio() {
     clearTimeout(timer);
     timer = window.setTimeout(() => say(""), 3700);
   };
-  function open(dialog: string, prompt = "") {
+  function open(dialog: string, prompt = "", lane?: number) {
+    setToolLane(lane);
     setPendingPrompt(prompt);
     setAudioIntent(undefined);
     setPopup(dialog);
@@ -108,12 +114,25 @@ export function createStudio() {
     clearTimeout(writeTimer);
     writeTimer = window.setTimeout(persist, 120);
   };
+  const snapshot = (project: boolean): Snapshot => ({
+    score: p(),
+    project: project ? { name: title(), draft: q() } : undefined,
+  });
+  const inExample = () =>
+    p() === example() &&
+    title() === glint.name &&
+    undo().at(-1)?.project !== undefined;
   function persist() {
     if (!writeTimer) return;
     clearTimeout(writeTimer);
     writeTimer = 0;
     try {
-      localStorage.phonon = JSON.stringify({ score: p(), name: title() });
+      // Previewing the example leaves the original project on disk until an edit.
+      const original = inExample() ? undo().at(-1) : undefined;
+      localStorage.phonon = JSON.stringify({
+        score: original?.score ?? p(),
+        name: original?.project?.name ?? title(),
+      });
     } catch {
       message("Local storage unavailable. Export a project to save.");
     }
@@ -125,6 +144,7 @@ export function createStudio() {
       before.levels[i] !== after.levels[i]
     );
   }
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   // Remember only an unambiguous part. Undo restores its previous context.
   const recent = new WeakMap<Score, number>();
   const focus = (score: Score) => recent.get(score);
@@ -155,10 +175,7 @@ export function createStudio() {
           if (last !== undefined && score.tracks[last].length)
             recent.set(score, last);
         }
-        U([
-          ...undo().slice(-49),
-          { score: before, project: action === "load" ? title() : undefined },
-        ]);
+        U([...undo().slice(-49), snapshot(action === "load")]);
         R([]);
       }
       set(score);
@@ -181,6 +198,7 @@ export function createStudio() {
       score.tracks.forEach((_, i) => {
         if (laneChanged(before, score, i) || before.bpm !== score.bpm) {
           changed[i] = at;
+          if (reducedMotion?.matches) return;
           for (const animation of lanes[i].getAnimations())
             if (animation.id === "edit") animation.cancel();
           lanes[i].animate(
@@ -203,11 +221,11 @@ export function createStudio() {
     const { score, project } = from.at(-1)!;
     batch(() => {
       (back ? U : R)(from.slice(0, -1));
-      (back ? R : U)([
-        ...to,
-        { score: p(), project: project === undefined ? undefined : title() },
-      ]);
-      if (project !== undefined) rename(project);
+      (back ? R : U)([...to, snapshot(!!project)]);
+      if (project) {
+        rename(project.name);
+        write(project.draft);
+      }
       apply(score, "history");
     });
   }
@@ -277,8 +295,11 @@ export function createStudio() {
     open("");
     if (!preset) write("");
     const before = p();
+    const controller = new AbortController();
+    const { signal } = controller;
+    setPendingEdit(controller);
     try {
-      wait(chosen.model + " · Editing…");
+      wait(modelName(chosen.model) + " · Editing…");
       // Unlock Web Audio in the initiating gesture while the model works.
       const audio = prepare().then(
         () => true,
@@ -286,23 +307,43 @@ export function createStudio() {
       );
       const next = await agent(before, s, chosen, {
         focus: focus(before),
+        signal,
         onRetry: wait,
       });
+      signal.throwIfAborted();
       if (before !== p() || chosen !== provider())
         throw Error("Project changed. Try again.");
-      if ("transport" in next) return await transport(next.transport);
+      if ("transport" in next) {
+        setPendingEdit(undefined);
+        return await transport(next.transport);
+      }
       const audition = auditionEdit(before, next, playing(), pos());
       const ready = audition && (await audio);
+      signal.throwIfAborted();
       capture.edit(() => apply(next, ready ? "audition" : "edit"));
+      const changed = names.flatMap((_, i) =>
+        laneChanged(before, p(), i) ? [trackName(p(), i)] : [],
+      );
+      const summary = [
+        changed.length > 2 ? changed.length + " tracks" : changed.join(" + "),
+        before.bpm !== next.bpm ? next.bpm + " BPM" : "",
+        before.bars !== next.bars
+          ? next.bars + (next.bars === 1 ? " bar" : " bars")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       message(
         audition && !ready
           ? "Music ready. Tap Play to listen."
-          : chosen.model + " · " + s,
+          : summary || "Updated",
       );
     } catch (e) {
-      if (!preset || !q()) write(s);
-      error(e);
+      if (!q() && (!preset || !signal.aborted)) write(s);
+      if (signal.aborted) message("Edit canceled");
+      else error(e);
     } finally {
+      setPendingEdit(undefined);
       wait("");
     }
   }
@@ -379,7 +420,28 @@ export function createStudio() {
     batch(() => {
       apply(score, "load");
       rename(name);
+      write("");
     });
+  }
+  async function playExample() {
+    if (sessionLocked() || hasMusic(p()) || capture.review() || redo().length)
+      return;
+    wait("Opening…");
+    try {
+      await prepare();
+      batch(() => {
+        const score = readScore(glint.score);
+        play(true);
+        started = true;
+        loadSession(score, glint.name);
+        setExample(p());
+        message("Tap a track name to edit it");
+      });
+    } catch (e) {
+      error(e);
+    } finally {
+      wait("");
+    }
   }
   type ImportMode = Target | "project" | "midi";
   let mode: ImportMode = "project";
@@ -394,7 +456,17 @@ export function createStudio() {
       requestAudio("Capture");
       return;
     }
-    wait(audio && chosen ? chosen.model + " · Interpreting…" : "Opening…");
+    let interrupted = document.hidden;
+    const interrupt = () => {
+      interrupted = true;
+    };
+    if (audio)
+      document.addEventListener("visibilitychange", interrupt, { once: true });
+    wait(
+      audio && chosen
+        ? modelName(chosen.model) + " · Interpreting…"
+        : "Opening…",
+    );
     open("");
     try {
       if (mode === "midi") {
@@ -426,6 +498,8 @@ export function createStudio() {
           1,
           44100,
         ).decodeAudioData(await f.arrayBuffer());
+        if (interrupted || document.hidden || audioModel() !== chosen)
+          throw Error("Import canceled. Open the audio again to send it.");
         await capture.music(
           buffer.getChannelData(0).slice(0, buffer.sampleRate * 52),
           buffer.sampleRate,
@@ -435,6 +509,7 @@ export function createStudio() {
     } catch (e) {
       error(e);
     } finally {
+      document.removeEventListener("visibilitychange", interrupt);
       file.value = "";
       wait("");
     }
@@ -456,12 +531,14 @@ export function createStudio() {
     peaks = new Float32Array(names.length),
     changed = new Float64Array(names.length);
   onMount(() => {
-    const { music, head, art, input } = refs;
+    const { music, head, art } = refs;
     window.addEventListener("pagehide", persist);
     let width = music.clientWidth;
     const resize = new ResizeObserver(() => (width = music.clientWidth));
     resize.observe(music);
-    let lastLevel = 0;
+    let lastLevel = 0,
+      lastX = -1;
+    const lastMeters = new Float32Array(names.length);
     const history = new Float32Array(17);
     const dispose = sculpture(art, {
       score: p,
@@ -480,18 +557,26 @@ export function createStudio() {
             (strip.children[i] as HTMLElement).style.transform =
               "scaleY(" + (0.09 + history[i] * 0.91) + ")";
         }
+        if (!width) return;
         const elapsed = playing()
           ? Math.max(0, Math.min(35, now - sampled))
           : 0;
         const end = steps(p());
         const step = Math.min(end, pos() + (elapsed * p().bpm) / 15000);
-        head.style.transform =
-          "translate3d(" + (width * step) / end + "px,0,0)";
-        for (let i = 0; i < names.length; i++)
+        const x = (width * step) / end;
+        if (x !== lastX) {
+          head.style.transform = "translate3d(" + x + "px,0,0)";
+          lastX = x;
+        }
+        for (let i = 0; i < names.length; i++) {
+          if (levels[i] === lastMeters[i]) continue;
           meters[i].style.transform = "scaleX(" + levels[i] + ")";
+          lastMeters[i] = levels[i];
+        }
       },
     });
     onCleanup(() => {
+      pendingEdit()?.abort();
       window.removeEventListener("pagehide", persist);
       persist();
       dispose();
@@ -514,10 +599,16 @@ export function createStudio() {
       }
       if (e.key === "Escape") {
         if (popup()) open("");
+        else if (pendingEdit()) pendingEdit()!.abort();
         else if (rec() || capture.opening() || capture.working())
           capture.cancel();
       }
       if ((e.target as HTMLElement).tagName === "INPUT" || popup()) return;
+      if (
+        e.code === "Space" &&
+        (e.target as HTMLElement).matches("button:focus-visible")
+      )
+        return;
       if (e.repeat && e.code === "Space") {
         e.preventDefault();
         return;
@@ -530,9 +621,9 @@ export function createStudio() {
         e.preventDefault();
         travel(!e.shiftKey);
       }
-      if (e.key === "/") {
+      if (e.key === "/" && !rec()) {
         e.preventDefault();
-        input.focus();
+        refs.input.focus();
       }
     };
   });
@@ -606,6 +697,11 @@ export function createStudio() {
     capture,
     audioIntent,
     pendingPrompt,
+    pendingEdit,
+    playExample,
+    inExample,
+    redoExample: () => !!example() && redo().at(-1)?.score === example(),
+    toolLane,
     requestAudio,
     talk,
     selectModel,

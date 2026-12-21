@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { reference, compare } from "../src/model-check.ts";
+import { reference, compare, swungHum } from "../src/model-check.ts";
 import { emptyScore } from "../src/score.ts";
 import { renderLoop, frameCount } from "../src/render.ts";
-import { interpretReply, validTake } from "../src/performance.ts";
+import { sectionCue, interpretReply, validTake } from "../src/performance.ts";
 import { validAudio } from "../src/wave.ts";
 
 const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
@@ -92,4 +92,39 @@ test("model check counts misplaced, missing and doubled notes independently", ()
   const d = reference(3);
   d.bpm = 60;
   assert.ok(compare(3, d, 3).matches < 8);
+});
+
+test("the synthetic swung hum keeps its repeated pitch, accents, and offbeats in the Talk guide", async (t) => {
+  const source = reference(4);
+  const notes = source.tracks[4];
+  const self = (globalThis.self ??= {});
+  await import("../src/transcribe.worker.ts");
+  let clip;
+  self.postMessage = (result) => (clip = result);
+  t.after(() => {
+    delete self.postMessage;
+  });
+  for (const sr of [16000, 44100, 48000]) {
+    const samples = swungHum(sr);
+    self.onmessage({ data: { samples, sr, bpm: 40, mode: "Auto" } });
+    const { take, audio } = clip;
+    take.shape = true;
+    assert.ok(validAudio(audio, 2000) && validTake(take));
+    assert.deepEqual(
+      take.tones.map((t) => t[1]),
+      notes.map((n) => n[1]),
+    );
+    const { guide } = sectionCue(take);
+    assert.equal(guide.bpm, 120);
+    assert.equal(guide.bars, 1);
+    assert.equal(guide.grid.length, 8);
+    notes.forEach(([at], i) => {
+      assert.ok(Math.abs(guide.grid[i] - at) * 125 < 20);
+      if (i % 2) assert.ok(take.tones[i][2] < take.tones[i - 1][2]);
+    });
+  }
+  assert.equal(compare(4, source, 4).matches, 8);
+  const straight = reference(4);
+  straight.tracks[4].forEach((n, i) => (n[0] = i * 2));
+  assert.equal(compare(4, straight, 4).matches, 4);
 });

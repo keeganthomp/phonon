@@ -1,6 +1,6 @@
 import { writeMidi } from "./midi.ts";
 import { Tools } from "./Tools";
-import { For, Show } from "solid-js";
+import { For, Show, onMount, onCleanup } from "solid-js";
 import { I } from "./Icon";
 import { Review } from "./Review";
 import { ModelCheck } from "./ModelCheck";
@@ -39,13 +39,19 @@ export function Dialogs(props: { studio: Studio }) {
       when={popup() === "Model"}
       fallback={
         <Show when={popup()}>
-          <div
+          <dialog
             class="overlay"
+            aria-label={popup()}
+            ref={(panel) => {
+              onMount(() => panel.showModal());
+              onCleanup(() => panel.close());
+            }}
+            oncancel={() => open("")}
             onclick={(e) => {
               if (e.target === e.currentTarget) open("");
             }}
           >
-            <aside role="dialog" aria-label={popup()} aria-modal="true">
+            <aside>
               <h2>
                 {popup()}
                 <button aria-label="Close" onclick={() => open("")}>
@@ -238,7 +244,7 @@ export function Dialogs(props: { studio: Studio }) {
                 </For>
               </Show>
             </aside>
-          </div>
+          </dialog>
         </Show>
       }
     >

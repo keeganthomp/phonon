@@ -166,6 +166,7 @@ function guideSchema({ leads, lengths, backing, count }) {
       lead: choice(leads),
       ...(leads.includes(4) && { synth }),
       guide: labels(count, lengths ? midi : drum),
+      ...(lengths && { gate: range(0.25, 1) }),
       ...(backing && {
         backing: object(
           {

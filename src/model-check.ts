@@ -1,15 +1,62 @@
 import { emptyScore, noteName, trackName, type Score } from "./score.ts";
 
-export type CheckLane = 0 | 3;
+export const checks = [
+  { lane: 4, label: "Test swung hum" },
+  { lane: 0, label: "Test melody" },
+  { lane: 3, label: "Test drums" },
+] as const;
+export type CheckLane = (typeof checks)[number]["lane"];
 export function reference(lane: CheckLane) {
   const p = emptyScore();
   p.bpm = 120;
   p.bars = 1;
-  p.tracks[lane] =
-    lane === 0
-      ? [60, 64, 67, 62].map((pitch, i) => [4 * i, pitch, 2])
-      : [1, 3, 2, 3, 1, 1, 2, 3].map((pitch, i) => [2 * i, pitch, 1]);
+  if (lane === 4)
+    p.tracks[lane] = [57, 57, 60, 62, 64, 62, 60, 57].map((pitch, i) => [
+      4 * Math.floor(i / 2) + (i % 2 ? 8 / 3 : 0),
+      pitch,
+      i % 2 ? 4 / 3 : 8 / 3,
+      i % 2 ? 0.66 : 1,
+    ]);
+  else if (lane === 0)
+    p.tracks[lane] = [60, 64, 67, 62].map((pitch, i) => [4 * i, pitch, 2]);
+  else
+    p.tracks[lane] = [1, 3, 2, 3, 1, 1, 2, 3].map((pitch, i) => [
+      2 * i,
+      pitch,
+      1,
+    ]);
   return p;
+}
+
+// Continuous phase, natural pitch drift, soft syllable boundaries and
+// accented downbeats. Generate exactly the same input for every provider.
+export function swungHum(sr: number) {
+  const source = reference(4);
+  const notes = source.tracks[4];
+  const step = 15 / source.bpm;
+  const phaseStep = (2 * Math.PI * 440) / sr;
+  const samples = new Float32Array(16 * step * sr);
+  let phase = 0;
+  for (const [i, [at, pitch, length, accent = 1]] of notes.entries()) {
+    const first = Math.round(at * step * sr);
+    const end = Math.round((at + length) * step * sr);
+    const slide = (notes[i - 1]?.[1] ?? pitch) - pitch;
+    for (let j = first; j < end; j++) {
+      const t = (j - first) / sr;
+      const vibrato = 0.32 * Math.sin((2 * Math.PI * 5.4 * j) / sr);
+      const midi = pitch + vibrato + slide * Math.max(0, 1 - t / 0.036);
+      phase += phaseStep * 2 ** ((midi - 69) / 12);
+      const envelope = Math.min(1, t / 0.038, (end - j) / sr / 0.03);
+      samples[j] =
+        0.32 *
+        accent *
+        envelope *
+        (Math.sin(phase) +
+          0.35 * Math.sin(2 * phase) +
+          0.13 * Math.sin(3 * phase));
+    }
+  }
+  return samples;
 }
 
 function describe(p: Score, lane: number) {
@@ -22,7 +69,7 @@ function describe(p: Score, lane: number) {
 export function compare(lane: CheckLane, result: Score, lead: number) {
   const source = reference(lane);
   const expected = source.tracks[lane];
-  // Reference attacks are at least 250 ms apart. Match windows never overlap.
+  // Reference attacks are at least 166 ms apart. Match windows never overlap.
   const matches = expected.filter(([step, id]) =>
     result.tracks[lead].some(
       ([at, note]) =>

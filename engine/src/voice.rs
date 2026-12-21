@@ -18,6 +18,7 @@ pub(super) struct Noise {
     shells: [f32; 2],
 }
 
+#[derive(Default, Clone, Copy)]
 pub(super) struct Bands {
     body: f32,
     wires: f32,
@@ -224,6 +225,8 @@ impl Voice {
         Some(sample * self.envelope(t))
     }
 
+    // Keep phase and frame local in the WASM voice loop at full polyphony.
+    #[inline(always)]
     fn pitched(&self, t: f32, noise: &Bands) -> f32 {
         let p = self.phase;
         let partial = |n| sine(p.wrapping_mul(n));

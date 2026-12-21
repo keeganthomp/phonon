@@ -27,12 +27,15 @@ export function recordingContext(input) {
   const rule = guide.bands
     ? 'For three repeating mouth sounds, assign one drum ID per timbre in [low,mid,high] order. Return {"lead":3,"guide":[1,2,3]} for kick, snare, closed hat. Change IDs to match the audio. This uses the exact rhythm and accents above. Use full tracks for a different rhythm or other sounds.'
     : `If this rhythm fits by ear, prefer {lead,guide}. Set guide to exactly ${count} ${labels} in order to use these positions, lengths, accents and tempo. Set synth for track 4. Never repeat the lead. For changed timing or count use {lead,bpm,bars,tracks}.`;
+  const articulation = guide.lengths
+    ? " If consonants cut a connected melody short, add gate:0.9 for a minimum fraction (0.25–1) of each adjacent slot. Omit for detached notes or rests."
+    : "";
   const extra = backing
     ? " With guide, write optional backing as backing:{lane,notes} on one different track."
     : "";
   return {
     context,
-    cue: text + "\n" + rule + extra,
+    cue: text + "\n" + rule + articulation + extra,
     guide: { ...guide, leads, backing, count },
   };
 }
@@ -41,13 +44,15 @@ export function recordingContext(input) {
 // All scores still go through the same validation, accent and mix logic.
 export function expandGuide(reply, guide) {
   if (!Object.hasOwn(reply, "guide")) return reply;
-  const { guide: labels, lead, backing, ...rest } = reply;
+  const { guide: labels, lead, backing, gate, ...rest } = reply;
   if (
     !guide ||
     !Array.isArray(labels) ||
     labels.length !== guide.count ||
     !labels.every(Number.isInteger) ||
     !guide.leads.includes(lead) ||
+    (gate !== undefined &&
+      (!guide.lengths || !Number.isFinite(gate) || gate < 0.25 || gate > 1)) ||
     Object.keys(rest).some((key) => key !== "synth")
   )
     return;
@@ -64,10 +69,16 @@ export function expandGuide(reply, guide) {
       return;
     tracks[backing.lane] = backing.notes;
   }
-  tracks[lead] = guide.grid.map((at, i) => [
-    at,
-    labels[guide.bands?.[i] ?? i],
-    guide.lengths?.[i] ?? 1,
-  ]);
+  const { grid, lengths, bpm } = guide;
+  // Only bridge short gaps between adjacent syllables. Preserve held notes,
+  // the end of the phrase and rests longer than a quarter second.
+  tracks[lead] = grid.map((at, i) => {
+    let length = lengths?.[i] ?? 1;
+    if (gate && i + 1 < grid.length) {
+      const slot = grid[i + 1] - at;
+      if (slot - length <= bpm / 60) length = Math.max(length, slot * gate);
+    }
+    return [at, labels[guide.bands?.[i] ?? i], length];
+  });
   return { ...rest, bpm: guide.bpm, bars: guide.bars, lead, tracks };
 }

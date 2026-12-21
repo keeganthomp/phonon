@@ -6,7 +6,7 @@ mod voice;
 use effects::{Effects, Knobs, Times, DRY};
 
 use std::f32::consts::TAU;
-use voice::{Noise, Voice};
+use voice::{Bands, Noise, Voice};
 
 // A Q0.32 cycle uses 12 bits for the table and 20 for interpolation.
 // Precompute each slope per phase unit so every partial needs just
@@ -47,6 +47,10 @@ impl Event {
         velocity: 0.,
     };
 
+    fn same_attack(&self, note: Self) -> bool {
+        self.start == note.start && self.pitch == note.pitch && self.velocity == note.velocity
+    }
+
     fn time(&self) -> f64 {
         if self.pitch == 0. {
             f64::INFINITY
@@ -59,10 +63,13 @@ impl Event {
 const PADS: usize = 1;
 const DRUMS: usize = 3;
 const LANES: usize = 5;
-type Grid = [[Event; 128]; LANES];
+const QUANTUM: usize = 128;
+type Lane = [Event; 128];
+type Grid = [Lane; LANES];
 
 pub struct Engine {
     grid: Grid,
+    sounded: Grid,
     voices: [Voice; 64],
     active: u64,
     next: usize,
@@ -93,6 +100,7 @@ impl Engine {
     pub const fn new() -> Self {
         Self {
             grid: [[Event::EMPTY; 128]; LANES],
+            sounded: [[Event::EMPTY; 128]; LANES],
             voices: [Voice::EMPTY; 64],
             active: 0,
             next: 0,
@@ -126,6 +134,7 @@ impl Engine {
 
     fn seek(&mut self, pos: f64) {
         self.active = 0;
+        self.sounded.fill([Event::EMPTY; 128]);
         for effects in &mut self.effects {
             effects.clear();
         }
@@ -166,20 +175,64 @@ impl Engine {
         self.configure(index, level, knobs, replaced);
     }
 
-    fn configure(&mut self, index: usize, level: f32, knobs: Knobs, replaced: bool) {
-        if replaced {
-            if self.mix_ready {
-                self.edited |= 1 << index;
+    // Shared inserts cannot subtract a deleted sound. Match every attack
+    // that has fed the rack, including tails across wraps. The grid is sorted
+    // by start, but simultaneous notes can move or repeat within their chord.
+    fn retain_rack(&mut self, lane: usize) -> bool {
+        let notes = &self.grid[lane];
+        let mut kept = [Event::EMPTY; 128];
+        let mut start = 0;
+        for attack in self.sounded[lane].iter().filter(|e| e.pitch != 0.) {
+            while start < notes.len() && notes[start].time() < attack.time() {
+                start += 1;
             }
-            self.effects[index].clear();
+            let Some(i) = (start..notes.len())
+                .take_while(|&i| notes[i].start == attack.start)
+                .find(|&i| kept[i].pitch == 0. && notes[i].same_attack(*attack))
+            else {
+                self.sounded[lane].fill(Event::EMPTY);
+                return false;
+            };
+            kept[i] = notes[i];
+        }
+        self.sounded[lane] = kept;
+        true
+    }
+
+    // Switching a rack on mid-note also feeds it attacks that began dry.
+    fn start_rack(&mut self, lane: usize) {
+        let sounded = &mut self.sounded[lane];
+        sounded.fill(Event::EMPTY);
+        let mut mask = self.active;
+        while mask != 0 {
+            let voice = &self.voices[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            if voice.lane() != lane {
+                continue;
+            }
+            if let Some(i) = (0..sounded.len())
+                .find(|&i| sounded[i].pitch == 0. && self.grid[lane][i].same_attack(voice.note))
+            {
+                sounded[i] = voice.note;
+            }
+        }
+    }
+
+    fn configure(&mut self, index: usize, level: f32, knobs: Knobs, replaced: bool) {
+        let mut smooth = self.mix_ready;
+        if replaced && self.mix_ready {
+            self.edited |= 1 << index;
+            if self.effects[index].active() && !self.retain_rack(index) {
+                self.effects[index].clear();
+                smooth = false;
+            }
         }
         self.targets[index] = level;
         let wet = if level == 0. { DRY } else { knobs };
-        let ramp = if !self.mix_ready || replaced {
-            0
-        } else {
-            (0.006 / self.dt) as u32
-        };
+        let ramp = if smooth { (0.006 / self.dt) as u32 } else { 0 };
+        if wet != DRY && !self.effects[index].active() {
+            self.start_rack(index);
+        }
         self.effects[index].set(wet, ramp);
     }
 
@@ -187,6 +240,7 @@ impl Engine {
     // Keep unchanged voices and resize live gates without a second attack.
     fn reconcile(&mut self, lane: usize, cursor: usize) {
         let mut kept = [false; 128];
+        let steps = self.loop_steps();
         let mut mask = self.active;
         while mask != 0 {
             let voice = &mut self.voices[mask.trailing_zeros() as usize];
@@ -194,18 +248,22 @@ impl Engine {
             if voice.lane() != lane {
                 continue;
             }
-            if let Some(i) = self.grid[lane].iter().position(|e| {
-                e.start == voice.note.start
-                    && e.pitch == voice.note.pitch
-                    && e.velocity == voice.note.velocity
-            }) {
+            if let Some(i) = self.grid[lane]
+                .iter()
+                .position(|e| e.same_attack(voice.note))
+            {
                 let note = self.grid[lane][i];
+                if self.effects[lane].active() {
+                    self.sounded[lane][i] = note;
+                }
                 if voice.note == note {
                     kept[i] |= voice.held(self.dt);
                     continue;
                 }
-                let left = note.time() + note.len as f64 - self.clock;
-                if lane != DRUMS && i < cursor && left > 0. && voice.held(self.dt) {
+                // A live attack ahead of the cursor belongs to the previous loop.
+                let elapsed = self.clock - note.time() + if i >= cursor { steps } else { 0. };
+                let left = note.len as f64 - elapsed;
+                if lane != DRUMS && left > 0. && voice.held(self.dt) {
                     voice.note = note;
                     voice.hold(self.dt, left as f32 * self.step_seconds);
                     kept[i] = true;
@@ -232,7 +290,7 @@ impl Engine {
             // of a sample. A new attack here would replay the release.
             let left = (note.time() + note.len as f64 - self.clock) as f32 * self.step_seconds;
             if left >= self.dt {
-                let slot = self.trigger(lane, note);
+                let slot = self.trigger(lane, i);
                 self.voices[slot].hold(self.dt, left);
             }
         }
@@ -246,14 +304,18 @@ impl Engine {
                     next = next.min(event.time());
                     break;
                 }
-                self.trigger(lane, event);
+                self.trigger(lane, *cursor);
                 *cursor += 1;
             }
         }
         next
     }
 
-    fn trigger(&mut self, lane: usize, event: Event) -> usize {
+    fn trigger(&mut self, lane: usize, index: usize) -> usize {
+        let event = self.grid[lane][index];
+        if self.effects[lane].active() {
+            self.sounded[lane][index] = event;
+        }
         let mut incoming = Voice::new(
             lane,
             event,
@@ -294,6 +356,79 @@ impl Engine {
         slot
     }
 
+    // Scan active slots once per span between attacks. Retain slot order
+    // for bit-identical sums and use the same noise sample in every voice.
+    fn mix_voices(&mut self, levels: &mut [[f32; QUANTUM]; LANES], start: usize, noise: &[Bands]) {
+        let mut mask = self.active;
+        while mask != 0 {
+            let slot = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let mut voice = self.voices[slot];
+            let channel = &mut levels[voice.lane()][start..];
+            for (level, n) in channel.iter_mut().zip(noise) {
+                if let Some(sample) = voice.tick(self.dt, n) {
+                    *level += sample;
+                } else {
+                    self.active &= !(1_u64 << slot);
+                    break;
+                }
+            }
+            self.voices[slot] = voice;
+        }
+    }
+
+    // Process one lane at a time so dry lanes can bypass the rack even
+    // when a neighboring instrument is fading or running effects.
+    fn mix_lanes(
+        &mut self,
+        levels: &[[f32; QUANTUM]; LANES],
+        clocks: &[f64],
+        offset: usize,
+        times: &Times,
+    ) {
+        let slew = 150. * self.dt;
+        let out = &mut self.out[offset..offset + clocks.len()];
+        out.fill(0.);
+        for (k, channel) in levels.iter().enumerate() {
+            let mut gain = self.gains[k];
+            let target = self.targets[k];
+            let effects = &mut self.effects[k];
+            let process = effects.active() || target != gain;
+            if !process && gain == 0. {
+                continue;
+            }
+            let mut peak = self.peaks[k];
+            for ((x, &sample), &at) in out.iter_mut().zip(channel).zip(clocks) {
+                let value = if process {
+                    let delta = target - gain;
+                    if delta != 0. {
+                        gain += delta.abs().min(slew).copysign(delta);
+                    }
+                    effects.process(sample, times, at)
+                } else {
+                    sample
+                } * gain;
+                if value.abs() > peak {
+                    peak = value.abs();
+                }
+                *x += value;
+            }
+            self.gains[k] = gain;
+            self.peaks[k] = peak;
+        }
+        for x in out {
+            let mix = *x;
+            // A smooth knee keeps stacked accents inside the export range.
+            let level = mix / (1. + 0.42 * mix.abs());
+            let over = level.abs() - 0.8;
+            *x = if over > 0. {
+                (0.8 + over / (1. + 5. * over)).copysign(level)
+            } else {
+                level
+            };
+        }
+    }
+
     pub fn render(&mut self, n: usize, sr: f32, bpm: f32, style: u32) {
         self.peaks = [0.; LANES];
         if !self.mix_ready {
@@ -316,10 +451,6 @@ impl Engine {
         }
         let phase_step = bpm as f64 / (15. * sr as f64);
         let steps = self.loop_steps();
-        let slew = 150. * dt;
-        // Only UI edits can change targets and sends, between render calls.
-        let needs_processing =
-            self.gains != self.targets || self.effects.iter().any(Effects::active);
         let times = Times::new(sr);
         let bands = Noise::bands(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
@@ -334,60 +465,37 @@ impl Engine {
             self.reconcile(lane, cursors[lane]);
         }
         let mut next = self.clock;
-        for i in 0..n {
-            let at = self.clock;
-            self.clock += phase_step;
-            if next < self.clock {
-                next = self.trigger_before(self.clock.min(steps), &mut cursors);
-            }
-            // Snap only sub-sample accumulation error at the bar line.
-            if self.clock >= steps - 1e-8 {
-                self.clock -= steps;
-                self.seek_step = 0.;
-                if self.clock.abs() < 1e-8 {
-                    self.clock = 0.;
-                }
-                cursors.fill(0);
-                next = self.trigger_before(self.clock, &mut cursors);
-            }
-            let noise = self.noise.tick(bands);
-            let mut lanes = [0f32; LANES];
-            // Iterate active slots in mix order. Silence costs no voice scans.
-            let mut mask = self.active;
-            while mask != 0 {
-                let slot = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let v = &mut self.voices[slot];
-                if let Some(sample) = v.tick(dt, &noise) {
-                    lanes[v.lane()] += sample;
-                } else {
-                    self.active &= !(1_u64 << slot);
-                }
-            }
-
-            if needs_processing {
-                for (k, level) in lanes.iter_mut().enumerate() {
-                    let delta = self.targets[k] - self.gains[k];
-                    if delta != 0. {
-                        self.gains[k] += delta.abs().min(slew).copysign(delta);
+        let mut noise = [Bands::default(); QUANTUM];
+        let mut clocks = [0.; QUANTUM];
+        for offset in (0..n).step_by(QUANTUM) {
+            let len = (n - offset).min(QUANTUM);
+            let mut levels = [[0.; QUANTUM]; LANES];
+            let mut start = 0;
+            for i in 0..len {
+                clocks[i] = self.clock;
+                self.clock += phase_step;
+                let wrap = self.clock >= steps - 1e-8;
+                if next < self.clock || wrap {
+                    // Finish the previous span before an attack can steal a voice.
+                    if i > start {
+                        self.mix_voices(&mut levels, start, &noise[start..i]);
                     }
-                    *level = self.effects[k].process(*level, &times, at);
+                    start = i;
+                    next = self.trigger_before(self.clock.min(steps), &mut cursors);
+                    if wrap {
+                        self.clock -= steps;
+                        self.seek_step = 0.;
+                        if self.clock.abs() < 1e-8 {
+                            self.clock = 0.;
+                        }
+                        cursors.fill(0);
+                        next = self.trigger_before(self.clock, &mut cursors);
+                    }
                 }
+                noise[i] = self.noise.tick(bands);
             }
-            let mut mix = 0.;
-            for (k, level) in lanes.iter().enumerate() {
-                let value = *level * self.gains[k];
-                self.peaks[k] = self.peaks[k].max(value.abs());
-                mix += value;
-            }
-            // A smooth knee keeps stacked accents inside the export range.
-            let level = mix / (1. + 0.42 * mix.abs());
-            let over = level.abs() - 0.8;
-            self.out[i] = if over > 0. {
-                (0.8 + over / (1. + 5. * over)).copysign(level)
-            } else {
-                level
-            };
+            self.mix_voices(&mut levels, start, &noise[start..len]);
+            self.mix_lanes(&levels, &clocks[..len], offset, &times);
         }
     }
 }

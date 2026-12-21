@@ -9,7 +9,12 @@ export function roomNoise(block: Float32Array, sr: number, fullCycle = false) {
   // For a quiet entrance, a smooth edge alone is insufficient. Require
   // the waveform to swing away before correlating again.
   let separated = !fullCycle;
-  for (let lag = stride; lag <= block.length / 2; lag += stride) {
+  // A soft bass entrance near E2 needs a little over 12 ms for one
+  // cycle. Leave at least 3/8 of a 20 ms packet to test the match.
+  const end = fullCycle
+    ? Math.min(sr / 80, block.length * 0.625)
+    : block.length / 2;
+  for (let lag = stride; lag <= end; lag += stride) {
     let energy = 0,
       error = 0;
     for (let i = lag; i < block.length; i += stride) {

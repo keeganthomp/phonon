@@ -1,6 +1,12 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { sample } from "./audio";
-import { compare, reference, type CheckLane } from "./model-check.ts";
+import {
+  checks,
+  compare,
+  reference,
+  swungHum,
+  type CheckLane,
+} from "./model-check.ts";
 import type { Provider } from "./models.ts";
 import type { Studio } from "./studio";
 
@@ -22,7 +28,8 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
     let result: Result | string;
     try {
       const rate = 16000;
-      const samples = await sample(reference(lane), rate);
+      const samples =
+        lane === 4 ? swungHum(rate) : await sample(reference(lane), rate);
       const { score, lead, elapsed } = await props.studio.capture.check(
         samples,
         rate,
@@ -42,11 +49,11 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
     <>
       <p class="route">{props.provider.model}</p>
       <p>
-        Each test uses Talk’s Auto mode with a two-second loop at 120 BPM. Your
-        mic stays off and your project stays private. API charges may apply.
+        Test Talk with a two-second synthetic loop at 120 BPM. Each test sends
+        one clip and a blank project. Your mic stays off. API charges may apply.
       </p>
-      <For each={[0, 3] as const}>
-        {(lane) => {
+      <For each={checks}>
+        {({ lane, label }) => {
           const result = () => results()[lane];
           return (
             <>
@@ -55,7 +62,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                 disabled={pending() !== undefined}
                 onclick={() => run(lane)}
               >
-                {lane === 0 ? "Test melody" : "Test drums"}
+                {label}
                 <small>
                   {pending() === lane
                     ? notice()
@@ -65,7 +72,9 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                       ? "Retest"
                       : lane === 0
                         ? "4 notes"
-                        : "8 hits"}
+                        : lane === 4
+                          ? "8 notes"
+                          : "8 hits"}
                 </small>
               </button>
               <div role="status">

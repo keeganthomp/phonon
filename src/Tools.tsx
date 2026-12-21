@@ -11,7 +11,9 @@ export function Tools({ studio }: { studio: Studio }) {
   const { p, focus, open, write, q, refs } = studio;
   const score = p();
   const parts = score.tracks.flatMap((notes, i) => (notes.length ? [i] : []));
-  const [lane, select] = createSignal(focus(score) ?? parts[0]);
+  const [lane, select] = createSignal(
+    studio.toolLane() ?? focus(score) ?? parts[0],
+  );
   const [tab, choose] = createSignal<(typeof tabs)[number]>("MIDI");
   const choices = (): Suggestion[] => {
     const i = lane(),
@@ -80,7 +82,10 @@ export function Tools({ studio }: { studio: Studio }) {
             "Harmonize",
             `Add a harmony a perfect fifth above ${name} on the same track`,
           ],
-          ["Fit to scale", `Snap ${name} to A minor`],
+          [
+            "Fit to scale",
+            `Infer the key from this loop and fit ${name} to its scale, preserving the melody`,
+          ],
         );
     }
     return items;

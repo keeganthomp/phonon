@@ -21,14 +21,22 @@ const hooks = registerHooks({
              return {sr: 16000, close() { push = undefined; }};
            }
            export function update() {}
-           export function init() {}
+           export async function init() {}
            export function micLevel() { return 0; }`
         : id === "./art"
           ? "export function sculpture() { return () => {}; }"
           : id === "./transcribe.worker?worker&inline"
-            ? `export default class {
-              postMessage({samples, mode}) {
-                this.onmessage({data: {
+            ? `export let readCount=0, latest;
+            let wait;
+            export function holdNext(promise) { wait=promise; }
+            export default class {
+              constructor(){ latest=this; }
+              async postMessage({samples, mode}) {
+                readCount++;
+                const pause=wait;
+                wait=undefined;
+                if (pause) await pause;
+                this.onmessage?.({data: {
                   audio: String(samples[0]),
                   take: {target: mode, durationMs: 900, hits: [], tones: []}
                 }});
@@ -47,6 +55,7 @@ const hooks = registerHooks({
 const { createCapture } = await import("../src/capture.ts");
 const { createStudio } = await import("../src/studio.ts");
 const mic = await import("./audio");
+const worker = await import("./transcribe.worker?worker&inline");
 hooks.deregister();
 globalThis.window = globalThis.document = new EventTarget();
 
@@ -62,7 +71,7 @@ const melody = {
 };
 
 function studio(t, initial = emptyScore()) {
-  const provider = { model: flashLite, vendor: "gemini", models: [] };
+  let provider = { model: flashLite, vendor: "gemini", models: [] };
   const [score, set] = createSignal(initial);
   const undo = [],
     calls = [];
@@ -70,7 +79,7 @@ function studio(t, initial = emptyScore()) {
     recording = 0;
   t.mock.method(globalThis, "fetch", async (_, { body }) => {
     calls.push(JSON.parse(body));
-    return Response.json({ raw: JSON.stringify(reply) });
+    return Response.json({ raw: JSON.stringify(await reply) });
   });
   const capture = createRoot((dispose) => {
     t.after(dispose);
@@ -78,6 +87,7 @@ function studio(t, initial = emptyScore()) {
       provider: () => provider,
       score,
       focus: () => undefined,
+      async prepare() {},
       message() {},
       async transport(action) {
         if (action === "undo") set(undo.pop());
@@ -92,6 +102,12 @@ function studio(t, initial = emptyScore()) {
     capture,
     calls,
     score,
+    respond(result) {
+      reply = result;
+    },
+    changeProvider() {
+      provider = { ...provider };
+    },
     edit(patch) {
       capture.edit(() => set(reuseLanes(score(), applyPatch(score(), patch))));
     },
@@ -212,13 +228,13 @@ test("retrying a performance cannot issue an unrelated command", async (t) => {
   }
 });
 
-test("spoken undo lands before the next instrument even when recording overlaps", async (t) => {
+function browserStudio(t) {
   globalThis.ResizeObserver = class {
     observe() {}
     disconnect() {}
   };
   window.setTimeout = () => 0;
-  const s = createRoot((dispose) => {
+  return createRoot((dispose) => {
     t.after(dispose);
     const app = createStudio();
     app.refs.music = { clientWidth: 640 };
@@ -226,6 +242,10 @@ test("spoken undo lands before the next instrument even when recording overlaps"
       app.lanes.push({ animate() {}, getAnimations: () => [] });
     return app;
   });
+}
+
+test("spoken undo lands before the next instrument even when recording overlaps", async (t) => {
+  const s = browserStudio(t);
   const first = Promise.withResolvers();
   const calls = [];
   t.mock.method(globalThis, "fetch", async (_, { body }) => {
@@ -240,9 +260,6 @@ test("spoken undo lands before the next instrument even when recording overlaps"
   );
   const c = s.capture;
   await c.begin("Talk");
-  const sing = () => {
-    for (let i = 0; i < 10; i++) mic.push(new Float32Array(320).fill(0.2), 0.2);
-  };
   sing();
   c.sendPhrase();
   await new Promise(setImmediate);
@@ -263,4 +280,197 @@ test("spoken undo lands before the next instrument even when recording overlaps"
   assert.deepEqual(calls[1].score, emptyScore());
   assert.deepEqual(s.p().tracks[0], melody.tracks[0]);
   assert.equal(mic.push, undefined);
+});
+
+const tick = () => new Promise(setImmediate);
+function sing(blocks = 10) {
+  for (let i = 0; i < blocks; i++)
+    mic.push(new Float32Array(320).fill(0.2), 0.2);
+}
+
+async function overlap(t, blocks, hold) {
+  const app = studio(t);
+  const c = app.capture;
+  const first = Promise.withResolvers();
+  app.respond(first.promise);
+  await c.begin("Talk");
+  sing();
+  c.sendPhrase();
+  await tick();
+  const count = worker.readCount;
+  worker.holdNext(hold);
+  c.setTarget("Synth");
+  sing(blocks);
+  c.finish();
+  await tick();
+  assert.ok(c.queued());
+  assert.equal(mic.push, undefined);
+  assert.equal(app.calls.length, 1);
+  return { ...app, first, reads: () => worker.readCount - count };
+}
+
+test("Talk measures a finished follow-up during inference, then sends against the committed score", async (t) => {
+  const { first, calls, score, capture, respond, reads } = await overlap(t, 40);
+  assert.equal(reads(), 1);
+  respond({ bars: 1, bpm: 120, lead: 4, tracks: { 4: [[0, 69, 3]] } });
+  first.resolve(melody);
+  await tick();
+  assert.equal(reads(), 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].take.target, "Synth");
+  assert.deepEqual(calls[1].score.tracks[0], melody.tracks[0]);
+  assert.deepEqual(score().tracks[4], [[0, 69, 3, 0.82]]);
+  assert.ok(!capture.queued() && !capture.working());
+});
+
+test("a long queued phrase waits for the previous tempo before measurement", async (t) => {
+  const { first, calls, respond, reads } = await overlap(t, 450);
+  assert.equal(reads(), 0);
+  respond({ bars: 1, bpm: 120, lead: 4, tracks: { 4: [[0, 69, 3]] } });
+  first.resolve(melody);
+  await tick();
+  assert.equal(reads(), 1);
+  assert.equal(calls[1].score.bpm, 120);
+});
+
+for (const reason of ["cancel", "provider change", "failed take"])
+  test("unsent audio is dropped on " + reason + " after Stop", async (t) => {
+    const { first, calls, score, capture, changeProvider } = await overlap(t);
+    if (reason === "cancel") capture.cancel();
+    if (reason === "provider change") changeProvider();
+    first.resolve(reason === "failed take" ? {} : melody);
+    await tick();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(score(), emptyScore());
+    assert.ok(!capture.queued() && !capture.working());
+    if (reason === "failed take") assert.ok(capture.review()?.skipped);
+  });
+
+test("aborting during queued analysis keeps a new Talk session isolated", async (t) => {
+  const hold = Promise.withResolvers();
+  const { capture, first, calls, respond, score } = await overlap(
+    t,
+    20,
+    hold.promise,
+  );
+  first.resolve(melody);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.ok(capture.working());
+  capture.cancel();
+  await capture.begin("Talk");
+  hold.resolve();
+  await tick();
+  assert.ok(capture.automatic() && !capture.working());
+  assert.equal(calls.length, 1);
+  respond({ transport: "pause" });
+  sing();
+  capture.finish();
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].take.target, "Auto");
+  assert.deepEqual(score().tracks[0], melody.tracks[0]);
+});
+
+test("a failed idle analyzer gets replaced before the first phrase", async (t) => {
+  const { capture, respond, calls } = studio(t);
+  respond(melody);
+  await capture.begin("Talk");
+  const idle = worker.latest;
+  idle.onerror();
+  sing();
+  capture.finish();
+  await tick();
+  assert.notEqual(worker.latest, idle);
+  assert.equal(calls.length, 1);
+  assert.ok(!capture.working());
+});
+
+test("the example plays without a provider and keeps the empty project intact", async (t) => {
+  const app = browserStudio(t);
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw Error("unexpected network");
+  });
+  app.rename("My song");
+  app.write("add some drums");
+  const before = app.p();
+  await app.playExample();
+  assert.ok(app.inExample() && app.playing());
+  assert.ok(app.p().tracks.every((notes) => notes.length));
+  assert.equal(app.p().bars, 4);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(app.q(), "");
+  app.write("shorten the bass");
+  app.travel(true);
+  assert.equal(app.p(), before);
+  assert.equal(app.title(), "My song");
+  assert.equal(app.q(), "add some drums");
+  assert.ok(!app.inExample() && !app.playing());
+  app.travel(false);
+  assert.equal(app.q(), "shorten the bass");
+  assert.ok(app.inExample());
+  await app.playExample();
+  assert.equal(app.undo().length, 1);
+});
+
+test("cancel discards a late model edit and restores the prompt, then accepts a new edit", async (t) => {
+  const app = browserStudio(t);
+  app.selectModel({ model: flashLite, vendor: "gemini", models: [] });
+  const late = Promise.withResolvers();
+  let signal;
+  t.mock.method(globalThis, "fetch", (_, options) => {
+    signal = options.signal;
+    return late.promise.then(() =>
+      Response.json({ raw: JSON.stringify(melody) }),
+    );
+  });
+  const before = app.p();
+  app.write("a quiet melody");
+  const pending = app.send();
+  app.pendingEdit().abort();
+  assert.ok(signal.aborted);
+  late.resolve();
+  await pending;
+  assert.equal(app.q(), "a quiet melody");
+  assert.equal(app.p(), before);
+  assert.equal(app.undo().length, 0);
+  assert.ok(!app.locked());
+  assert.equal(app.toast(), "Edit canceled");
+  await app.send();
+  assert.deepEqual(app.p().tracks[0], melody.tracks[0]);
+  assert.ok(!app.pendingEdit());
+  assert.equal(app.q(), "");
+});
+
+test("an audio import interrupted during decode never reaches the provider", async (t) => {
+  const app = browserStudio(t);
+  app.selectModel({ model: flashLite, vendor: "gemini", models: [] });
+  app.refs.file = {
+    click() {},
+    files: [{ arrayBuffer: async () => new ArrayBuffer(16) }],
+  };
+  app.pick("Auto");
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw Error("unexpected network");
+  });
+  const decoding = Promise.withResolvers();
+  globalThis.OfflineAudioContext = class {
+    decodeAudioData() {
+      return decoding.promise;
+    }
+  };
+  t.after(() => {
+    delete globalThis.OfflineAudioContext;
+  });
+  const loading = app.load();
+  await tick();
+  document.dispatchEvent(new Event("visibilitychange"));
+  decoding.resolve({
+    sampleRate: 16000,
+    getChannelData: () => new Float32Array(16000),
+  });
+  await loading;
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.match(app.toast(), /Import canceled/);
+  assert.ok(!app.locked());
 });

@@ -27,9 +27,11 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
   // Six samples are under a millisecond at every analysis rate.
   const width = 6,
     margin = 0.1;
-  let coarse = false;
+  let coarse = false,
+    previous = -Infinity,
+    referenceEnergy = 0;
   const groups = new Float64Array(length + maxLag + 1);
-  const energyAt = new Float64Array(length + maxLag + 2);
+  const energyAt = new Float64Array(groups.length + 1);
   // The normalized correlation is 1 - squared distance / total energy.
   // If the first ~10 ms already exceed the error budget, the remaining
   // samples cannot bring this lag back into contention.
@@ -50,7 +52,7 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
     return error;
   }
   function similarity(start: number, lag: number, threshold = -2) {
-    const energy = energyAt[length] + energyAt[length + lag] - energyAt[lag];
+    const energy = referenceEnergy + (energyAt[length + lag] - energyAt[lag]);
     if (!energy) return 0;
     if (coarse && threshold > 0) {
       let bound = 0;
@@ -70,11 +72,21 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
   }
   return (center: number) => {
     const start = Math.round(center / stride) - ((length + maxLag) >> 1);
-    if (start < 0 || start + length + maxLag >= signal.length) return 0;
-    // Each lag compares two same-length windows. A frame-local energy sum
-    // lets us normalize every lag in constant time without a second dot product.
-    let sum = 0;
-    for (let k = 0; k <= length + maxLag; k++) {
+    if (start < 0 || start + groups.length > signal.length) return 0;
+    // Adjacent pitch windows overlap by ~32 ms. Reuse their energy prefix
+    // and complete block sums, restarting both after a gap in voicing.
+    const shift = start - previous,
+      overlap = groups.length - shift;
+    previous = start;
+    let sum = 0,
+      k = 0;
+    if (overlap >= width) {
+      groups.copyWithin(0, shift);
+      energyAt.copyWithin(0, shift);
+      sum = groups[overlap - 1];
+      k = overlap;
+    } else energyAt[0] = 0;
+    for (; k < groups.length; k++) {
       const x = signal[start + k];
       energyAt[k + 1] = energyAt[k] + x * x;
       sum += x;
@@ -86,7 +98,8 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
     let power = 0;
     for (let i = width - 1; i < length; i += width)
       power += groups[i] * groups[i];
-    coarse = power > energyAt[length] * width * 0.3;
+    referenceEnergy = energyAt[length] - energyAt[0];
+    coarse = power > referenceEnergy * width * 0.3;
     let best = 0.69,
       period = 0;
     for (let l = minLag - 1; l <= maxLag + 1; l++) {
@@ -221,11 +234,25 @@ function scan(input: Float32Array, sr: number, bpm: number) {
       envelope[i + 1] >= Math.min(gate, baseline * 0.1) &&
       edges[i] > Math.max(edgePeak * 2, peak * 0.012, rms * 0.14);
     // A connected syllable can fade out and back in without any silence.
+    const recovery = rms * 2.25;
     const valley =
       rms <= envelope[i - 1] &&
       rms < envelope[i + 1] &&
-      Math.max(envelope[i + 2] ?? 0, envelope[i + 3] ?? 0) > rms * 2.5;
-    if (last && !rise && !sharp && !valley) continue;
+      (envelope[i + 2] > recovery ||
+        envelope[i + 3] > recovery ||
+        envelope[i + 4] > recovery);
+    // A soft vowel can dip below the gate. Require a sustained swell
+    // after it returns so a short microphone dropout stays one note.
+    // In a tightly packed line the first part of the swell can already
+    // be below the measured floor. Look across both sides of the gate.
+    const swell =
+      envelope[i - 1] < gate &&
+      ((envelope[i + 3] > envelope[i + 1] * 1.3 &&
+        envelope[i + 3] > rms * 1.6) ||
+        (envelope[i - 2] < envelope[i - 1] &&
+          rms > envelope[i - 2] * 2.25 &&
+          envelope[i + 1] > rms * 1.08));
+    if (last && !rise && !sharp && !valley && !swell) continue;
     const frame = valley && !sharp ? i + 1 : i;
     if (frame - first >= maxFrames) break;
     let index = frame;
@@ -250,7 +277,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
       brightness: Math.round(brightness * 1000) / 1000,
       rms: strength,
       edgeThreshold: sharp ? edgePeak * 2.25 : 0,
-      restart: valley || (sharp && edges[i] > rms * 0.5),
+      restart: valley || swell || (sharp && edges[i] > rms * 0.5),
     });
   }
   if (first < 0) return;
@@ -333,6 +360,16 @@ function pitched(
         continue;
       for (let j = Math.max(4, i - 5); j <= Math.min(size - 4, i + 5); j++)
         if (changes[j] > changes[i]) continue outer;
+      // A short scoop or release next to a sustained pitch needs its
+      // own articulation before splitting it into a separate note.
+      if (
+        context < 6 &&
+        Math.max(i - start, size - i) >= 10 &&
+        !attacks.some(
+          (attack) => attack.restart && Math.abs(attack.frame - ticks[i]) <= 2,
+        )
+      )
+        continue;
       add(start, i);
       start = i;
       i += 5;

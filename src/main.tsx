@@ -1,6 +1,6 @@
 import { effectIds, processors } from "./effects.ts";
 import { render } from "solid-js/web";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { createStudio } from "./studio";
 import { colors } from "./palette";
 import { modelName } from "./catalog.ts";
@@ -51,9 +51,10 @@ function App() {
   } = studio;
   const { automatic, manual, opening, working, active } = capture;
   const listening = () => !!rec() || opening();
-  const length = () => steps(p());
-  const empty = () => !hasMusic(p());
-  const columns = () => (p().bars === 1 ? 4 : p().bars);
+  const length = createMemo(() => steps(p()));
+  const empty = createMemo(() => !hasMusic(p()));
+  const columns = createMemo(() => (p().bars === 1 ? 4 : p().bars));
+  const seconds = createMemo(() => Math.floor((pos() * 15) / p().bpm));
   const roll = names.map((_, lane) => {
     const notes = createMemo(() => p().tracks[lane]);
     return { notes, scale: createMemo(() => pitchScale(lane, notes())) };
@@ -78,7 +79,7 @@ function App() {
       ? "Opening mic…"
       : capture.notice() ||
         busy() ||
-        (working() ? provider()!.model + " · Interpreting…" : "") ||
+        (working() ? modelName(provider()!.model) + " · Interpreting…" : "") ||
         (manual()
           ? rec() + "  ·  Tap stop to finish"
           : active()
@@ -89,7 +90,9 @@ function App() {
       .map((v) => String(v).padStart(2, "0"))
       .join(":");
   return (
-    <main classList={{ recording: !!rec(), running: playing() }}>
+    <main
+      classList={{ recording: !!rec(), running: playing(), empty: empty() }}
+    >
       <header>
         <b>phonon</b>
         <button
@@ -100,7 +103,9 @@ function App() {
           <span>{title()}</span>
           <I n="down" />
         </button>
-        <nav>
+        <nav
+          classList={{ pristine: empty() && !undo().length && !redo().length }}
+        >
           <button
             title="Undo"
             disabled={!undo().length || locked() || active()}
@@ -150,9 +155,7 @@ function App() {
                 ? "Playing"
                 : pos()
                   ? "Paused"
-                  : empty()
-                    ? "Tap Talk to start"
-                    : "Ready"}
+                  : "Ready"}
         </div>
         <button
           class="help"
@@ -182,6 +185,12 @@ function App() {
         </div>
       </section>
       <section class="desk">
+        <Show when={empty() && !listening() && !working() && !capture.review()}>
+          <div class="welcome">
+            <h1>Hum, sing or beatbox</h1>
+            <p>Tap Talk and pause to hear your loop.</p>
+          </div>
+        </Show>
         <div class="transport">
           <div class="tempo">
             <strong>{p().bpm}</strong> BPM <em /> 4/4
@@ -219,7 +228,7 @@ function App() {
             </button>
           </div>
           <div class="time">
-            <strong>{time((pos() * 15) / p().bpm)}</strong> /{" "}
+            <strong>{time(seconds())}</strong> /{" "}
             {empty() ? "00:00" : time((p().bars * 240) / p().bpm)}
           </div>
         </div>
@@ -227,9 +236,16 @@ function App() {
           <div class="labels">
             <For each={names}>
               {(_, i) => (
-                <div
+                <button
                   style={{ "--track": colors[i()] }}
-                  classList={{ muted: !p().levels[i()] }}
+                  classList={{
+                    muted: !p().levels[i()],
+                    vacant: !roll[i()].notes().length,
+                  }}
+                  disabled={!roll[i()].notes().length || sessionLocked()}
+                  aria-label={"Edit " + trackName(p(), i())}
+                  aria-haspopup="dialog"
+                  onclick={() => open("Tools", "", i())}
                 >
                   <small
                     classList={{ fx: !!effects[i()]() }}
@@ -239,7 +255,7 @@ function App() {
                   </small>
                   {trackName(p(), i())}
                   <i ref={(el) => (meters[i()] = el)} />
-                </div>
+                </button>
               )}
             </For>
           </div>
@@ -308,45 +324,71 @@ function App() {
           </div>
         </div>
         <div class="routing">
-          <Show
-            when={capture.review() && !active() && !working() && !locked()}
+          <Switch
             fallback={
-              <Show
-                when={working() && !listening()}
-                fallback={
-                  <span>
-                    {capture.queued()
-                      ? "Mic paused"
-                      : listening()
-                        ? "Microphone on"
-                        : empty()
-                          ? "Hum, sing or beatbox"
-                          : p().bars + (p().bars === 1 ? " bar" : " bars")}
-                  </span>
-                }
-              >
-                <button
-                  onclick={() => {
-                    capture.cancel();
-                    studio.message("Take canceled");
-                  }}
-                >
-                  Cancel take
-                </button>
-              </Show>
+              <span>
+                {capture.queued()
+                  ? "Mic paused"
+                  : listening()
+                    ? "Microphone on"
+                    : empty()
+                      ? ""
+                      : p().bars + (p().bars === 1 ? " bar" : " bars")}
+              </span>
             }
           >
-            <button
-              class="review"
-              onclick={() => {
-                if (automatic()) finish();
-                open("Review take");
-              }}
+            <Match when={studio.pendingEdit()}>
+              {(edit) => (
+                <button class="review" onclick={() => edit().abort()}>
+                  <I n="close" /> Cancel edit
+                </button>
+              )}
+            </Match>
+            <Match when={working() && !listening()}>
+              <button
+                onclick={() => {
+                  capture.cancel();
+                  studio.message("Take canceled");
+                }}
+              >
+                Cancel take
+              </button>
+            </Match>
+            <Match
+              when={capture.review() && !active() && !working() && !locked()}
             >
-              <I n="back" />{" "}
-              {capture.review()?.failure ? "Retry take" : "Review take"}
-            </button>
-          </Show>
+              <button
+                class="review"
+                onclick={() => {
+                  if (automatic()) finish();
+                  open("Review take");
+                }}
+              >
+                <I n="back" />{" "}
+                {capture.review()?.failure ? "Retry take" : "Review take"}
+              </button>
+            </Match>
+            <Match when={empty() && !sessionLocked() && redo().length}>
+              <button class="review" onclick={() => travel(false)}>
+                <I n="redo" />{" "}
+                {studio.redoExample() ? "Reopen example" : "Restore loop"}
+              </button>
+            </Match>
+            <Match when={empty() && !listening() && !working()}>
+              <button
+                class="review example"
+                disabled={locked()}
+                onclick={studio.playExample}
+              >
+                <I n="play" /> Play example
+              </button>
+            </Match>
+            <Match when={studio.inExample() && !sessionLocked()}>
+              <button class="review" onclick={() => travel(true)}>
+                <I n="close" /> Close example
+              </button>
+            </Match>
+          </Switch>
           <button
             type="button"
             class="model"
@@ -403,11 +445,11 @@ function App() {
                   ref={(el) => {
                     refs.input = el;
                   }}
-                  aria-label="Describe a change"
+                  aria-label={empty() ? "Describe a loop" : "Describe a change"}
                   value={q()}
                   onInput={(e) => write(e.currentTarget.value)}
                   placeholder={
-                    !empty() ? "Describe a change…" : "Describe your idea…"
+                    !empty() ? "Describe a change…" : "Describe a loop…"
                   }
                   disabled={locked()}
                 />

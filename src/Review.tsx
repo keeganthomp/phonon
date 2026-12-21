@@ -2,11 +2,15 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "./audio";
 import { modelName } from "./catalog.ts";
 import { I } from "./Icon";
-import { partLanes } from "./performance.ts";
+import { partLanes, type Part } from "./performance.ts";
 import { colors } from "./palette";
 import { trackName, noteName } from "./score.ts";
 import type { Studio } from "./studio";
 import { Targets } from "./Targets";
+
+// Only the two isolated versions held by Review keep their previews alive.
+// Object URLs still belong to the open dialog and are revoked on close.
+const previews = new WeakMap<Part, Blob>();
 
 export function Review(props: { studio: Studio }) {
   const { capture, open, playing, toggle, requestAudio } = props.studio;
@@ -29,14 +33,28 @@ export function Review(props: { studio: Studio }) {
   audio.onended = () => select("");
   const [result, setResult] = createSignal("");
   const [previous, setPrevious] = createSignal("");
-  if (part)
-    renderWaves(
-      clip.previous ? [part, clip.previous.result] : [part],
-      (blob, i) => (i ? setPrevious : setResult)(URL.createObjectURL(blob)),
-      signal,
-    ).catch(() => {
-      if (!signal.aborted) report("Couldn’t render this preview.");
-    });
+  if (part) {
+    const show = (score: Part, blob: Blob) =>
+      (score === part ? setResult : setPrevious)(URL.createObjectURL(blob));
+    const pending: Part[] = [];
+    for (const score of [part, clip.previous?.result]) {
+      if (!score) continue;
+      const saved = previews.get(score);
+      if (saved) show(score, saved);
+      else pending.push(score);
+    }
+    if (pending.length)
+      renderWaves(
+        pending,
+        (blob, i) => {
+          previews.set(pending[i], blob);
+          if (!signal.aborted) show(pending[i], blob);
+        },
+        signal,
+      ).catch(() => {
+        if (!signal.aborted) report("Couldn’t render this preview.");
+      });
+  }
   onCleanup(() => {
     controller.abort();
     audio.pause();

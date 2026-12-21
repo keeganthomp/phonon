@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { flashLite, modelName } from "./catalog.ts";
+import { modelText } from "./context.ts";
 import {
   applyPatch,
   instructions,
@@ -234,7 +235,7 @@ async function generate(
       model: c.model,
       messages: [
         { role: "system", content: instructions(input.score) },
-        { role: "user", content: JSON.stringify(input) },
+        { role: "user", content: modelText(input) },
       ],
     }),
     signal: deadline(signal),

@@ -1,4 +1,5 @@
 const paths = {
+  play: "M6 4l13 8-13 8Z",
   down: "M6 9l6 6 6-6",
   undo: "M9 5L4 10l5 5M4 10h10a6 6 0 010 12",
   redo: "M15 5l5 5-5 5m5-5H10a6 6 0 000 12",

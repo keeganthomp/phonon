@@ -1,4 +1,5 @@
 import { flashLite, helium, chatAudioModel } from "../src/catalog.ts";
+import { modelText } from "../src/context.ts";
 import { recordingContext, expandGuide } from "./guide.mjs";
 import { parseReply } from "../src/patch.ts";
 import { responseSchema } from "./schema.mjs";
@@ -285,7 +286,7 @@ export async function complete(
   const { context, cue, guide } = input?.take
     ? recordingContext(input)
     : { context: input };
-  const text = typeof context === "string" ? context : JSON.stringify(context);
+  const text = modelText(context);
   let parts;
   if (provider === "openai" && model === chatAudioModel) {
     // Chat Completions takes raw base64 WAV and returns only the score text.

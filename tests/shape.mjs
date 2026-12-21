@@ -698,3 +698,20 @@ test("a repeated syncopated melody keeps the performed bar despite small changes
     assert.equal(cueFor(phrase, 112).guide.bpm, 112);
   }
 });
+
+test("a lower chord voice can outlast the final attack without a phantom monophonic bar", () => {
+  const notes = [
+    [0, 48, 20],
+    [0, 55, 4],
+    [12, 64, 3],
+  ];
+  const phrase = (notes) =>
+    play({ lead: 0, bpm: 100, bars: 1, tracks: { 0: notes } }).score;
+  const score = phrase(notes);
+  assert.equal(score.bars, 2);
+  assert.equal(score.tracks[0][0][2], 20);
+  assert.equal(phrase([notes[1], notes[0], notes[2]]).bars, 2);
+  const mono = phrase([notes[0], notes[2]]);
+  assert.equal(mono.bars, 1);
+  assert.equal(mono.tracks[0][0][2], 12);
+});

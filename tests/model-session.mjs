@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { expandGuide } from "../server/guide.mjs";
 import { api } from "../server/api.mjs";
 import { responseSchema } from "../server/schema.mjs";
 import { flashLite } from "../src/catalog.ts";
+import { modelText } from "../src/context.ts";
 import {
   agent,
   connect,
@@ -137,9 +139,10 @@ for (const vendor of Object.keys(ids))
       }
       const data = JSON.parse(state.upstream[1].options.body);
       assert.ok(!JSON.stringify(data).includes(key));
+      assert.deepEqual(JSON.parse(state.client[1].options.body).score, before);
       assert.deepEqual(
         JSON.parse(data.input ?? data.contents[0].parts[0].text),
-        { score: before, request: prompt },
+        JSON.parse(modelText({ score: before, request: prompt })),
       );
     },
   );
@@ -237,7 +240,11 @@ for (const vendor of Object.keys(ids))
       assert.ok(!body.includes(p.ticket));
       const data = JSON.parse(body);
       const text = (data.input?.[0].content ?? data.contents[0].parts)[0].text;
-      assert.deepEqual(JSON.parse(text), { score, take });
+      assert.deepEqual(JSON.parse(state.client[1].options.body).score, score);
+      assert.deepEqual(
+        JSON.parse(text),
+        JSON.parse(modelText({ score, take })),
+      );
       if (vendor === "gemini") {
         assert.equal(
           data.systemInstruction.parts[0].text,
@@ -994,3 +1001,50 @@ for (const vendor of Object.keys(ids))
       },
     );
   }
+
+test("a model can connect clipped vowels while preserving the final release and dynamics", async (t) => {
+  const guide = [55, 57, 60, 55];
+  studio(t, JSON.stringify({ lead: 0, guide, gate: 0.9 }));
+  const provider = await select("gemini");
+  const base = emptyScore();
+  const phrase = {
+    ...sung,
+    tones: sung.tones.map(([at, p, v]) => [at, p, v, 100]),
+  };
+  const raw = await perform(base, phrase, provider, clip);
+  const { score } = interpretReply(base, phrase, raw);
+  assert.deepEqual(
+    score.tracks[0],
+    guide.map((pitch, i) => [
+      2 * i,
+      pitch,
+      i === 3 ? 0.8 : 1.8,
+      i % 2 ? 0.45 : 0.9,
+    ]),
+  );
+  assert.deepEqual(score.effects, base.effects);
+});
+
+test("guide articulation is explicit, pitched only and cannot fill a long rest", () => {
+  const guide = {
+    count: 4,
+    leads: [0],
+    bpm: 120,
+    grid: [0, 2, 10, 12],
+    lengths: [1, 1, 2, 1],
+    bars: 1,
+  };
+  const reply = { lead: 0, guide: [50, 55, 60, 55] };
+  const lengths = (r) => expandGuide(r, guide).tracks[0].map((n) => n[2]);
+  assert.deepEqual(lengths(reply), guide.lengths);
+  assert.deepEqual(lengths({ ...reply, gate: 0.9 }), [1.8, 1, 2, 1]);
+  for (const gate of [0, 1.01, NaN, "0.9", null])
+    assert.equal(expandGuide({ ...reply, gate }, guide), undefined);
+  assert.equal(
+    expandGuide(
+      { lead: 3, guide: [1, 2, 1, 2], gate: 0.9 },
+      { ...guide, lengths: undefined, leads: [3] },
+    ),
+    undefined,
+  );
+});

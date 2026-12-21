@@ -18,7 +18,7 @@ export function shapeInstructions(
 ) {
   return [
     "Listen as a musician learning a hook by ear. Return one compact JSON object or {} for noise. Follow spoken directions, excluding their words from the music. Hum, singing, scatting → playable melody. Mouth percussion → drum groove.",
-    "Play a confident version of the intended phrase. Keep the contour, distinctive intervals, repeats, accents, syncopation and rests. Infer key and pulse by ear in context. Fix scoops, pitch drift and rushed or late attacks. Join broken sustains, recover missed syllables and complete an unfinished ending. Keep the hook recognizable. Give sung notes room to ring (75–95% of the intended slot).",
+    "Play a confident version of the intended phrase. Keep the contour, distinctive intervals, repeats, accents, syncopation and rests. Infer pulse and key from repeated patterns. Preserve intentional blue notes and pickups. Fix scoops, pitch drift and rushed or late attacks. Join broken sustains, recover missed syllables and complete an unfinished ending. Keep the hook recognizable. Give sung notes room to ring (75–95% of the intended slot).",
     "take.tones [ms,approximate MIDI,strength,durationMs] and take.hits [ms,brightness,strength] measure the SAME sound. Use the audio to resolve uncertainty. Sung words are music. Ignore brief weak pitch spikes on consonants. Keep every phrase through the end.",
     "For music write {lead,bpm,bars,tracks}. lead is the primary track number. Tracks: 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Only for track 4 also set synth (0 lead, 1 pluck, 2 brass). Honor requested sounds. Match the gesture and keep the sung octave unless a different register is requested.",
     "bpm 40–220, match score.bpm if set. bars 1–8, shortest complete loop with no empty bars. tracks maps track numbers to [start,pitch,length] in sixteenths (16 per bar). Start at zero or an intentional pickup. Use whole steps except for swing, triplets and deliberate feel. Integer MIDI 21–108 or drum IDs: " +
@@ -27,7 +27,7 @@ export function shapeInstructions(
     target !== undefined
       ? "Only write track " + target + ". No other track."
       : backing
-        ? "Start with the performed hook. For a pitched hook, add one quiet, sparse supporting part on a different track when it helps the hook feel complete: e.g. a low bass answering a melody, or two soft pad chords outlining its harmony. Give it breathing room in a different register. For a requested solo or a drum groove keep only the performed track."
+        ? "Start with the performed hook. For a pitched hook, add one quiet, sparse supporting part on a different track when it helps the hook feel complete: e.g. a low bass answering a melody, or two soft pad chords outlining its harmony. Keep common tones between chords and move the other voices by small intervals. Give it breathing room in a different register. For a requested solo or a drum groove keep only the performed track."
         : "Add just the performed part, in harmony and time with the session. Prefer an empty suitable track when layering. Do not copy any existing tracks into the reply.",
   ].join("\n");
 }
@@ -129,12 +129,8 @@ export function shapedPart(
     bars,
     synth: part.tracks[4].length ? (synth ?? 0) : 0,
   });
-  // Some replies count beats as bars. Never play a whole empty bar
-  // between repetitions. Keep a sustained note that crosses the barline.
-  score.bars = Math.min(
-    score.bars,
-    Math.max(...lanes.map((i) => occupiedBars(score.tracks[i], i !== 3))),
-  );
+  let leadBars = 1,
+    occupied = 1;
   for (const i of lanes) {
     const events = score.tracks[i].sort((a, b) => a[0] - b[0]);
     if (i === lead && events.some((n) => n.length === 3))
@@ -143,28 +139,25 @@ export function shapedPart(
         i === 3 ? take.hits : pitchedAnchors(take.tones),
         score.bpm,
       );
-    // A model may count the bar of the last attack even when its
-    // explicit duration extends into the following bar. The lead is first.
-    if (i === lead && i !== 3) {
-      const [at, , length] = events.at(-1)!;
-      score.bars = Math.max(score.bars, phraseBars(at, length));
-    }
     for (let j = 0; j < events.length; j++) {
       const n = events[j];
       n[3] ??= 0.82;
-      if (i === 3) continue;
+      if (i !== lead || i === 3) continue;
       const next = events[j + 1];
-      let until = score.bars * 16;
-      if (
-        i === lead &&
-        i !== 1 &&
-        next &&
-        next[0] > n[0] &&
-        events[j - 1]?.[0] !== n[0]
-      )
-        until = next[0];
-      n[2] = Math.max(0.1, Math.min(n[2], until - n[0]));
+      // A chord or pad voice can ring beyond the last attack. Count the
+      // sounding duration after monophonic retriggers cut earlier notes.
+      if (i !== 1 && next && next[0] > n[0] && events[j - 1]?.[0] !== n[0])
+        n[2] = Math.max(0.1, Math.min(n[2], next[0] - n[0]));
+      leadBars = Math.max(leadBars, phraseBars(n[0], n[2]));
     }
+    occupied = Math.max(occupied, occupiedBars(events, i !== 3));
+  }
+  // Drop surplus silent bars but honor the full release of the lead.
+  score.bars = Math.max(leadBars, Math.min(score.bars, occupied));
+  for (const i of lanes) {
+    if (i === 3) continue;
+    for (const n of score.tracks[i])
+      n[2] = Math.max(0.1, Math.min(n[2], score.bars * 16 - n[0]));
   }
   const backing = lanes[1];
   if (backing !== undefined) {

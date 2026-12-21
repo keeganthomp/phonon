@@ -45,8 +45,7 @@ header,
 .prompt,
 .examples,
 .choice,
-h2,
-.labels div {
+h2 {
   display: flex;
   align-items: center;
 }
@@ -58,8 +57,8 @@ button {
   padding: 9px;
   color: var(--dim);
   transition:
-    color 0.16s,
-    background 0.2s,
+    color 0.18s,
+    background 0.18s,
     transform 0.18s var(--ease),
     opacity 0.2s;
   border-radius: 3px;
@@ -82,7 +81,7 @@ button:disabled {
 }
 main {
   height: 100dvh;
-  min-height: 620px;
+  min-height: 544px;
   display: flex;
   flex-direction: column;
   padding: 0 3.25%;
@@ -221,6 +220,44 @@ canvas {
   margin: 0 auto;
   padding-bottom: max(15px, env(safe-area-inset-bottom), 2.4vh);
 }
+.pristine,
+.empty .transport,
+.empty .roll {
+  display: none;
+}
+.empty .desk {
+  padding-bottom: max(24px, env(safe-area-inset-bottom), 7dvh);
+}
+.welcome {
+  text-align: center;
+  margin: 0 0 clamp(16px, 4dvh, 56px);
+}
+.welcome h1 {
+  font-size: clamp(28px, 5vw, 52px);
+  font-weight: 490;
+  letter-spacing: -0.055em;
+  line-height: 1.1;
+  margin: 0;
+}
+.welcome p {
+  color: var(--dim);
+  margin: 12px 0 0;
+  font-size: clamp(13px, 1.45vw, 16px);
+}
+.empty:not(.recording) .mic-group {
+  background: var(--paper);
+  border-color: var(--paper);
+}
+.empty:not(.recording) .mic-group button {
+  color: #131312;
+  border-color: #0002;
+}
+.empty:not(.recording) .mic-group button:hover {
+  background: #0001;
+}
+.example svg {
+  fill: currentColor;
+}
 .transport {
   justify-content: space-between;
   position: relative;
@@ -289,10 +326,24 @@ button[aria-pressed="true"] {
   padding-top: 23px;
   font-size: 12px;
 }
-.labels div {
+.labels button {
+  width: calc(100% - 4px);
+  padding: 0;
+  justify-content: flex-start;
+  color: var(--track);
   height: var(--h);
   gap: 12px;
   position: relative;
+}
+.labels button:disabled {
+  opacity: 1;
+}
+.labels button.vacant {
+  color: var(--dim);
+  opacity: 0.65;
+}
+.labels button:enabled:hover {
+  background: color-mix(in srgb, var(--track) 9%, transparent);
 }
 .labels small,
 .ruler {
@@ -323,6 +374,7 @@ button[aria-pressed="true"] {
     transparent 1px var(--column)
   );
   border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .ruler {
   height: 23px;
@@ -343,9 +395,6 @@ button[aria-pressed="true"] {
   height: var(--h);
   border-top: 1px solid var(--line);
   transition: opacity 0.28s;
-}
-.lane:nth-child(5) {
-  border-bottom: 1px solid var(--line);
 }
 .lane.muted {
   opacity: 0.13;
@@ -394,8 +443,8 @@ button[aria-pressed="true"] {
   height: 58px;
   border-radius: 4px;
   transition:
-    border-color 0.22s,
-    background 0.22s;
+    border-color 0.18s,
+    background 0.18s;
 }
 .mic-group {
   display: flex;
@@ -470,13 +519,15 @@ button[aria-pressed="true"] {
   color: var(--paper);
 }
 .overlay {
-  position: fixed;
-  inset: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+}
+.overlay::backdrop {
   background: #0009;
-  display: grid;
-  place-items: center;
   animation: appear 0.16s;
-  z-index: 2;
 }
 aside {
   width: min(398px, 92vw);
@@ -609,7 +660,7 @@ aside input {
     margin: 12px 0 8px;
   }
   .labels {
-    width: 59px;
+    width: 62px;
     font-size: 11px;
   }
   .labels small {
@@ -617,7 +668,7 @@ aside input {
   }
   .labels i {
     width: 10px;
-    right: 6px;
+    right: 3px;
   }
   .ruler span {
     padding-left: 3px;
@@ -660,11 +711,15 @@ aside input {
     padding-top: 6px;
   }
   .examples button {
-    padding: 10px 6px;
+    padding: 10px 4px;
     font-size: 11px;
   }
 }
 @media (max-width: 380px) {
+  .examples button {
+    font-size: 10px;
+    padding-inline: 3px;
+  }
   .mic-group {
     width: 89px;
   }
@@ -687,6 +742,28 @@ aside input {
     letter-spacing: -0.06em;
   }
 }
+@media (max-height: 630px) {
+  header {
+    height: 48px;
+  }
+  .desk,
+  .empty .desk {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .roll {
+    margin: 4px 0;
+  }
+  .art {
+    inset-block: 16% 4%;
+  }
+  .help,
+  .status {
+    top: 3px;
+  }
+  .welcome {
+    margin-bottom: 10px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before {
@@ -706,11 +783,7 @@ aside input {
 .options svg {
   width: 14px;
 }
-.labels div {
-  color: var(--track);
-  transition: opacity 0.2s;
-}
-.labels .muted {
+.labels button.muted {
   opacity: 0.48;
 }
 .listening {
@@ -1157,4 +1230,21 @@ aside .parts .target {
 .tool-grid small {
   font: 12px var(--mono);
   color: var(--track);
+}
+
+@media (max-width: 380px) {
+  aside {
+    padding: 14px;
+  }
+  .tool-grid button {
+    font-size: 12px;
+    padding: 8px 6px;
+    gap: 4px;
+  }
+  .tool-grid small {
+    font-size: 10px;
+  }
+  aside .parts .target {
+    font-size: 12px;
+  }
 }

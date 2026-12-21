@@ -10,7 +10,14 @@ const tau = 2 * Math.PI;
 function sing(
   sr,
   pitches,
-  { duration = 0.37, slide = 0, depth = 0.5, accents } = {},
+  {
+    duration = 0.37,
+    slide = 0,
+    depth = 0.5,
+    accents,
+    attack = 0.03,
+    floor = 0.1,
+  } = {},
 ) {
   let phase = 0,
     seed = 15820;
@@ -29,7 +36,8 @@ function sing(
     const midi = pitches[k] + glide + depth * Math.sin(tau * 5.4 * t);
     phase += (tau * 440 * 2 ** ((midi - 69) / 12)) / sr;
     const gain = accents
-      ? accents[k] * (0.1 + 0.9 * Math.min(1, u / 0.03, (duration - u) / 0.03))
+      ? accents[k] *
+        (floor + (1 - floor) * Math.min(1, u / attack, (duration - u) / 0.03))
       : 1;
     const vowel =
       Math.sin(phase) +
@@ -97,17 +105,43 @@ test("legato slides retain the two endpoints without adding passing pitches", ()
 test("soft repeated vowels survive louder syllables in a continuous take", () => {
   const accents = [1, 0.2, 0.85, 0.15];
   for (const sr of rates) {
-    const run = sing(sr, [57, 57, 57, 57], {
-      accents,
-      depth: 0.3,
-      duration: 0.5,
+    for (const options of [
+      {},
+      { attack: 0.05, floor: 0 },
+      { attack: 0.05, floor: 0.25 },
+    ]) {
+      const run = sing(sr, [57, 57, 57, 57], {
+        accents,
+        depth: 0.3,
+        duration: 0.5,
+        ...options,
+      });
+      assert.equal(run.length, 4);
+      run.forEach(([at, note, strength], i) => {
+        assert.equal(note, 57);
+        assert.ok(Math.abs(at - 100 - i * 500) <= 15);
+        assert.ok(Math.abs(strength - Math.sqrt(accents[i])) < 0.1);
+      });
+    }
+  }
+});
+
+test("a fading downward bend at the end of a hum stays one note", () => {
+  for (const sr of rates) {
+    let phase = 0;
+    const samples = Float32Array.from({ length: sr * 0.7 }, (_, i) => {
+      const t = i / sr - 0.1;
+      if (t < 0 || t >= 0.5) return 0;
+      const release = Math.min(1, (0.5 - t) / 0.06);
+      phase += (tau * 220 * 2 ** ((4 * (release - 1)) / 12)) / sr;
+      return 0.32 * Math.sin(phase) * release;
     });
-    assert.equal(run.length, 4);
-    run.forEach(([at, note, strength], i) => {
-      assert.equal(note, 57);
-      assert.ok(Math.abs(at - 100 - i * 500) <= 15);
-      assert.ok(Math.abs(strength - Math.sqrt(accents[i])) < 0.1);
-    });
+    const { tones } = measure(samples, sr, 120);
+    assert.deepEqual(
+      tones.map((t) => t[1]),
+      [57],
+    );
+    assert.ok(tones[0][3] >= 480);
   }
 });
 

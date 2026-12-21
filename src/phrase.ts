@@ -36,11 +36,17 @@ export class PhraseGate {
       ? Math.min(1.8 * this.floor, 1.25 * this.floor + 0.004)
       : Math.min(3.2 * this.floor, 1.4 * this.floor + 0.006);
     // Only admit quieter entrances and fading tails if the waveform repeats.
-    const heard =
-      (rms > (this.size ? 0.0025 : 0.004) && rms > threshold) ||
-      (rms > (this.size ? 0.001 : 0.0025) &&
-        rms > 1.1 * this.floor &&
-        !roomNoise(block, this.sr, true));
+    const heard = rms > (this.size ? 0.0025 : 0.004) && rms > threshold;
+    if (
+      !heard &&
+      rms > (this.size ? 0.001 : 0.0025) &&
+      (rms > 1.1 * this.floor || (this.floor <= 0.0025 && rms > 0.0025)) &&
+      !roomNoise(block, this.sr, true)
+    ) {
+      // A full cycle already passed the stricter noise check.
+      this.noiseSamples = 0;
+      return true;
+    }
     if (
       (!this.size && !heard) ||
       rms <= Math.max(0.001, this.floor * 1.2) ||

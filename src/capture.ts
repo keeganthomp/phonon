@@ -98,7 +98,12 @@ function changeSound(r: Review, current: Score) {
     previous: version(r),
   };
 }
-type Packet = { samples: Float32Array; sr: number; to: Target };
+type Packet = {
+  samples: Float32Array;
+  sr: number;
+  to: Target;
+  prepared?: Promise<Prepared | Error>;
+};
 type Actions = {
   prepare: () => Promise<void>;
   score: () => Score;
@@ -115,6 +120,7 @@ const windowBpm = (score: Score) =>
   score.tracks.some((track) => track.length) ? score.bpm : 40;
 const needAudio = "Select an audio model before recording or importing a take.";
 const modelChanged = "Model changed. Start Talk again.";
+const readError = () => Error("Can't read that take. Try again.");
 
 async function submit(
   {
@@ -148,6 +154,21 @@ export function createCapture(actions: Actions) {
     worker?.terminate();
     worker = undefined;
   }
+  // A module can fail to load while the mic is idle. Never keep a failed
+  // worker around for the next phrase, which would wait for it forever.
+  function analyzer() {
+    if (worker) return worker;
+    try {
+      const idle = new WorkerClass();
+      idle.onerror = () => {
+        if (worker === idle) destroyWorker();
+      };
+      worker = idle;
+      return idle;
+    } catch {
+      throw readError();
+    }
+  }
   function prepareTake(
     samples: Float32Array,
     sr: number,
@@ -155,20 +176,22 @@ export function createCapture(actions: Actions) {
     mode: Target,
     signal: AbortSignal,
   ) {
-    const w = (worker ??= new WorkerClass());
+    const w = analyzer();
+    const idle = w.onerror;
     return new Promise<Prepared>((resolve, reject) => {
       signal.onabort = () => reject(signal.reason);
       w.onmessage = ({ data }: MessageEvent<Prepared>) => {
         data.take.shape = true;
         resolve(data);
       };
-      w.onerror = () => {
-        destroyWorker();
-        reject(Error("Can't read that take. Try again."));
+      w.onerror = w.onmessageerror = () => {
+        if (worker === w) destroyWorker();
+        reject(readError());
       };
       w.postMessage({ samples, sr, bpm, mode }, [samples.buffer]);
     }).finally(() => {
-      signal.onabort = w.onmessage = w.onerror = null;
+      signal.onabort = w.onmessage = w.onmessageerror = null;
+      w.onerror = idle;
       if (!input && worker === w) destroyWorker();
     });
   }
@@ -196,7 +219,7 @@ export function createCapture(actions: Actions) {
   }
 
   let pending: AbortController | undefined;
-  const [queue, enqueue] = createSignal<Packet>();
+  const [queue, enqueue] = createSignal<Packet & { provider: Provider }>();
   const [mode, setMode] = createSignal<Take | "Talk" | "">("");
   const [target, setTarget] = createSignal<Target>("Auto");
   const [active, mark] = createSignal(false);
@@ -240,7 +263,11 @@ export function createCapture(actions: Actions) {
     actions.message(modelChanged);
     return false;
   }
-  async function interpret(source: Packet | Review, correction?: string) {
+  async function interpret(
+    source: Packet | Review,
+    signal: AbortSignal,
+    correction?: string,
+  ) {
     const chosen = actions.provider();
     if (!chosen || !receivesAudio(chosen)) throw Error(needAudio);
     if (input && chosen !== input.provider) throw Error(modelChanged);
@@ -248,24 +275,34 @@ export function createCapture(actions: Actions) {
     const retry = "base" in source;
     const current = actions.score();
     const score = retry ? source.base : current;
-    const controller = (pending = new AbortController());
-    const { signal } = controller;
     const stale = () =>
       signal.aborted ||
       actions.score() !== current ||
-      actions.provider() !== chosen;
+      actions.provider() !== chosen ||
+      prior !== review();
+    function ensureCurrent() {
+      if (stale())
+        throw Error(
+          actions.provider() !== chosen
+            ? modelChanged
+            : "Project changed. Try again.",
+        );
+    }
     let clip: Review | undefined;
     try {
-      const { take, audio } = retry
+      const prepared = retry
         ? source
-        : await prepareTake(
-            source.samples,
-            source.sr,
-            windowBpm(score),
-            source.to,
-            signal,
-          );
-      if (stale()) return;
+        : await (source.prepared ??
+            prepareTake(
+              source.samples,
+              source.sr,
+              windowBpm(score),
+              source.to,
+              signal,
+            ));
+      if (prepared instanceof Error) throw prepared;
+      ensureCurrent();
+      const { take, audio } = prepared;
       clip = {
         take,
         audio,
@@ -282,7 +319,7 @@ export function createCapture(actions: Actions) {
         correction,
         actions.focus(score),
       );
-      if (stale() || prior !== review()) return;
+      ensureCurrent();
       const reply = interpretReply(
         score,
         take,
@@ -323,7 +360,7 @@ export function createCapture(actions: Actions) {
         });
       }
     } catch (error) {
-      if (!stale() && clip && prior === review() && error instanceof Error)
+      if (!stale() && clip && error instanceof Error)
         remember({
           // Keep both committed versions intact if a new interpretation fails.
           ...(retry && prior?.result ? prior : clip),
@@ -334,18 +371,25 @@ export function createCapture(actions: Actions) {
           skipped: !!queue() || active(),
         });
       throw error;
-    } finally {
-      if (pending === controller) {
-        pending = undefined;
-        report("");
-      }
     }
   }
   async function resolvePhrase(source: Packet | Review, correction?: string) {
     const current = session;
+    const { signal } = (pending = new AbortController());
     work(true);
     try {
-      await interpret(source, correction);
+      // Only one request may commit at a time. Each follow-up reads the
+      // resulting score, even when Stop has already closed the mic.
+      for (;;) {
+        await interpret(source, signal, correction);
+        if (signal.aborted) return;
+        const next = queue();
+        if (!next || !sameProvider(next.provider)) break;
+        report("");
+        enqueue(undefined);
+        source = next;
+        correction = undefined;
+      }
     } catch (error) {
       if (current === session) {
         // A queued "change that" must never target an unrelated earlier part.
@@ -357,23 +401,30 @@ export function createCapture(actions: Actions) {
       }
     } finally {
       if (current === session) {
-        const next = queue();
-        if (next) {
-          enqueue(undefined);
-          void resolvePhrase(next);
-        } else {
-          work(false);
-          if (!input) destroyWorker();
-        }
+        pending = undefined;
+        report("");
+        work(false);
+        if (!input) destroyWorker();
       }
     }
   }
   function ready(samples: Float32Array) {
     if (!input) return;
     const to = automatic() ? target() : (mode() as Take);
-    const packet = { samples, sr: input.sr, to };
-    if (working()) enqueue(packet);
-    else void resolvePhrase(packet);
+    const { sr, provider } = input;
+    const packet = { samples, sr, to };
+    if (!working()) return void resolvePhrase(packet);
+    // BPM only bounds analysis at eight bars. Shorter clips fit even the
+    // fastest possible response, so measure them while the model is busy.
+    // Transfer the original PCM once. Never send the queued clip early.
+    const prepared =
+      worker &&
+      !worker.onmessage &&
+      pending &&
+      samples.length <= (1920 / 220) * sr
+        ? prepareTake(samples, sr, 40, to, pending.signal).catch(readError)
+        : undefined;
+    enqueue({ ...packet, provider, prepared });
   }
   function sendPhrase() {
     const samples = gate?.finish();
@@ -421,16 +472,17 @@ export function createCapture(actions: Actions) {
       }
       input = { ...device, provider: chosen };
       gate = new PhraseGate(device.sr, auto);
-      worker ??= new WorkerClass();
+      analyzer();
       if (!auto) actions.pause();
       setMode(m);
       request(false);
     } catch {
       if (current === session) {
+        const reason = input
+          ? "Couldn’t start audio analysis. Reload and try again."
+          : "Mic unavailable. Allow microphone access or import audio.";
         cancel();
-        actions.message(
-          "Mic unavailable. Allow microphone access or import audio.",
-        );
+        actions.message(reason);
       }
     }
   }

@@ -1,32 +1,83 @@
 import { phraseBars } from "./score.ts";
 
+type Clock = { bpm: number; loose?: boolean; swing?: number; triplets?: true };
+
 // Three even taps can masquerade as straight eighths. Require four
 // consistently accented groups before suggesting a triplet pulse.
-function tripletPulse(times: number[], hits: number[][]) {
+function tripletPulse(times: number[], events: number[][]): Clock | undefined {
   if (times.length < 12 || times.length % 3) return;
-  const interval = times.at(-1)! / (times.length - 1);
+  // Fit the interval across every syllable. A rushed first attack or a
+  // delayed last one shouldn't bias the whole count.
+  const center = (times.length - 1) / 2;
+  let sum = 0,
+    cross = 0,
+    squares = 0;
   for (let i = 0; i < times.length; i++) {
-    if (Math.abs(times[i] / interval - i) > 0.22) return;
-    if (i % 3 && hits[i - (i % 3)][2] < 1.15 * hits[i][2]) return;
+    if (i % 3 && events[i - (i % 3)][2] < 1.15 * events[i][2]) return;
+    sum += times[i];
+    cross += (i - center) * times[i];
+    squares += (i - center) ** 2;
   }
-  return 20000 / interval;
+  const interval = cross / squares;
+  const origin = sum / times.length - interval * center;
+  if (times.some((t, i) => Math.abs((t - origin) / interval - i) > 0.28))
+    return;
+  return { bpm: Math.round(20000 / interval), triplets: true };
 }
 
-// Repeated long-short pairs can fit the wrong straight grid exactly.
-// Time complete pairs, retaining the measured swing inside each pair.
+// The delayed offbeat can fall three quarters of the way into a beat.
+// Leave room for that delay when identifying alternating eighth slots.
+const slotBias = 0.32;
+const swingSlot = (beats: number) => Math.floor(2 * beats + slotBias);
+
+// Missing a syllable must not flip the feel of every following attack.
+// Fit separate phases for beats and offbeats and require three complete
+// pairs. Search only tempos that fit the attacks and a few skipped slots.
 function pairedPulse(times: number[]) {
   if (times.length < 6) return;
-  const pairs = Math.floor((times.length - 1) / 2);
-  const period = times[2 * pairs] / pairs;
-  let swing = 0;
-  for (let i = 1; i < times.length; i += 2) swing += times[i] - times[i - 1];
-  swing /= period * Math.floor(times.length / 2);
-  if (swing < 0.54 || swing > 0.76) return;
-  for (let i = 1; i < times.length; i++) {
-    const phase = times[i] / period - Math.floor(i / 2);
-    if (Math.abs(phase - (i % 2 ? swing : 0)) > 0.08) return;
+  const last = times.length - 1;
+  const skips = Math.floor(times.length / 6);
+  const unit = 30000 / times[last];
+  const min = Math.max(40, Math.ceil((last - slotBias) * unit));
+  const max = Math.min(340, Math.floor((last + skips + 1 - slotBias) * unit));
+  let best = Infinity,
+    bpm = 0,
+    swing = 0;
+  rates: for (let rate = min; rate <= max; rate++) {
+    let down = 0,
+      off = 0,
+      squares = 0,
+      count = 0,
+      pairs = 0,
+      previous = -1;
+    for (const t of times) {
+      const beats = (t * rate) / 60000;
+      const slot = swingSlot(beats);
+      if (slot <= previous) continue rates;
+      const phase = beats - Math.floor(slot / 2);
+      if (slot % 2) {
+        if (previous === slot - 1) pairs++;
+        off += phase;
+        count++;
+      } else down += phase;
+      previous = slot;
+      squares += phase * phase;
+    }
+    if (pairs < 3) continue;
+    // Sum of squared deviations about each phase mean, in one pass.
+    const a = down / (times.length - count),
+      b = off / count;
+    const residual = squares - down * a - off * b;
+    if (residual < best) {
+      best = residual;
+      bpm = rate;
+      swing = b - a;
+    }
   }
-  return 60000 / period;
+  // Don't confuse ordinary timing jitter with a consistent delay.
+  const tolerance = Math.min(0.04, (swing - 0.5) / 1.5);
+  if (swing >= 0.54 && swing <= 0.76 && best <= times.length * tolerance ** 2)
+    return { bpm, swing };
 }
 
 // Corresponding attacks can establish the period even when different
@@ -46,12 +97,12 @@ function repeatSpan(times: number[]) {
 // distinguish a steady beat from a sequence of coincidental subdivisions.
 function pulse(
   times: number[],
+  events: number[][],
   tail: number,
   tempo?: number,
-  drums?: number[][],
-) {
-  const swing = drums && pairedPulse(times);
-  if (tempo) return { bpm: tempo, loose: !!swing };
+): Clock | undefined {
+  const grouped = tripletPulse(times, events) ?? pairedPulse(times);
+  if (tempo) return { bpm: tempo, loose: !!grouped };
   if (times.length < 4) return;
   function miss(value: number) {
     const step = Math.round(value);
@@ -64,15 +115,15 @@ function pulse(
   const span = times.at(-1)! + Math.max(1, tail);
   const ceiling = Math.max(40, Math.min(170, Math.floor((128 * 15000) / span)));
   const floor = Math.max(40, Math.min(65, Math.floor(ceiling / 2)));
-  const grouped = swing ?? (drums && tripletPulse(times, drums));
-  if (grouped && grouped <= 340) {
-    let rate = grouped;
+  if (grouped && grouped.bpm >= 40 && grouped.bpm <= 340) {
+    if (grouped.bpm <= ceiling) return grouped;
+    let rate = grouped.bpm;
     while (Math.round(rate) > ceiling) rate /= 2;
     if (Math.round(rate) >= floor)
       return { bpm: Math.round(rate), loose: true };
   }
   const repeat = repeatSpan(times);
-  for (let candidate = floor; candidate <= ceiling; candidate++) {
+  candidates: for (let candidate = floor; candidate <= ceiling; candidate++) {
     const unit = 15000 / candidate;
     let cost = 0.07 * times.length * Math.abs(Math.log2(candidate / 110));
     let previous = 0;
@@ -80,6 +131,8 @@ function pulse(
       const at = times[i] / unit;
       cost += 0.7 * miss(at) + 0.3 * miss(at - previous);
       if (Math.round(at) === Math.round(previous)) cost += 0.4;
+      // All remaining terms are penalties. Stop evaluating a losing pulse.
+      if (cost >= best) continue candidates;
       previous = at;
     }
     if (repeat) {
@@ -141,11 +194,18 @@ export function pitchedAnchors(tones: number[][]) {
 
 function gridPositions(
   times: number[],
-  bpm: number,
-  loose: boolean,
+  { bpm, loose, swing, triplets }: Clock,
   fixed: boolean,
 ) {
+  if (triplets) return times.map((_, i) => Math.round((i * 400) / 3) / 100);
   const unit = 15000 / bpm;
+  if (swing)
+    return times.map((t) => {
+      const slot = swingSlot((t * bpm) / 60000);
+      const step = 4 * (Math.floor(slot / 2) + (slot % 2 ? swing : 0));
+      const at = Math.abs(step * unit - t) > 80 ? t / unit : step;
+      return Math.round(at * 100) / 100;
+    });
   const raw = times.map((t) => t / unit);
   const slots = raw.map(Math.round);
   // A clear eighth-note pattern can absorb a rushed or late attack.
@@ -207,7 +267,7 @@ export function timingReference(
   if (!events.length || (events.length < 2 && !tempo)) return {};
   const times = events.map(([t]) => t - events[0][0]);
   const tail = pitched ? anchors.at(-1)![3] : 0;
-  const clock = pulse(times, tail, tempo, pitched ? undefined : hits);
+  const clock = pulse(times, events, tail, tempo);
   const melody = pitched
     ? `If melodic, preserve the performed register and the entire MIDI contour [${anchors.map((t) => t[1])}]. Check short outliers against the audio. In a repeated hook compare each pass and correct isolated pitch slips by ear. Consonants also make hits. Sing or hum → one pitched lead.`
     : "";
@@ -215,7 +275,7 @@ export function timingReference(
   const { bpm, loose } = clock;
 
   const steps = (ms: number) => (ms * bpm) / 15000;
-  const grid = gridPositions(times, bpm, loose, tempo !== undefined);
+  const grid = gridPositions(times, clock, tempo !== undefined);
   const last = grid.at(-1)!;
   if (last >= 128) return { text: melody || undefined };
   const bars = phraseBars(last, steps(tail));
