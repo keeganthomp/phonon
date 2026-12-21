@@ -1,3 +1,4 @@
+import { effectIds, processors } from "../src/effects.ts";
 import { agent } from "../src/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -342,4 +343,30 @@ test("bass projects above the fundamental and key accents change timbre", () => 
   };
   assert.ok(ratio(2, 33, 1, 3) > 0.16);
   assert.ok(ratio(0, 57, 1, 2) > 1.7 * ratio(0, 57, 0.2, 2));
+});
+
+test("all rack slots are audible and match across live and export block sizes", () => {
+  const dry = demo();
+  dry.tracks[4] = [[0, 48, 6, 0.8]];
+  for (const rate of [44100, 48000, 96000]) {
+    const frames = rate / 2;
+    const ref = engine(dry).render(frames, 128, rate);
+    const all = {};
+    for (const id of effectIds) {
+      all[id] = processors[id].suggested / 100;
+      const score = applyPatch(dry, { effects: { 3: { [id]: all[id] } } });
+      const result = engine(score).render(frames, 128, rate);
+      assert.ok(result.every(Number.isFinite));
+      assert.ok(
+        result.some((v, i) => Math.abs(v - ref[i]) > 1e-4),
+        id,
+      );
+    }
+    const wet = applyPatch(dry, {
+      effects: Object.fromEntries(dry.tracks.map((_, i) => [i, all])),
+    });
+    const mixed = engine(wet).render(frames, 128, rate);
+    assert.ok(mixed.every((x) => Number.isFinite(x) && Math.abs(x) <= 1));
+    assert.deepEqual(mixed, engine(wet).render(frames, 4096, rate));
+  }
 });

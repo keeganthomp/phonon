@@ -1,3 +1,5 @@
+import { writeMidi } from "./midi.ts";
+import { Tools } from "./Tools";
 import { For, Show } from "solid-js";
 import { I } from "./Icon";
 import { Review } from "./Review";
@@ -6,7 +8,7 @@ import { ModelPicker } from "./ModelPicker";
 import { download, wav } from "./audio";
 import { providerName } from "./models.ts";
 import { destinations, takes } from "./performance.ts";
-import { emptyScore, names } from "./score.ts";
+import { emptyScore, hasMusic, names } from "./score.ts";
 import type { Studio } from "./studio";
 
 const examples = [
@@ -60,6 +62,9 @@ export function Dialogs(props: { studio: Studio }) {
                   <Review studio={props.studio} />
                 </Show>
               </Show>
+              <Show when={popup() === "Tools"}>
+                <Tools studio={props.studio} />
+              </Show>
               <Show when={popup() === "Project"}>
                 <input
                   aria-label="Project name"
@@ -76,6 +81,13 @@ export function Dialogs(props: { studio: Studio }) {
                 <button onclick={() => pick("project")}>
                   Open .phonon file
                 </button>
+                <button onclick={() => pick("midi")}>
+                  Open MIDI file <small>.mid · .midi</small>
+                </button>
+                <p>
+                  MIDI opens as a new project. Choose up to 8 bars of 4/4 at one
+                  tempo. Undo restores the previous score.
+                </p>
               </Show>
               <Show when={popup() === "Export"}>
                 <button
@@ -94,6 +106,22 @@ export function Dialogs(props: { studio: Studio }) {
                   WAV audio · 48 kHz
                 </button>
                 <button
+                  disabled={!hasMusic(p())}
+                  onclick={() => {
+                    open("");
+                    try {
+                      download(
+                        new Blob([writeMidi(p())], { type: "audio/midi" }),
+                        title() + ".mid",
+                      );
+                    } catch (e) {
+                      error(e);
+                    }
+                  }}
+                >
+                  MIDI tracks <small>.mid · 960 PPQ</small>
+                </button>
+                <button
                   onclick={() => {
                     download(
                       new Blob([JSON.stringify({ name: title(), score: p() })]),
@@ -104,6 +132,10 @@ export function Dialogs(props: { studio: Studio }) {
                 >
                   Save .phonon project
                 </button>
+                <p>
+                  MIDI includes every part, even muted tracks. Save a project to
+                  keep your mix and effects.
+                </p>
               </Show>
               <Show
                 when={
@@ -193,6 +225,11 @@ export function Dialogs(props: { studio: Studio }) {
                   literal version of your last recording, choose Review take.
                 </p>
                 <p>Takes start dry. Add effects later by naming the track.</p>
+                <Show when={hasMusic(p())}>
+                  <button onclick={() => open("Tools")}>
+                    Browse editing tools
+                  </button>
+                </Show>
                 <button onclick={() => requestAudio("Check model")}>
                   Check model
                 </button>

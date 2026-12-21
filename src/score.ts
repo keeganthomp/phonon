@@ -1,10 +1,11 @@
+import { dry, validRack } from "./effects.ts";
+export { dry };
 export type Note = [
   step: number,
   pitch: number,
   length: number,
   velocity?: number,
 ];
-export const dry = () => ({ delay: 0, reverb: 0, filter: 0 });
 export type Score = {
   bars: number;
   bpm: number;
@@ -140,14 +141,7 @@ export function validate(p: any, previous?: Score): Score {
     !inRange(p.bpm, 40, 220) ||
     !Array.isArray(p.effects) ||
     p.effects.length !== names.length ||
-    !p.effects.every(
-      (e: any) =>
-        e &&
-        Object.keys(e).length === 3 &&
-        inRange(e.delay, 0, 1) &&
-        inRange(e.filter, 0, 1) &&
-        inRange(e.reverb, 0, 1),
-    ) ||
+    !p.effects.every(validRack) ||
     ![0, 1, 2].includes(p.style) ||
     !Number.isInteger(p.synth) ||
     !inRange(p.synth, 0, synthNames.length - 1) ||

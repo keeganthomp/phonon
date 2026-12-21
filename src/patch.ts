@@ -1,5 +1,6 @@
+import { isMap, invalid } from "./command.ts";
+import { toolRules, runTool, isTool, editLimit } from "./tools.ts";
 import {
-  type Note,
   type Score,
   dry,
   validate,
@@ -13,7 +14,7 @@ import {
 } from "./score.ts";
 
 // Increment when an older tab cannot safely apply a new score or reply.
-export const protocolVersion = "6";
+export const protocolVersion = "7";
 export const periods = [16, 32, 64];
 export const transportCommands = [
   "play",
@@ -27,18 +28,18 @@ export const transportCommands = [
 const indexed = (values: string[], start = 0) =>
   values.map((name, i) => `${i + start} ${name}`).join(", ");
 export const drumMap = indexed(kit, 1);
-export const adjustRules = `For precise edits use only {"adjust":{"lane":0,"notes":[3],"transpose":-1}} (third note down a semitone). Select notes by 1-based time order (ties in listed order) OR match every occurrence of a pitch/drum ID. Set pitch to a new ID, shift by signed steps, multiply velocity by gain. Pitched only: transpose by semitones instead of pitch, stretch multiplies length. Example {"adjust":{"lane":3,"match":2,"shift":0.1,"gain":0.8}}.`;
 export const patternRules = `Change only requested fields. bpm 40–220, levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
 Keys style: 0 piano, 1 synth keys, 2 bells. Track 4 synth: ${indexed(synthNames)}.
 New patterns: replace only changed tracks with [start,pitch,length,velocity] in sixteenth steps (16 per bar). First loop sets bars 1–8. Keep later parts locked unless asked. 0≤start<bars*16, length 0.1–128, optional velocity >0 to 1. Preserve fractional starts and accents. Integer MIDI 21–108 or drums: ${drumMap}. Allow chords, no duplicate pitch at same start.
 For loops write shortest pattern once and repeat by step count 16, 32 or 64. Max 128 events per lane after tiling. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}. Start dry.`;
 export const editRules = `${patternRules}
 "That" means focus unless named. To change sound keep all notes: "make that a pluck" on Synth → {"synth":1}, on Keys → {"move":[0,4],"synth":1}. move:[from,to] transfers between pitched tracks only to an empty destination, combinable only with synth or style. Keep unrelated layers. Clear only by explicit removal ([]) or move.
-${adjustRules}
-Only for explicit follow-up effects on existing parts use a separate edit e.g. {"effects":{"0":{"reverb":0.18}}}. delay, reverb and filter (low-pass) 0–1, zero bypasses.`;
+${toolRules}`;
 
-export const instructions = `Return one compact JSON object. No extra parts or decoration. Use {} if unclear. For playback return {"transport":"play"} with ${transportCommands.join(", ")}. For a musical change return the edit itself.
-${editRules}`;
+export const instructions = (
+  score: Score,
+) => `Return one compact JSON object. No extra parts or decoration. Use {} if unclear. For playback return {"transport":"play"} with ${transportCommands.join(", ")}. For a musical change return the edit itself.
+${hasMusic(score) ? editRules : patternRules}`;
 
 const fields = new Set([
   "bars",
@@ -50,11 +51,6 @@ const fields = new Set([
   "repeat",
   "move",
 ]);
-const isMap = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
-function invalid(): never {
-  throw Error("The model mixed up the controls. No changes applied.");
-}
 function laneIndex(key: string) {
   if (!/^\d$/.test(key) || Number(key) >= names.length) invalid();
   return Number(key);
@@ -108,78 +104,19 @@ export function arrange(before: Score, result: Score, period?: number) {
   return validate(result, before);
 }
 
-const byTime = (a: Note, b: Note) => a[0] - b[0];
-function adjust(score: Score, change: unknown) {
-  if (!isMap(change)) invalid();
-  const { lane, notes, match, ...changes } = change;
-  const controls = ["pitch", "transpose", "shift", "stretch", "gain"];
-  const edits = Object.entries(changes);
-  if (
-    typeof lane !== "number" ||
-    !Number.isInteger(lane) ||
-    !score.tracks[lane]?.length ||
-    (notes === undefined) === (match === undefined) ||
-    !edits.length ||
-    edits.some(([k, v]) => !controls.includes(k) || !Number.isFinite(v))
-  )
-    invalid();
-  const params = changes as Partial<Record<string, number>>;
-  const { pitch, transpose, shift, stretch, gain } = params;
-  if (
-    (transpose !== undefined &&
-      (!Number.isInteger(transpose) || pitch !== undefined)) ||
-    (lane === 3 && (transpose !== undefined || stretch !== undefined)) ||
-    (gain !== undefined && (gain < 0.01 || gain > 4)) ||
-    (stretch !== undefined && (stretch < 0.01 || stretch > 128))
-  )
-    invalid();
-  // Resolve every selector before shifting events past one another.
-  const events = score.tracks[lane].toSorted(byTime);
-  const selected =
-    match === undefined
-      ? notes
-      : events.flatMap((n, i) => (n[1] === match ? [i + 1] : []));
-  if (
-    !Array.isArray(selected) ||
-    !selected.length ||
-    selected.length > events.length ||
-    new Set(selected).size !== selected.length ||
-    selected.some((i) => !Number.isInteger(i) || i < 1 || i > events.length)
-  )
-    throw Error(
-      `Check the note selection on ${names[lane]}. No changes applied.`,
-    );
-  for (const i of selected) {
-    const note: Note = [...events[i - 1]];
-    if (pitch !== undefined) note[1] = pitch;
-    if (transpose !== undefined) note[1] += transpose;
-    if (shift !== undefined) note[0] += shift;
-    if (stretch !== undefined) note[2] *= stretch;
-    if (gain !== undefined) note[3] = Math.min(1, (note[3] ?? 1) * gain);
-    events[i - 1] = note;
-  }
-  const tracks = score.tracks.slice();
-  tracks[lane] = shift ? events.sort(byTime) : events;
-  return validate({ ...score, tracks }, score);
-}
-
 export function applyPatch(score: Score, raw: unknown): Score {
   const patch = parseReply(raw);
-  if (Object.hasOwn(patch, "adjust")) {
-    if (Object.keys(patch).length !== 1) invalid();
-    return adjust(score, patch.adjust);
+  const keys = Object.keys(patch);
+  if (keys.length === 1 && isTool(keys[0])) return runTool(score, patch);
+  if (keys.length === 1 && keys[0] === "edits") {
+    const { edits } = patch;
+    if (!Array.isArray(edits) || !edits.length || edits.length > editLimit)
+      invalid();
+    // Only commit the final immutable score. A failed step never enters history.
+    for (const command of edits) score = runTool(score, command);
+    return score;
   }
-  if (Object.hasOwn(patch, "effects")) {
-    if (Object.keys(patch).length !== 1 || !isMap(patch.effects)) invalid();
-    const effects = score.effects.slice();
-    for (const [key, change] of Object.entries(patch.effects)) {
-      const i = laneIndex(key);
-      if (!score.tracks[i].length || !isMap(change)) invalid();
-      effects[i] = { ...effects[i], ...change };
-    }
-    return validate({ ...score, effects }, score);
-  }
-  if (Object.keys(patch).some((k) => !fields.has(k))) invalid();
+  if (keys.some((k) => !fields.has(k))) invalid();
   const next = { ...score, ...patch };
   if (Object.hasOwn(patch, "move")) {
     const { move } = patch;

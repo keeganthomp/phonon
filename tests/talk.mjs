@@ -1,3 +1,4 @@
+import { effectIds } from "../src/effects.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyPatch } from "../src/patch.ts";
@@ -310,12 +311,14 @@ test("worklet stays within its p99 render budget during live edits and at full p
     {
       ...a,
       tracks: [chord(), chord(), chord(), [], chord()],
-      effects: a.effects.map(() => ({ delay: 0.4, reverb: 0.5, filter: 0.6 })),
+      effects: a.effects.map(() =>
+        Object.fromEntries(effectIds.map((id) => [id, 0.5])),
+      ),
     },
     true,
     0,
   );
-  assert.equal(measure("64 voices with effects"), times.length);
+  assert.equal(measure("64 voices with all effects"), times.length);
 });
 
 test("Talk shortens the wait for steady pairs and keeps space for skipped hits", () => {

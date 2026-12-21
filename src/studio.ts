@@ -1,3 +1,4 @@
+import { readMidi, maxMidiBytes } from "./midi.ts";
 import {
   createModels,
   agent,
@@ -22,6 +23,7 @@ import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
 
+type Snapshot = { score: Score; project?: string };
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
 
 export function createStudio() {
@@ -41,8 +43,8 @@ export function createStudio() {
     [popup, setPopup] = sig(""),
     [toast, say] = sig(""),
     [q, write] = sig(""),
-    [undo, U] = sig<Score[]>([]),
-    [redo, R] = sig<Score[]>([]),
+    [undo, U] = sig<Snapshot[]>([]),
+    [redo, R] = sig<Snapshot[]>([]),
     [busy, wait] = sig(""),
     [pendingPrompt, setPendingPrompt] = sig(""),
     [audioIntent, setAudioIntent] = sig<AudioIntent>(),
@@ -116,6 +118,13 @@ export function createStudio() {
       message("Local storage unavailable. Export a project to save.");
     }
   }
+  function laneChanged(before: Score, after: Score, i: number) {
+    return (
+      partChanged(before, after, i) ||
+      before.effects[i] !== after.effects[i] ||
+      before.levels[i] !== after.levels[i]
+    );
+  }
   // Remember only an unambiguous part. Undo restores its previous context.
   const recent = new WeakMap<Score, number>();
   const focus = (score: Score) => recent.get(score);
@@ -126,13 +135,15 @@ export function createStudio() {
   ) =>
     batch(() => {
       const before = p();
-      score = reuseLanes(before, score);
+      // History already holds immutable scores with their exact lane identities
+      // and follow-up focus. Rebuilding them would break both associations.
+      if (action !== "history") score = reuseLanes(before, score);
       if (action === "edit" && before === score)
         throw Error("No change. Try describing the sound another way.");
       if (action !== "history" && before !== score) {
         if (action !== "load") {
           const touched = score.tracks.flatMap((lane, i) =>
-            lane.length && partChanged(before, score, i) ? [i] : [],
+            lane.length && laneChanged(before, score, i) ? [i] : [],
           );
           const last =
             lead ??
@@ -144,7 +155,10 @@ export function createStudio() {
           if (last !== undefined && score.tracks[last].length)
             recent.set(score, last);
         }
-        U([...undo().slice(-49), before]);
+        U([
+          ...undo().slice(-49),
+          { score: before, project: action === "load" ? title() : undefined },
+        ]);
         R([]);
       }
       set(score);
@@ -165,12 +179,7 @@ export function createStudio() {
       save();
       const at = performance.now();
       score.tracks.forEach((_, i) => {
-        if (
-          partChanged(before, score, i) ||
-          before.levels[i] !== score.levels[i] ||
-          before.effects[i] !== score.effects[i] ||
-          before.bpm !== score.bpm
-        ) {
+        if (laneChanged(before, score, i) || before.bpm !== score.bpm) {
           changed[i] = at;
           for (const animation of lanes[i].getAnimations())
             if (animation.id === "edit") animation.cancel();
@@ -191,9 +200,16 @@ export function createStudio() {
       to = back ? redo() : undo();
     if (!from.length) return;
     message(back ? "Undone" : "Redone");
-    (back ? U : R)(from.slice(0, -1));
-    (back ? R : U)([...to, p()]);
-    apply(from.at(-1)!, "history");
+    const { score, project } = from.at(-1)!;
+    batch(() => {
+      (back ? U : R)(from.slice(0, -1));
+      (back ? R : U)([
+        ...to,
+        { score: p(), project: project === undefined ? undefined : title() },
+      ]);
+      if (project !== undefined) rename(project);
+      apply(score, "history");
+    });
   }
   function travel(back: boolean) {
     if (!locked() && !capture.active()) moveHistory(back);
@@ -360,28 +376,44 @@ export function createStudio() {
   function loadSession(score: Score, name: string) {
     open("");
     capture.discard();
-    rename(name);
-    apply(score, "load");
+    batch(() => {
+      apply(score, "load");
+      rename(name);
+    });
   }
-  let mode: Target | "project" = "project";
+  type ImportMode = Target | "project" | "midi";
+  let mode: ImportMode = "project";
   async function load() {
     const file = refs.file;
     const f = file.files?.[0];
     if (!f) return;
+    const audio = mode !== "project" && mode !== "midi";
     const chosen = audioModel();
-    if (mode !== "project" && !chosen) {
+    if (audio && !chosen) {
       file.value = "";
       requestAudio("Capture");
       return;
     }
-    wait(
-      mode !== "project" && chosen
-        ? chosen.model + " · Interpreting…"
-        : "Opening…",
-    );
+    wait(audio && chosen ? chosen.model + " · Interpreting…" : "Opening…");
     open("");
     try {
-      if (mode === "project") {
+      if (mode === "midi") {
+        if (f.size > maxMidiBytes)
+          throw Error("Choose a MIDI file up to 1 MB.");
+        const score = readMidi(new Uint8Array(await f.arrayBuffer()));
+        loadSession(
+          score,
+          f.name.replace(/\.midi?$/i, "").slice(0, 40) || "Untitled",
+        );
+        message(
+          "MIDI opened · " +
+            score.bars +
+            (score.bars === 1 ? " bar" : " bars") +
+            " · " +
+            score.bpm +
+            " BPM",
+        );
+      } else if (mode === "project") {
         const v = JSON.parse(await f.text());
         loadSession(
           readScore(v.score),
@@ -407,10 +439,15 @@ export function createStudio() {
       wait("");
     }
   }
-  function pick(m: Target | "project") {
+  function pick(m: ImportMode) {
     mode = m;
     const file = refs.file;
-    file.accept = m === "project" ? ".phonon,.json" : "audio/*";
+    file.accept =
+      m === "project"
+        ? ".phonon,.json"
+        : m === "midi"
+          ? ".mid,.midi,audio/midi,audio/x-midi"
+          : "audio/*";
     file.click();
   }
 
@@ -527,6 +564,7 @@ export function createStudio() {
   };
   return {
     p,
+    focus,
     title,
     playing,
     pos,

@@ -233,7 +233,7 @@ async function generate(
     body: JSON.stringify({
       model: c.model,
       messages: [
-        { role: "system", content: instructions },
+        { role: "system", content: instructions(input.score) },
         { role: "user", content: JSON.stringify(input) },
       ],
     }),

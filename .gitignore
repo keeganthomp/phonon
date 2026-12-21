@@ -31,6 +31,8 @@ coverage/
 
 # User projects and captures
 *.phonon
+*.mid
+*.midi
 *.wav
 *.aif*
 *.flac

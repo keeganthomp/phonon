@@ -1,6 +1,9 @@
 //! Allocation-free synthesis for a fixed-size score and one audio context.
 
+mod effects;
 mod voice;
+
+use effects::{Effects, Knobs, Times, DRY};
 
 use std::f32::consts::TAU;
 use voice::{Noise, Voice};
@@ -57,160 +60,6 @@ const PADS: usize = 1;
 const DRUMS: usize = 3;
 const LANES: usize = 5;
 type Grid = [[Event; 128]; LANES];
-
-// Feedback can stall at subnormal amplitudes indefinitely after a note ends.
-fn flush_tail(x: f32) -> f32 {
-    if x.abs() < f32::MIN_POSITIVE {
-        0.
-    } else {
-        x
-    }
-}
-
-// Clearing invalidates history in O(1). Reads stay silent until every
-// location has been overwritten, even if a lane is quickly re-enabled.
-struct Line<const N: usize> {
-    samples: [f32; N],
-    index: usize,
-    full: bool,
-}
-
-impl<const N: usize> Line<N> {
-    const fn new() -> Self {
-        Self {
-            samples: [0.; N],
-            index: 0,
-            full: false,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.index = 0;
-        self.full = false;
-    }
-
-    fn tick(&mut self, input: f32, length: usize, feedback: f32) -> f32 {
-        let tap = if self.full {
-            self.samples[self.index]
-        } else {
-            0.
-        };
-        self.samples[self.index] = flush_tail(input + feedback * tap);
-        self.index += 1;
-        if self.index >= length {
-            self.index = 0;
-            self.full = true;
-        }
-        tap
-    }
-
-    fn allpass(&mut self, input: f32, length: usize) -> f32 {
-        0.75 * self.tick(input, length, 0.5) - 0.5 * input
-    }
-}
-
-// Fixed capacity at 96 kHz, with shorter times above that rate.
-struct Times {
-    delay: usize,
-    comb: [usize; 3],
-    scatter: [usize; 2],
-}
-
-impl Times {
-    fn new(sr: f32) -> Self {
-        let samples = |ms: f32| (ms * sr.min(96000.) * 0.001) as usize;
-        Self {
-            delay: samples(250.),
-            comb: [23.3, 29.7, 37.1].map(samples),
-            scatter: [5.1, 1.7].map(samples),
-        }
-    }
-}
-
-struct Effects {
-    delay: f32,
-    reverb: f32,
-    filter: f32,
-    low: f32,
-    echo: Line<24000>,
-    comb: [Line<3600>; 3],
-    scatter: [Line<512>; 2],
-}
-
-impl Effects {
-    const fn new() -> Self {
-        Self {
-            delay: 0.,
-            reverb: 0.,
-            filter: 0.,
-            low: 0.,
-            echo: Line::new(),
-            comb: [const { Line::new() }; 3],
-            scatter: [const { Line::new() }; 2],
-        }
-    }
-
-    fn clear_room(&mut self) {
-        for line in &mut self.comb {
-            line.clear();
-        }
-        for line in &mut self.scatter {
-            line.clear();
-        }
-    }
-
-    fn clear(&mut self) {
-        self.echo.clear();
-        self.clear_room();
-        self.low = 0.;
-    }
-
-    fn set(&mut self, delay: f32, reverb: f32, filter: f32) {
-        if delay == 0. {
-            self.echo.clear();
-        }
-        if reverb == 0. {
-            self.clear_room();
-        }
-        if filter == 0. {
-            self.low = 0.;
-        }
-        self.delay = delay;
-        self.reverb = reverb;
-        self.filter = filter;
-    }
-
-    fn low_pass(&self, sr: f32) -> f32 {
-        let f = self.filter;
-        if f > 0. {
-            1. / (1. + f.powi(3) * sr / (TAU * 180.))
-        } else {
-            0.
-        }
-    }
-
-    // Two independent sends feed a post-mix low-pass. Disabled sends never
-    // write history, so enabling an effect cannot replay a previous phrase.
-    fn process(&mut self, dry: f32, times: &Times, alpha: f32) -> f32 {
-        let mut output = dry;
-        if self.delay > 0. {
-            output += 0.65 * self.delay * self.echo.tick(dry, times.delay, 0.35);
-        }
-        if self.reverb > 0. {
-            // Three feedback combs followed by two all-pass diffusers.
-            let room = self.comb[0].tick(dry, times.comb[0], 0.69)
-                + self.comb[1].tick(dry, times.comb[1], 0.62)
-                + self.comb[2].tick(dry, times.comb[2], 0.55);
-            let scattered = self.scatter[0].allpass(room, times.scatter[0]);
-            output += 0.22 * self.reverb * self.scatter[1].allpass(scattered, times.scatter[1]);
-        }
-        if alpha > 0. {
-            self.low = flush_tail(self.low + (output - self.low) * alpha);
-            output = self.low;
-        }
-        output
-    }
-}
 
 pub struct Engine {
     grid: Grid,
@@ -312,6 +161,12 @@ impl Engine {
         filter: f32,
         replaced: bool,
     ) {
+        let mut knobs = DRY;
+        knobs[..3].copy_from_slice(&[delay, reverb, filter]);
+        self.configure(index, level, knobs, replaced);
+    }
+
+    fn configure(&mut self, index: usize, level: f32, knobs: Knobs, replaced: bool) {
         if replaced {
             if self.mix_ready {
                 self.edited |= 1 << index;
@@ -319,11 +174,13 @@ impl Engine {
             self.effects[index].clear();
         }
         self.targets[index] = level;
-        if level == 0. {
-            self.effects[index].set(0., 0., 0.);
+        let wet = if level == 0. { DRY } else { knobs };
+        let ramp = if !self.mix_ready || replaced {
+            0
         } else {
-            self.effects[index].set(delay, reverb, filter);
-        }
+            (0.006 / self.dt) as u32
+        };
+        self.effects[index].set(wet, ramp);
     }
 
     // Once per edited lane, after the new tempo and timbre are available.
@@ -461,12 +318,8 @@ impl Engine {
         let steps = self.loop_steps();
         let slew = 150. * dt;
         // Only UI edits can change targets and sends, between render calls.
-        let needs_processing = self.gains != self.targets
-            || self
-                .effects
-                .iter()
-                .any(|fx| fx.delay > 0. || fx.reverb > 0. || fx.filter > 0.);
-        let filters = self.effects.each_ref().map(|fx| fx.low_pass(sr));
+        let needs_processing =
+            self.gains != self.targets || self.effects.iter().any(Effects::active);
         let times = Times::new(sr);
         let bands = Noise::bands(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
@@ -482,6 +335,7 @@ impl Engine {
         }
         let mut next = self.clock;
         for i in 0..n {
+            let at = self.clock;
             self.clock += phase_step;
             if next < self.clock {
                 next = self.trigger_before(self.clock.min(steps), &mut cursors);
@@ -517,7 +371,7 @@ impl Engine {
                     if delta != 0. {
                         self.gains[k] += delta.abs().min(slew).copysign(delta);
                     }
-                    *level = self.effects[k].process(*level, &times, filters[k]);
+                    *level = self.effects[k].process(*level, &times, at);
                 }
             }
             let mut mix = 0.;
@@ -565,9 +419,24 @@ mod wasm {
         reverb: f32,
         filter: f32,
         replaced: bool,
+        highpass: f32,
+        bass: f32,
+        air: f32,
+        drive: f32,
+        compressor: f32,
+        chorus: f32,
+        flanger: f32,
+        tremolo: f32,
+        crush: f32,
     ) {
         let e = &mut *std::ptr::addr_of_mut!(E);
-        e.lane(index, level, delay, reverb, filter, replaced);
+        // Missing trailing arguments from older worklets arrive as NaN.
+        let knobs = [
+            delay, reverb, filter, highpass, bass, air, drive, compressor, chorus, flanger,
+            tremolo, crush,
+        ]
+        .map(|x| if x.is_finite() { x.clamp(0., 1.) } else { 0. });
+        e.configure(index, level, knobs, replaced);
     }
 
     #[no_mangle]

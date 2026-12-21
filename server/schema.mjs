@@ -1,3 +1,6 @@
+import { rackSchema } from "../src/effects.ts";
+import { object, range, choice } from "../src/schema.ts";
+import { editTools, editLimit } from "../src/tools.ts";
 import { periods, transportCommands } from "../src/patch.ts";
 import {
   spokenCommands,
@@ -8,18 +11,6 @@ import {
 } from "../src/performance.ts";
 import { names, kit, pitchedLanes, synthNames } from "../src/score.ts";
 
-const object = (properties, ...required) => ({
-  type: "object",
-  properties,
-  additionalProperties: false,
-  ...(required.length && { required }),
-});
-const range = (minimum, maximum, type = "number") => ({
-  type,
-  minimum,
-  maximum,
-});
-const choice = (values) => ({ type: "integer", enum: values });
 const bars = range(1, 8, "integer");
 const drumIds = kit.map((_, i) => i + 1);
 const tempo = range(40, 220);
@@ -74,56 +65,41 @@ const timing = object(
   "grid",
   "bars",
 );
-const sound = object({ delay: amount, reverb: amount, filter: amount });
-
-function adjustment(score, active) {
-  const pitched = active.some((i) => i !== 3);
-  const pitch = !active.includes(3) ? midi : pitched ? anyPitch : drum;
-  const last = Math.max(...score.tracks.map((t) => t.length));
-  const adjust = object(
-    {
-      lane: choice(active),
-      notes: {
-        type: "array",
-        items: range(1, last, "integer"),
-        minItems: 1,
-      },
-      match: pitch,
-      pitch,
-      shift: range(-128, 128),
-      gain: range(0.01, 4),
-      ...(pitched && {
-        transpose: range(-87, 87, "integer"),
-        stretch: range(0.01, 128),
-      }),
-    },
-    "lane",
-  );
-  return object({ adjust }, "adjust");
-}
-
 function changes(score) {
-  const lanes = {};
-  score?.tracks.forEach((track, i) => {
-    if (track.length) lanes[i] = sound;
-  });
+  const active =
+    score?.tracks.flatMap((track, i) => (track.length ? [i] : [])) ?? [];
   const options = [
     edit,
     object({
       ...controls,
-      ...(lanes[0] && { style }),
-      ...(lanes[4] && { synth }),
+      ...(active.includes(0) && { style }),
+      ...(active.includes(4) && { synth }),
     }),
   ];
-  const from = pitchedLanes.filter((i) => lanes[i]);
-  const active = Object.keys(lanes).map(Number);
+  const from = pitchedLanes.filter((i) => active.includes(i));
   if (active.length) {
+    // Declare the rack once instead of expanding twelve knobs on each
+    // track for both single and multi-step replies. Earlier steps in a
+    // batch can grow the loop and change the valid note indices.
+    const actions = (batch) =>
+      Object.entries(editTools).map(([id, tool]) =>
+        object({ [id]: tool.schema(score, active, batch) }, id),
+      );
     options.push(
-      object({ effects: object(lanes) }, "effects"),
-      adjustment(score, active),
+      ...actions(false),
+      object(
+        {
+          edits: {
+            type: "array",
+            items: { anyOf: actions(true) },
+            description: `Apply up to ${editLimit} edits in order.`,
+          },
+        },
+        "edits",
+      ),
     );
   }
-  const to = pitchedLanes.filter((i) => !lanes[i]);
+  const to = pitchedLanes.filter((i) => !active.includes(i));
   // Only expose moves that cannot overwrite a part. Keep them separate
   // from arrangement edits so changing an instrument cannot change notes.
   if (from.length && to.length)
@@ -253,8 +229,16 @@ function closeSchema(take) {
 
 export function responseSchema(input, guide) {
   const { score, take, previous, correction } = input;
+  const canEdit = !take || (take.target === "Auto" && !previous && !correction);
+  const root =
+    canEdit && score?.tracks.some((t) => t.length)
+      ? { $defs: { rack: rackSchema } }
+      : {};
   if (!take)
-    return { anyOf: [...changes(score), transport(transportCommands)] };
+    return {
+      ...root,
+      anyOf: [...changes(score), transport(transportCommands)],
+    };
   const { target } = take;
   const auto = target === "Auto";
   const anyOf = [
@@ -268,11 +252,13 @@ export function responseSchema(input, guide) {
       lanes.length &&
       (auto || (lanes.length === 1 && lanes[0] === destinations[target]))
     )
-      anyOf.push(adjustment(previous, lanes));
-  } else if (auto && !correction)
+      anyOf.push(
+        object({ adjust: editTools.adjust.schema(previous, lanes) }, "adjust"),
+      );
+  } else if (canEdit)
     anyOf.push(
       object({ edit: { anyOf: changes(score) } }, "edit"),
       transport(spokenCommands),
     );
-  return { anyOf };
+  return { ...root, anyOf };
 }

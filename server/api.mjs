@@ -182,7 +182,7 @@ export async function api(request, env) {
           { score, take, correction, previous, focus },
           audio,
         )
-      : await complete(vendor, key, model, instructions, {
+      : await complete(vendor, key, model, instructions(score), {
           score,
           request: data.request,
           focus,

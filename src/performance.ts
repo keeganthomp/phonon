@@ -1,8 +1,9 @@
+import { adjustRules } from "./adjust.ts";
 import { chatAudioModel } from "./catalog.ts";
+import { grids, quantizeNotes } from "./transform.ts";
 import { shapeInstructions, shapedPart } from "./shape.ts";
 import { timingReference, type Cue } from "./timing.ts";
 import {
-  adjustRules,
   applyPatch,
   arrange,
   drumMap,
@@ -93,7 +94,7 @@ export function validTake(take: Phrase): boolean {
   return valid(take.hits, true) && valid(take.tones, false);
 }
 
-export const subdivisions = [0, 4, 8, 12, 16, 24, 32];
+export const subdivisions = [0, ...grids];
 export const spokenCommands = [...transportCommands, "stop listening"];
 
 // Expose breaks between clusters of measurements. Only the selected model
@@ -215,7 +216,7 @@ export function takeInstructions(
       `The user is correcting previous, their last interpretation. Use previous.lead for unnamed notes or "that" unless the user specifies a track. Each previous track contains [start,pitch,length,velocity] in sixteenths. For a local correction on the same part, return a top-level adjust only, applied to previous. ${adjustRules} For another instrument or a new interpretation, rework the recording with the requested changes. Respect the current target and preserve everything else.`,
     auto &&
       !correcting &&
-      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Never combine actions. Rules inside edit only:\n${score && !hasMusic(score) ? patternRules : editRules}`,
+      `Speech alone: return {"transport":"play"} using ${spokenCommands.join(", ")}. For a spoken edit wrap the change in "edit", e.g. {"edit":{"bpm":108}}. Keep speech edits separate from transport and recorded music. Rules inside edit only:\n${score && !hasMusic(score) ? patternRules : editRules}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -306,60 +307,16 @@ function placement(value: unknown, sessionBpm: number) {
     throw Error("The model missed the beat. Try a shorter phrase.");
   const steps = (ms: number) => (ms * bpm) / 15000;
   const place = (notes: Note[], origin: number, pitched: boolean) => {
-    const original = notes.map((n) => steps(n[0] - origin) + offset);
-    const targets = original.map((t) => {
-      if (!grid || !strength) return t;
-      const pair = 32 / grid;
-      const index = Math.floor(t / pair);
-      // The same triplet boundary must compare equal from either side.
-      const nearest = [
-        index * pair,
-        (index + swing) * pair,
-        (index + 1) * pair,
-      ].reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a));
-      // A late hit must not round into a new, otherwise empty bar.
-      const end = (bars ?? 8) * 16;
-      if (nearest >= 128 || (t < end && nearest >= end)) return t;
-      return nearest;
-    });
-    for (let i = 0; i < notes.length; i++) {
-      // Detect shared grid slots before blending. Even a partial snap
-      // can squeeze a flam into a single audible attack.
-      const t = original[i];
-      const target = targets[i];
-      notes[i][0] =
-        target === targets[i - 1] || target === targets[i + 1]
-          ? t
-          : strength === 1
-            ? target
-            : t + (target - t) * strength;
-      if (notes[i][0] >= 128)
-        throw Error("Take exceeds eight bars. Try a shorter phrase.");
-    }
-    // Move a connected release with the following attack. Snapping just
-    // the starts can turn a single sung line into chords and holes.
-    if (pitched && grid && strength) {
-      const connected = steps(20);
-      for (let i = 1; i < notes.length; i++) {
-        const prev = notes[i - 1];
-        const interval = original[i] - original[i - 1];
-        const gap = interval - prev[2];
-        if (
-          gap < -connected ||
-          original[i - 2] === original[i - 1] ||
-          original[i] === original[i + 1] ||
-          !interval
-        )
-          continue;
-        const span = notes[i][0] - prev[0];
-        // Only shorten a detached note if snapping would erase its rest.
-        // Keep its fraction of the interval so the attack stays distinct.
-        if (gap > connected) {
-          if (span <= prev[2])
-            prev[2] = Math.max(0.1, (prev[2] * span) / interval);
-        } else prev[2] = clamp(span - gap, 0.1, 128);
-      }
-    }
+    for (const note of notes) note[0] = steps(note[0] - origin) + offset;
+    if (grid && strength)
+      quantizeNotes(
+        notes,
+        { grid, swing, strength },
+        (bars ?? 8) * 16,
+        pitched ? steps(20) : 0,
+      );
+    if (notes.some(([at]) => at >= 128))
+      throw Error("Take exceeds eight bars. Try a shorter phrase.");
   };
   return { bpm, bars, steps, place };
 }

@@ -916,3 +916,81 @@ test("a pinned lane has no guide backing and corrections or breaks use a full sc
   ]);
   assert.equal(await send({ ...sung, tones }), undefined);
 });
+
+const chain = {
+  edits: [
+    { region: { op: "trim", from: 16, to: 32 } },
+    { transform: { op: "transpose", lane: 0, interval: 2 } },
+    { adjust: { lane: 0, notes: [1], gain: 0.75 } },
+    {
+      effects: { 0: { chorus: 0.3, highpass: 0.15 }, 3: { compressor: 0.35 } },
+    },
+  ],
+};
+for (const vendor of Object.keys(ids))
+  for (const spoken of [true, false]) {
+    test(
+      vendor +
+        " applies a complete " +
+        (spoken ? "spoken" : "typed") +
+        " tool chain with one generation",
+      async (t) => {
+        const state = studio(
+          t,
+          JSON.stringify(spoken ? { edit: chain } : chain),
+        );
+        const provider = await select(vendor);
+        const before = demo();
+        const phrase = { ...take, target: "Auto", shape: true };
+        const result = spoken
+          ? interpretReply(
+              before,
+              phrase,
+              await perform(before, phrase, provider, clip),
+            ).score
+          : await agent(
+              before,
+              "Keep bar two. Transpose Keys up two, soften its first note, add chorus and high-pass to Keys and compress drums.",
+              provider,
+            );
+        assert.equal(result.bars, 1);
+        // The final key from bar one rings 0.8 steps into the selection.
+        const [at, note, duration, velocity] = result.tracks[0][0];
+        assert.deepEqual([at, note, velocity], [0, 78, 0.75]);
+        assert.ok(Math.abs(duration - 0.8) < 1e-9);
+        assert.deepEqual(result.tracks[0][1], [0, 74, 2.8]);
+        assert.equal(result.effects[0].chorus, 0.3);
+        assert.equal(result.effects[3].compressor, 0.35);
+        assert.equal(state.upstream.length, 2);
+        const body = JSON.parse(state.upstream[1].options.body);
+        const system =
+          body.instructions ?? body.systemInstruction.parts[0].text;
+        for (const name of [
+          "edits",
+          "region",
+          "harmonize",
+          "drive",
+          "chorus",
+          "arpeggiate",
+        ])
+          assert.ok(system.includes(name), name);
+        if (vendor === "gemini") {
+          const schema = body.generationConfig.responseJsonSchema;
+          const options = spoken
+            ? schema.anyOf.find((s) => s.properties.edit).properties.edit.anyOf
+            : schema.anyOf;
+          const batch = options.find((s) => s.properties.edits).properties
+            .edits;
+          const inner = (id) =>
+            batch.items.anyOf.find((s) => s.properties[id]).properties[id]
+              .properties;
+          assert.equal(inner("effects")[0].$ref, "#/$defs/rack");
+          assert.equal(schema.$defs.rack.properties.chorus.maximum, 1);
+          assert.equal(inner("effects")[4], undefined);
+          assert.equal(inner("adjust").notes.items.maximum, 128);
+          assert.deepEqual(inner("transform").lane.enum, [0, 1, 2, 3]);
+        }
+        assert.deepEqual(before, demo());
+      },
+    );
+  }

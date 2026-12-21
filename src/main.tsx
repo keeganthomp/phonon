@@ -1,3 +1,4 @@
+import { effectIds, processors } from "./effects.ts";
 import { render } from "solid-js/web";
 import { createMemo, For, Show } from "solid-js";
 import { createStudio } from "./studio";
@@ -58,11 +59,20 @@ function App() {
     return { notes, scale: createMemo(() => pitchScale(lane, notes())) };
   });
   const route = () => provider()?.model + " · Audio";
-  const effects = (lane: number) =>
-    Object.entries(p().effects[lane])
-      .filter(([, amount]) => amount > 0)
-      .map(([name, amount]) => name + " " + Math.round(amount * 100) + "%")
-      .join(" · ");
+  const effects = names.map((_, lane) =>
+    createMemo(() =>
+      effectIds
+        .filter((id) => p().effects[lane][id])
+        .map(
+          (id) =>
+            processors[id].label +
+            " " +
+            Math.round(p().effects[lane][id]! * 100) +
+            "%",
+        )
+        .join(" · "),
+    ),
+  );
   const readout = () =>
     opening()
       ? "Opening mic…"
@@ -107,7 +117,7 @@ function App() {
           </button>
           <button
             class="export"
-            title="Export audio or project"
+            title="Export audio, MIDI or project"
             disabled={sessionLocked()}
             onclick={() => open("Export")}
           >
@@ -147,10 +157,11 @@ function App() {
         <button
           class="help"
           disabled={sessionLocked()}
-          title="Help"
-          onclick={() => open("Quick start")}
+          title={empty() ? "Help" : "Browse editing prompts"}
+          onclick={() => open(empty() ? "Quick start" : "Tools")}
         >
-          Quick start <I n="help" />
+          {empty() ? "Quick start" : "Tools"}{" "}
+          <I n={empty() ? "help" : "tools"} />
         </button>
         <div class="message" aria-live="polite">
           <Show when={readout()} keyed>
@@ -221,10 +232,10 @@ function App() {
                   classList={{ muted: !p().levels[i()] }}
                 >
                   <small
-                    classList={{ fx: !!effects(i()) }}
-                    title={effects(i()) || "Dry"}
+                    classList={{ fx: !!effects[i()]() }}
+                    title={effects[i()]() || "Dry"}
                   >
-                    {effects(i()) ? "FX" : "0" + (i() + 1)}
+                    {effects[i()]() ? "FX" : "0" + (i() + 1)}
                   </small>
                   {trackName(p(), i())}
                   <i ref={(el) => (meters[i()] = el)} />

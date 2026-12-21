@@ -1,3 +1,4 @@
+import { effectIds } from "./effects.ts";
 import { hasMusic, type Note, type Score } from "./score.ts";
 
 // Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
@@ -26,6 +27,7 @@ export function grid(score: Score) {
   for (const patch of changes(score)) values.set(patch.values, patch.offset);
   return values;
 }
+const inserts = effectIds.slice(3);
 export function mix(score: Score, previous?: Score) {
   return score.effects.map(({ delay, reverb, filter }, i) => [
     score.tracks[i].length ? score.levels[i] : 0,
@@ -33,6 +35,7 @@ export function mix(score: Score, previous?: Score) {
     reverb,
     filter,
     previous && previous.tracks[i] !== score.tracks[i] ? 1 : 0,
+    ...inserts.map((id) => score.effects[i][id] ?? 0),
   ]);
 }
 function timbreChanged(before: Score, after: Score, lane: number) {
@@ -87,9 +90,7 @@ export function reuseLanes(prev: Score, next: Score) {
   );
   const effects = next.effects.map((fx, i) => {
     const last = prev.effects[i];
-    return fx.delay === last.delay &&
-      fx.reverb === last.reverb &&
-      fx.filter === last.filter
+    return effectIds.every((id) => (fx[id] ?? 0) === (last[id] ?? 0))
       ? last
       : fx;
   });
