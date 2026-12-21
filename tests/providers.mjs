@@ -25,7 +25,16 @@ test("OpenAI discovery and Responses output ignore non-message items", async (t)
     assert.equal(url, "https://api.openai.com/v1/responses");
     const body = JSON.parse(init.body);
     assert.equal(body.store, false);
-    assert.deepEqual(JSON.parse(body.input), input);
+    assert.equal(body.text.format.type, "json_object");
+    assert.deepEqual(body.input, [
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: JSON.stringify(input) },
+          { type: "input_text", text: "Return one JSON object." },
+        ],
+      },
+    ]);
     assert.equal(body.instructions, prompt);
     return Response.json({
       status: "completed",

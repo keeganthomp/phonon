@@ -131,6 +131,62 @@ function geminiFailure(response, error) {
     );
 }
 
+// Never echo provider text or arbitrary parameter names. They may contain
+// the caller's key, recording, score or prompt.
+function openaiFailure(status, error, body) {
+  const code = error?.code ?? error?.type;
+  const param = typeof error?.param === "string" ? error.param : "";
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (status === 429) {
+    if (code === "insufficient_quota" || code === "billing_hard_limit_reached")
+      fail(
+        429,
+        "OpenAI API quota exhausted. Check project billing and limits.",
+      );
+    if (code === "rate_limit_exceeded")
+      fail(429, "OpenAI rate limit reached. Wait a moment and retry.");
+    return;
+  }
+  if (status !== 400 && status !== 422) return;
+  if (code === "invalid_api_key")
+    fail(401, "OpenAI rejected the key. Reconnect with a valid API key.");
+  if (code === "context_length_exceeded" || code === "audio_too_large")
+    fail(400, "OpenAI input too long. Try a shorter phrase or a smaller loop.");
+  if (code === "content_policy_violation")
+    fail(400, "OpenAI blocked this request. Try a different phrase.");
+  if (param === "service_tier")
+    fail(400, "OpenAI denied this service tier. Check project settings.");
+  if (param === "model" || code === "model_not_found")
+    fail(
+      400,
+      "Model unavailable for this request. Choose another OpenAI model.",
+    );
+  if (
+    code === "invalid_audio" ||
+    /input_audio|audio_url/.test(param) ||
+    /audio (?:input|format)|input_audio|audio_url|decode (?:the )?audio/i.test(
+      message,
+    )
+  )
+    fail(400, "OpenAI couldn’t read this clip. Try a different audio model.");
+  if (
+    /json_object|word ['"]?json|response_format/i.test(message) ||
+    /^(?:response_format|text\.format)(?:\.|$)/.test(param)
+  )
+    fail(400, "OpenAI declined the score format. Choose another model.");
+  if (!body)
+    fail(400, "OpenAI couldn’t list models. Check the API project and key.");
+  if (code === "unsupported_parameter" || code === "unsupported_value")
+    fail(
+      400,
+      "This OpenAI model doesn’t support a request setting. Switch models.",
+    );
+  fail(
+    status,
+    `OpenAI couldn’t process this request (${status}). Try another model.`,
+  );
+}
+
 function checkProvider(provider, key) {
   if (provider !== "openai" && provider !== "gemini")
     fail(400, "Choose OpenAI or Google Gemini.");
@@ -171,9 +227,8 @@ async function request(
   const { status } = response;
   if (status >= 300 && status < 400)
     fail(502, "Provider redirect blocked to protect your API key.");
+  const error = (await response.json().catch(() => null))?.error;
   if (google) {
-    const problem = await response.json().catch(() => null);
-    const error = problem?.error;
     geminiFailure(response, error);
     // Some Gemini versions reject a grammar before generation. Only in that
     // case retry as JSON, with the same deadline, audio and selected model.
@@ -187,9 +242,25 @@ async function request(
       const { responseJsonSchema, ...generationConfig } = body.generationConfig;
       return request(url, key, { ...body, generationConfig }, signal);
     }
+    if (status === 400)
+      fail(400, "Gemini rejected this request. Try another model.");
+  } else {
+    // Retry only a pre-generation rejection of the optional JSON setting.
+    // Keep the original prompt, audio, model, validator and timeout.
+    if (
+      status === 400 &&
+      body?.text?.format?.type === "json_object" &&
+      (error?.code === "unsupported_parameter" ||
+        error?.code === "unsupported_value") &&
+      ["text.format", "text.format.type", "response_format"].includes(
+        error.param,
+      )
+    ) {
+      const { text, ...plain } = body;
+      return request(url, key, plain, signal);
+    }
+    openaiFailure(status, error, body);
   }
-  if (status === 400)
-    fail(400, `${name} rejected this request. Try another model.`);
   if (status === 401)
     fail(401, `${name} rejected the key. Check your API key.`);
   if (status === 402)
@@ -315,26 +386,22 @@ export async function complete(
     )
       parts = [{ text: choice.message.content }];
   } else if (provider === "openai") {
-    const content =
-      audio === undefined
-        ? text
-        : [
-            {
-              role: "user",
-              content: [
-                { type: "input_text", text },
-                {
-                  type: "input_audio",
-                  audio_url: "data:audio/wav;base64," + audio,
-                },
-                ...(cue ? [{ type: "input_text", text: cue }] : []),
-              ],
-            },
-          ];
+    // JSON mode checks the input messages. Top-level instructions alone
+    // can fail validation, even when the score itself is serialized JSON.
+    const content = [{ type: "input_text", text }];
+    if (audio !== undefined)
+      content.push({
+        type: "input_audio",
+        audio_url: "data:audio/wav;base64," + audio,
+      });
+    content.push({
+      type: "input_text",
+      text: (cue ? cue + "\n" : "") + "Return one JSON object.",
+    });
     const result = await request(openai + "/responses", key, {
       model,
       instructions,
-      input: content,
+      input: [{ role: "user", content }],
       store: false,
       max_output_tokens: maxTokens,
       text: { format: { type: "json_object" } },

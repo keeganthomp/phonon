@@ -43,6 +43,10 @@ Try **Play example** in an empty studio to hear Glint, a four-bar project with a
 - The browser saves the latest score and title. Audio and keys stay out of project files. Built-in providers use a same-origin server and an encrypted session handle bound to the user and provider. The tab keeps it in memory until reload or disconnect. Handles expire after eight hours.
 - The development API accepts only same-origin loopback requests. A hosted worker needs a trusted gateway to authenticate users, strip any client-supplied `oai-authenticated-user-id` header and supply a stable identity. Do not expose the worker directly. Set `PHONON_SESSION_SECRET` server-side to 32 random bytes encoded as base64. Never put secrets in source or client build variables.
 
+### If OpenAI rejects an edit
+
+For Responses API models, Phonon requests JSON in the input message for both edits and recordings. If OpenAI explicitly rejects the JSON format setting before generation, Phonon can retry once without that setting on the same model and deadline. The same score validator checks both responses. Other rejections leave the project unchanged. Retry a restored draft with **Send** or a retained recording with **Retry take**. Reloading the tab clears the recording.
+
 ### If Gemini is busy
 
 Phonon retries explicit capacity errors and short rate limits up to twice on the same model, with backoff, jitter and one client deadline. It respects the provider’s wait time. Authentication, billing and daily quota errors stop immediately. Prompts return to the input on failure. After a failed take, choosing another audio model opens Review with the same recording. **Retry take with Gemini 3.5 Flash-Lite** explicitly switches the session and resends the take using the same Gemini connection. It only appears after capacity or quota failures if that connection offers Flash-Lite. Nothing switches automatically.

@@ -69,6 +69,29 @@ function studio(t, reply = edit) {
             }
           : { data: [{ id: ids.openai }] },
       );
+    // Responses validates JSON mode against input messages. Instructions,
+    // user-entered keywords and base64 audio must not be needed to pass.
+    if (!google) {
+      const { input, text } = JSON.parse(options.body);
+      const parts = Array.isArray(input) ? input.flatMap((m) => m.content) : [];
+      if (
+        text?.format?.type === "json_object" &&
+        !parts.some(
+          (part) => part.type === "input_text" && /\bJSON\b/i.test(part.text),
+        )
+      )
+        return Response.json(
+          {
+            error: {
+              type: "invalid_request_error",
+              param: "input",
+              message:
+                "Input messages must contain the word JSON to use json_object.",
+            },
+          },
+          { status: 400 },
+        );
+    }
     return Response.json(
       google
         ? {
@@ -141,7 +164,7 @@ for (const vendor of Object.keys(ids))
       assert.ok(!JSON.stringify(data).includes(key));
       assert.deepEqual(JSON.parse(state.client[1].options.body).score, before);
       assert.deepEqual(
-        JSON.parse(data.input ?? data.contents[0].parts[0].text),
+        JSON.parse((data.input?.[0].content ?? data.contents[0].parts)[0].text),
         JSON.parse(modelText({ score: before, request: prompt })),
       );
     },
@@ -274,6 +297,7 @@ for (const vendor of Object.keys(ids))
                 type: "input_audio",
                 audio_url: "data:audio/wav;base64," + clip,
               },
+              { type: "input_text", text: "Return one JSON object." },
             ],
           },
         ]);
@@ -1047,4 +1071,73 @@ test("guide articulation is explicit, pitched only and cannot fill a long rest",
     ),
     undefined,
   );
+});
+
+test("only an unsupported OpenAI JSON option can retry once on the same model and deadline", async (t) => {
+  const state = studio(t, labels);
+  const chosen = await select("openai");
+  const rejected = () =>
+    Response.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          param: "text.format.type",
+          code: "unsupported_value",
+          message: key,
+        },
+      },
+      { status: 400 },
+    );
+  state.reject = [rejected()];
+  const base = emptyScore();
+  const raw = await perform(base, take, chosen, clip);
+  assert.equal(raw, labels);
+  assert.deepEqual(interpretReply(base, take, raw).lanes, [0]);
+  assert.equal(state.upstream.length, 3);
+  const [, a, b] = state.upstream;
+  assert.equal(a.url, b.url);
+  assert.equal(a.options.signal, b.options.signal);
+  const { text, ...plain } = JSON.parse(a.options.body);
+  assert.equal(text.format.type, "json_object");
+  assert.deepEqual(JSON.parse(b.options.body), plain);
+  assert.equal(plain.model, chosen.model);
+  assert.ok(plain.input[0].content.some((p) => p.text?.includes("JSON")));
+  state.reject = [rejected(), rejected()];
+  await assert.rejects(agent(base, prompt, chosen), /score format/);
+  assert.equal(state.upstream.length, 5);
+  assert.deepEqual(base, emptyScore());
+});
+
+test("OpenAI request errors give safe guidance without echoing user data or replaying an edit", async (t) => {
+  const state = studio(t);
+  const provider = await select("openai");
+  const before = demo();
+  for (const [status, code, param, expected] of [
+    [400, "invalid_api_key", null, /key/],
+    [400, "invalid_request_error", "model", /Model unavailable/],
+    [400, "unsupported_parameter", "service_tier", /service tier/],
+    [400, "invalid_audio", "input", /clip/],
+    [400, "unsupported_value", "max_output_tokens", /request setting/],
+    [400, "context_length_exceeded", "input", /too long/],
+    [400, "content_policy_violation", "input", /blocked/],
+    [400, null, "text.format", /score format/],
+    [400, "unknown", key, /\(400\)/],
+    [422, null, null, /\(422\)/],
+    [429, "insufficient_quota", null, /billing/],
+    [429, "rate_limit_exceeded", null, /rate limit/],
+  ]) {
+    const requests = state.upstream.length;
+    state.reject = [
+      Response.json(
+        { error: { code, param, message: key + prompt + provider.ticket } },
+        { status, headers: { "retry-after": "1" } },
+      ),
+    ];
+    await assert.rejects(agent(before, prompt, provider), expected);
+    const { body } = state.client.at(-1);
+    for (const secret of [key, prompt, provider.ticket])
+      assert.ok(!body.includes(secret));
+    assert.equal(state.upstream.length, requests + 1);
+    assert.deepEqual(before, demo());
+  }
 });
