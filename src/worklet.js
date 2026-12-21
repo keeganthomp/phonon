@@ -42,6 +42,7 @@ class Music extends AudioWorkletProcessor {
       this.p = d.p;
       this.play = d.play;
       this.loop = d.loop;
+      this.probe = d.onset ? this.e.remaining(this.rate, d.p.bpm) : 0;
       this.port.postMessage(true);
     };
   }
@@ -64,6 +65,7 @@ class Music extends AudioWorkletProcessor {
     const left = this.loop ? Infinity : this.e.remaining(this.rate, p.bpm);
     const frames = Math.min(left, out.length);
     const clock = this.e.render(frames, this.rate, p.bpm, p.style);
+    const initialFade = this.fade;
     if (
       this.fade === 1 &&
       out.length === this.quantum.length &&
@@ -78,6 +80,20 @@ class Music extends AudioWorkletProcessor {
           (this.audio[i] * this.fade + this.offset * (1 - this.fade)) *
           Math.min(1, (left - i - 1) * this.fadeStep);
       }
+    if (this.probe) {
+      // Measure once, within the first pass. A fading previous note cannot
+      // qualify by itself: the fresh signal must also reach -60 dBFS.
+      const end = Math.min(this.probe, frames);
+      this.probe -= end;
+      for (let i = 0; i < end; i++) {
+        if (Math.abs(out[i]) < 0.001) continue;
+        const gain = Math.min(1, initialFade + (i + 1) * this.fadeStep);
+        if (Math.abs(this.audio[i]) * gain < 0.001) continue;
+        this.probe = 0;
+        this.port.postMessage((currentFrame + i) / this.rate);
+        break;
+      }
+    }
     if (left <= out.length) {
       out.fill(0, frames);
       this.last = 0;

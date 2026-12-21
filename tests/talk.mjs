@@ -105,6 +105,67 @@ test("Talk keeps quiet held notes, whistles and short noisy hits", () => {
   const manual = room(48000, false);
   for (let i = 0; i < 50; i++) manual.push(0.012);
   assert.equal(manual.gate.finish().length, 48000);
+  assert.equal(manual.gate.lastTailMs, 0);
+});
+
+test("Talk waits through consonants and spoken pauses before a soft bass ending", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    const { gate, push } = room(rate);
+    function play(frames, noise, voice) {
+      for (let i = 0; i < frames; i++)
+        assert.equal(push(noise, voice), undefined);
+    }
+    const bass = (t) => 0.0045 * Math.sin(82 * t);
+    play(55, 0, bass);
+    play(25, 0);
+    const clip = push(0);
+    assert.equal(gate.lastTailMs, 520);
+    assert.equal(clip.length, Math.round(1.19 * rate));
+
+    // Speech-like vowels with a burst of frication. Even a sustained
+    // ending should respect an earlier long pause.
+    play(31, 0, (t) => 0.09 * Math.sin(155 * t));
+    play(4, 0.05);
+    play(15, 0, (t) => 0.08 * Math.sin(185 * t));
+    play(28, 0);
+    play(55, 0, bass);
+    play(31, 0);
+    assert.equal(push(0).length, Math.round(2.75 * rate));
+    assert.equal(gate.lastTailMs, 640);
+  }
+});
+
+test("Talk keeps a breath after sustained singing in the same phrase", () => {
+  const vowel = (t) => 0.08 * Math.sin(220 * t);
+  for (const [held, rest, noise] of [
+    [64, 25, 0], // 500 ms mid-line breath
+    [33, 27, 0], // 540 ms after a shorter syllable
+    [64, 28, 0.00275], // Still above the room floor
+  ]) {
+    const { gate, push } = room(48000);
+    for (let i = 0; i < 40; i++) push(0, vowel);
+    for (let i = 0; i < 4; i++) push(0);
+    for (let i = 0; i < held; i++) push(0, vowel);
+    for (let i = 0; i < rest; i++) assert.equal(push(noise), undefined);
+    for (let i = 0; i < 10; i++) push(0, vowel);
+    assert.equal(gate.finish().length, (54 + held + rest) * 960);
+  }
+});
+
+test("a sustained vowel keeps room for a skipped beat at 100 BPM", () => {
+  const { gate, push } = room(48000);
+  const vowel = (t) => 0.08 * Math.sin(220 * t);
+  for (const [held, rest] of [
+    [24, 6],
+    [24, 6],
+    [24, 6],
+    [30, 30],
+  ]) {
+    for (let i = 0; i < held; i++) assert.equal(push(0, vowel), undefined);
+    for (let i = 0; i < rest; i++) assert.equal(push(0), undefined);
+  }
+  for (let i = 0; i < 10; i++) push(0, vowel);
+  assert.equal(gate.finish().length, 160 * 960);
 });
 
 test("cadence respects earlier rests, including a late hit after a shorter pattern", () => {
@@ -343,7 +404,10 @@ test("Talk shortens the wait for steady pairs and keeps space for skipped hits",
     assert.equal(tail([120, 120, 120, 120, 120]), 300);
     assert.equal(tail(Array(7).fill(200)), 380);
     assert.equal(tail(Array(7).fill(240)), 460);
+    assert.equal(tail([200, 220, 220, 180, 200, 220, 200]), 480);
+    assert.equal(gate.lastTailMs, 480);
     // A deliberate rest or an irregular rhythm keeps the longer pause.
+    assert.equal(tail([200, 220, 220, 180, 200, 220, 200, 440, 200]), 620);
     assert.equal(tail([240, 160, 240, 160, 240, 440]), 620);
     assert.equal(tail([240, 240, 240, 240, 240, 480, 240]), 620);
     assert.equal(tail([200, 220, 280, 200, 240, 200, 240]), 620);

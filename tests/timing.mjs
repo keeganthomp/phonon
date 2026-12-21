@@ -53,15 +53,55 @@ test("a strong swing pattern leaves a deliberate late accent in place", () => {
   }
 });
 
-test("accented vocal and drum triplets share a stable pulse across early and late syllables", () => {
+test("vocal and drum triplets keep their pulse through a crescendo and timing jitter", () => {
   const jitter = [-21, 10, 4, -15, 19, 3, 3, -12, 14, 6, -15, 19];
   const times = jitter.map((delta, i) => 120 + i * 200 + delta);
-  for (const guide of guides(times, (i) => (i % 3 ? 0.6 : 0.9))) {
+  const crescendo = (i) => (i % 3 ? 0.52 : 0.69) + Math.floor(i / 3) * 0.08;
+  for (const guide of guides(times, crescendo)) {
     assert.ok(Math.abs(guide.bpm - 100) <= 2);
     assert.equal(guide.bars, 1);
     assert.deepEqual(
       guide.grid,
       [0, 1.33, 2.67, 4, 5.33, 6.67, 8, 9.33, 10.67, 12, 13.33, 14.67],
+    );
+  }
+});
+
+test("triplet rests preserve later accents without moving overdubs onto a new clock", () => {
+  const jitter = [0, -12, 8, 4, -10, 11, -15, 18, -3, 10, -8, 16];
+  const levels = [
+    0.92, 0.61, 0.67, 0.79, 0.58, 0.71, 0.93, 0.67, 0.54, 0.83, 0.59, 0.7,
+  ];
+  for (const bpm of [80, 100, 125, 155])
+    for (const rests of [[6], [4, 8], [3, 7]]) {
+      const slots = jitter.map((_, i) => i).filter((i) => !rests.includes(i));
+      const times = slots.map((i) => Math.round((i * 20000) / bpm) + jitter[i]);
+      const strength = (i) => levels[slots[i]];
+      for (const guide of guides(times, strength)) {
+        assert.ok(Math.abs(guide.bpm - bpm) <= 2);
+        assert.equal(guide.bars, 1);
+        assert.deepEqual(
+          guide.grid,
+          slots.map((i) => Number(((4 * i) / 3).toFixed(2))),
+        );
+      }
+      for (const guide of guides(times, strength, 108)) {
+        assert.equal(guide.bpm, 108);
+        guide.grid.forEach((at, i) =>
+          assert.ok(Math.abs((at * 15000) / 108 - times[i]) < 1),
+        );
+      }
+    }
+});
+
+test("straight eighths with a rest need clear three-way accents to suggest triplets", () => {
+  const slots = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11];
+  const times = slots.map((i) => i * 200);
+  for (const guide of guides(times, (i) => (slots[i] % 2 ? 0.6 : 0.9))) {
+    assert.equal(guide.bpm, 150);
+    assert.deepEqual(
+      guide.grid,
+      slots.map((i) => i * 2),
     );
   }
 });

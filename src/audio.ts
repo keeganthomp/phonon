@@ -2,7 +2,8 @@ import { renderLoop, frameCount } from "./render.ts";
 import RenderWorker from "./render.worker?worker&inline";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
-import { schedule } from "./schedule.ts";
+import { outputTime, schedule } from "./schedule.ts";
+import type { OnSound } from "./latency.ts";
 import type { Score } from "./score.ts";
 const mod = fetch(file)
   .then((r) => r.arrayBuffer())
@@ -26,6 +27,10 @@ export async function init(cb: (meter: Float64Array | null) => void) {
             output?.acknowledge();
             return;
           }
+          if (typeof data === "number") {
+            output?.sounded(outputTime(ctx, data));
+            return;
+          }
           if (data) node.port.postMessage(false);
           if (output?.current()) cb(data);
         };
@@ -41,8 +46,9 @@ export function update(
   play: boolean,
   seek: number | undefined,
   loop: boolean,
+  onSound?: OnSound,
 ) {
-  output?.submit(p, play, seek, loop);
+  output?.submit(p, play, seek, loop, onSound);
 }
 export function download(blob: Blob, name: string) {
   const a = document.createElement("a");

@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { flashLite, modelName } from "./catalog.ts";
+import { flashLite, modelName, comparisonIds } from "./catalog.ts";
 import { modelText } from "./context.ts";
 import {
   applyPatch,
@@ -316,4 +316,25 @@ export function createModels() {
       }
     },
   };
+}
+
+// Keep the comparison short. Resolve IDs only against the user's connected
+// providers, including dated Astra snapshots when the alias is unavailable.
+export function comparisonModels(models: ReturnType<typeof createModels>) {
+  const choices: Provider[] = [];
+  const active = models.active();
+  if (active && receivesAudio(active)) choices.push(active);
+  for (const vendor of ["openai", "gemini"] as const) {
+    const cloud = models.cloud(vendor);
+    if (!cloud) continue;
+    const ids = cloud.models.filter((id) => audioCapable(vendor, id));
+    const candidates = comparisonIds[vendor].filter((id) => ids.includes(id));
+    const fallback = ids.find((id) => !candidates.includes(id));
+    if (fallback && !candidates.includes(comparisonIds[vendor][0]))
+      candidates.unshift(fallback);
+    for (const model of candidates)
+      if (!choices.some((c) => c.model === model))
+        choices.push({ ...cloud, model });
+  }
+  return choices;
 }

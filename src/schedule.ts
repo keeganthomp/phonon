@@ -1,4 +1,5 @@
 import { effectIds } from "./effects.ts";
+import type { OnSound } from "./latency.ts";
 import { hasMusic, type Note, type Score } from "./score.ts";
 
 // Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
@@ -117,13 +118,25 @@ type Update = {
   play: boolean;
   seek?: number;
   loop: boolean;
+  onset: boolean;
 };
+// Project an audio frame onto the same clock as mic capture. At startup the
+// device timestamp can still be zero, so fall back to the render clock.
+export function outputTime(ctx: AudioContext, seconds: number) {
+  const stamp = ctx.getOutputTimestamp?.();
+  if (stamp?.performanceTime && stamp.contextTime !== undefined)
+    return stamp.performanceTime + (seconds - stamp.contextTime) * 1000;
+  const delay = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+  return performance.now() + (seconds - ctx.currentTime + delay) * 1000;
+}
+
 // Scope this queue to one audio context. If UI edits outrun the audio thread,
 // retain only the newest state and any outstanding seek.
 export function schedule(post: (message: Update) => void) {
   let applied: State | undefined,
     inFlight: State | undefined,
-    pending: State | undefined;
+    pending: State | undefined,
+    report: OnSound | undefined;
   function flush() {
     if (inFlight || !pending) return;
     const previous = applied?.score;
@@ -137,6 +150,7 @@ export function schedule(post: (message: Update) => void) {
       play,
       seek,
       loop,
+      onset: !!report,
       patches: changes(score, previous),
     });
   }
@@ -151,9 +165,23 @@ export function schedule(post: (message: Update) => void) {
     );
   }
   return {
-    submit(score: Score, play: boolean, seek?: number, loop = true) {
+    submit(
+      score: Score,
+      play: boolean,
+      seek?: number,
+      loop = true,
+      onSound?: OnSound,
+    ) {
+      report = play && seek === 0 ? onSound : undefined;
       pending = { score, play, seek: seek ?? pending?.seek, loop };
       flush();
+    },
+    sounded(atMs: number) {
+      // A new score may already be queued when the old onset arrives.
+      if (inFlight || pending) return;
+      const done = report;
+      report = undefined;
+      done?.(atMs);
     },
     acknowledge() {
       if (!inFlight) return;

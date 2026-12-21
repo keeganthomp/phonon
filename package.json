@@ -10,8 +10,9 @@
     "desktop": "tauri dev",
     "build": "npm run engine && tsc --noEmit && vite build",
     "site": "VITE_CLOUD=1 npm run build && esbuild server/worker.mjs --bundle --format=esm --platform=browser --target=es2022 --loader:.html=text --outfile=build/worker/index.js",
+    "benchmark": "node scripts/benchmark.mjs",
     "test": "npm run engine && node --test tests/*.mjs && cargo test --locked --release --manifest-path engine/Cargo.toml",
-    "check": "prettier --check src server tests index.html vite.config.ts package.json tsconfig.json && cargo fmt --check --manifest-path engine/Cargo.toml && npm test && npm run site"
+    "check": "prettier --check src server tests scripts index.html vite.config.ts package.json tsconfig.json && cargo fmt --check --manifest-path engine/Cargo.toml && npm test && npm run site"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

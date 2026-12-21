@@ -1,28 +1,63 @@
 import { phraseBars } from "./score.ts";
 
-type Clock = { bpm: number; loose?: boolean; swing?: number; triplets?: true };
+type Clock = {
+  bpm: number;
+  loose?: boolean;
+  swing?: number;
+  triplets?: number[];
+};
 
-// Three even taps can masquerade as straight eighths. Require four
-// consistently accented groups before suggesting a triplet pulse.
+// Try a few missing syllables before deciding that a fast straight
+// eighth-note pulse fits better. A rest must not shift later accents.
 function tripletPulse(times: number[], events: number[][]): Clock | undefined {
-  if (times.length < 12 || times.length % 3) return;
-  // Fit the interval across every syllable. A rushed first attack or a
-  // delayed last one shouldn't bias the whole count.
-  const center = (times.length - 1) / 2;
-  let sum = 0,
-    cross = 0,
-    squares = 0;
-  for (let i = 0; i < times.length; i++) {
-    if (i % 3 && events[i - (i % 3)][2] < 1.15 * events[i][2]) return;
-    sum += times[i];
-    cross += (i - center) * times[i];
-    squares += (i - center) ** 2;
+  const n = times.length;
+  if (n < 10) return;
+  const span = times[n - 1];
+  if (span <= 0) return;
+  const slots = new Array<number>(n);
+  const skips = Math.floor(n / 5);
+  candidates: for (let last = n - 1; last < n + skips; last++) {
+    const contiguous = last === n - 1;
+    let accentedGroups = contiguous && n % 3 === 0;
+    let beats = 0,
+      minDown = Infinity,
+      maxOff = 0;
+    let sum = 0,
+      steps = 0,
+      cross = 0,
+      squares = 0;
+    for (let i = 0; i < n; i++) {
+      const slot = contiguous ? i : Math.round((times[i] * last) / span);
+      if (i && slot <= slots[i - 1]) continue candidates;
+      slots[i] = slot;
+      // A complete run can grow louder from beat to beat. With gaps
+      // require distinct accent levels across the whole phrase.
+      const strength = events[i][2];
+      if (slot % 3 === 0) {
+        beats++;
+        minDown = Math.min(minDown, strength);
+      } else {
+        maxOff = Math.max(maxOff, strength);
+        if (accentedGroups && events[i - (i % 3)][2] < 1.15 * strength)
+          accentedGroups = false;
+      }
+      if (!accentedGroups && minDown < 1.1 * maxOff) continue candidates;
+      sum += times[i];
+      steps += slot;
+      cross += times[i] * slot;
+      squares += slot * slot;
+    }
+    if (beats < 3 || minDown <= 0) continue;
+    // Fit across all attacks so a rushed first or delayed last syllable
+    // doesn't bias the whole count.
+    const interval = (n * cross - sum * steps) / (n * squares - steps * steps);
+    const origin = (sum - interval * steps) / n;
+    if (
+      times.some((t, i) => Math.abs((t - origin) / interval - slots[i]) > 0.28)
+    )
+      continue;
+    return { bpm: Math.round(20000 / interval), triplets: slots };
   }
-  const interval = cross / squares;
-  const origin = sum / times.length - interval * center;
-  if (times.some((t, i) => Math.abs((t - origin) / interval - i) > 0.28))
-    return;
-  return { bpm: Math.round(20000 / interval), triplets: true };
 }
 
 // The delayed offbeat can fall three quarters of the way into a beat.
@@ -197,7 +232,8 @@ function gridPositions(
   { bpm, loose, swing, triplets }: Clock,
   fixed: boolean,
 ) {
-  if (triplets) return times.map((_, i) => Math.round((i * 400) / 3) / 100);
+  if (triplets)
+    return triplets.map((slot) => Math.round((slot * 400) / 3) / 100);
   const unit = 15000 / bpm;
   if (swing)
     return times.map((t) => {

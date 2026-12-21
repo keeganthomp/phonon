@@ -128,3 +128,53 @@ test("the synthetic swung hum keeps its repeated pitch, accents, and offbeats in
   straight.tracks[4].forEach((n, i) => (n[0] = i * 2));
   assert.equal(compare(4, straight, 4).matches, 4);
 });
+
+test("edit check exercises the selected provider with an isolated loop and detects collateral changes", async (t) => {
+  const { checkEdit } = await import("../src/model-check.ts");
+  const provider = { vendor: "openai", model: "gpt-6.3-astra", models: [] };
+  const calls = [];
+  let response = { bpm: 100 };
+  t.mock.method(globalThis, "fetch", async (path, { body }) => {
+    calls.push({ path, ...JSON.parse(body) });
+    return Response.json({ raw: JSON.stringify(response) });
+  });
+  const run = () => checkEdit(provider, new AbortController().signal, () => {});
+  const { elapsed } = await run();
+  assert.ok(elapsed >= 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/api/edit");
+  assert.equal(calls[0].model, provider.model);
+  assert.equal(calls[0].audio, undefined);
+  assert.deepEqual(calls[0].score, reference(0));
+  response = { bpm: 100, tracks: { 0: [[2, 60, 3]] } };
+  await assert.rejects(run, /also changed/);
+  response = { transport: "play" };
+  await assert.rejects(run, /missed the tempo/);
+  response = { bpm: 103 };
+  await assert.rejects(run, /missed the tempo/);
+});
+
+test("comparison choices follow discovery, filter text models and avoid duplicate aliases", async () => {
+  const { createModels, comparisonModels } = await import("../src/models.ts");
+  const models = createModels();
+  const ids = () => comparisonModels(models).map((c) => c.model);
+  assert.deepEqual(ids(), []);
+  models.save({
+    vendor: "openai",
+    models: ["text-only", "gpt-6.3-astra-2026-12-01", "gpt-audio-1.5"],
+  });
+  assert.deepEqual(ids(), ["gpt-6.3-astra-2026-12-01", "gpt-audio-1.5"]);
+  models.save({
+    vendor: "gemini",
+    models: ["gemini-helium", "gemini-3.5-flash-lite"],
+  });
+  models.choose({ ...models.cloud("gemini"), model: "gemini-helium" });
+  assert.deepEqual(ids(), [
+    "gemini-helium",
+    "gpt-6.3-astra-2026-12-01",
+    "gpt-audio-1.5",
+    "gemini-3.5-flash-lite",
+  ]);
+  models.remove(models.cloud("gemini"));
+  assert.equal(ids().length, 2);
+});

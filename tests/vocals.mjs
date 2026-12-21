@@ -85,6 +85,12 @@ test("a connected semitone survives a flat entry without losing fast runs", () =
       fast.map((n) => n[1]),
       run,
     );
+    const steps = [57, 59, 61, 59, 57];
+    const trill = sing(sr, steps, { duration: 0.06, depth: 0.05 });
+    assert.deepEqual(
+      trill.map((n) => n[1]),
+      steps,
+    );
   }
 });
 
@@ -123,6 +129,37 @@ test("soft repeated vowels survive louder syllables in a continuous take", () =>
         assert.ok(Math.abs(strength - Math.sqrt(accents[i])) < 0.1);
       });
     }
+  }
+});
+
+test("a vowel attack near a pitch change counts once while rapid repeats stay distinct", () => {
+  for (const sr of rates) {
+    for (const change of [0.45, 0.54]) {
+      let phase = 0;
+      const samples = Float32Array.from({ length: sr }, (_, i) => {
+        const t = i / sr;
+        const swell = Math.min(1, Math.abs(t - 0.5) / 0.04);
+        phase += (tau * (t < change ? 220 : 330)) / sr;
+        return 0.4 * (0.1 + 0.9 * swell) * Math.sin(phase);
+      });
+      const { tones, hits } = measure(samples, sr, 120);
+      assert.deepEqual(
+        tones.map((n) => n[1]),
+        [57, 64],
+      );
+      assert.ok(Math.abs(tones[1][0] - change * 1000) <= 20);
+      assert.equal(hits.length, 2);
+      assert.ok(Math.abs(hits[1][0] - 500) <= 10);
+    }
+    const repeats = sing(sr, [57, 57, 57, 57, 57], {
+      accents: [1, 0.75, 0.94, 0.81, 0.83],
+      duration: 0.07,
+      depth: 0.05,
+      attack: 0.025,
+      floor: 0.02,
+    });
+    assert.equal(repeats.length, 5);
+    repeats.forEach(([at], i) => assert.ok(Math.abs(at - 100 - i * 70) <= 12));
   }
 });
 
@@ -179,6 +216,27 @@ test("a stronger fifth harmonic cannot push a sustained vowel down an octave", (
       tones.map((t) => t[1]),
       [Math.round(69 + 12 * Math.log2(hz / 440))],
     );
+  }
+});
+
+test("a prominent second harmonic keeps the fundamental until a real octave jump", () => {
+  for (const sr of rates) {
+    for (const residual of [0.1, 0]) {
+      const samples = Float32Array.from({ length: sr }, (_, i) => {
+        const t = i / sr;
+        const mix = Math.max(0, Math.min(1, (t - 0.2) * 10, (0.8 - t) * 10));
+        const phase = tau * 220 * t;
+        const fundamental = 1 - (1 - residual) * mix;
+        return (
+          0.4 * (fundamental * Math.sin(phase) + mix * Math.sin(2 * phase))
+        );
+      });
+      const { tones } = measure(samples, sr, 120);
+      assert.deepEqual(
+        tones.map((n) => n[1]),
+        residual ? [57] : [57, 69, 57],
+      );
+    }
   }
 });
 

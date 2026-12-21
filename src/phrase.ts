@@ -3,6 +3,8 @@ import { decayMs, preRollMs, roomNoise } from "./noise.ts";
 // The worklet sends 20 ms of PCM per message. Segment by sample count, never
 // by UI timers, so a missed animation frame cannot split or truncate a take.
 export class PhraseGate {
+  // Silence observed before submission, including the packet that closed it.
+  lastTailMs = 0;
   private pre: Float32Array[] = [];
   private blocks: Float32Array[] = [];
   private size = 0;
@@ -112,23 +114,48 @@ export class PhraseGate {
       this.voiced += block.length;
     } else this.quiet += block.length;
     if (this.size >= (1920 / windowBpm + 0.19) * this.sr) return this.finish();
-    if (!audible && this.quiet >= Math.round(this.tail(bpm) * this.sr))
-      return this.finish();
+    if (!audible && this.ready(bpm, block.length, rms)) return this.finish();
   }
-  private tail(bpm: number) {
+  private sustained(quietPackets: number, held: number) {
+    // Allow a 500 ms breath, and two more packets for a shorter ending.
+    // Probe just once. Require repeated waveforms throughout the last half
+    // second, allowing the pitch to change and the edge to fade.
+    if (quietPackets !== (held >= 1 ? 26 : 28)) return false;
+    const end = this.blocks.length - quietPackets;
+    if (end < 26) return false;
+    for (let i = 2; i <= 26; i += 2)
+      if (roomNoise(this.blocks[end - i], this.sr, true)) return false;
+    return true;
+  }
+  private ready(bpm: number, packet: number, rms: number) {
     // Leave a breath for spoken edits and up to a beat for sparse rhythms.
     // Once a cadence emerges, use its longest rest with timing slack.
     const steady =
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
+    const held = (this.size - this.quiet - this.onset) / this.sr;
+    // Wait for the level to settle back to the room floor. A slow pulse
+    // can end in a sustained vowel too, so reserve 80 ms past a skipped beat.
+    if (
+      steady &&
+      this.voiced >= this.sr &&
+      held >= 0.56 &&
+      this.longestGap <= 0.24 &&
+      this.longestPair <= held + 0.44 &&
+      rms <= Math.max(0.001, this.floor) &&
+      this.sustained(this.quiet / packet, held)
+    )
+      return true;
     const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
     // Leave room for a skipped pulse, regardless of the chosen instrument.
     // Four short hits can establish a beat. For longer syllables wait for
     // another attack so a pause in a spoken request doesn't split it.
     let minimum = 0.62;
-    const held = (this.size - this.quiet - this.onset) / this.sr;
     const spread = this.longestPair - this.shortestPair;
-    if (this.gaps >= (held < 0.16 ? 3 : 4) && spread <= 0.045) {
+    // After three pairs, allow another 20 ms of onset jitter on quick hits.
+    const short = held < 0.16;
+    const jitter = this.gaps >= 6 && short ? 0.065 : 0.045;
+    if (this.gaps >= (short ? 3 : 4) && spread <= jitter) {
       // After three complete pairs use the measured variation as slack.
       const slack = this.gaps < 6 ? 0.14 : 0.06 + spread;
       minimum = Math.min(
@@ -136,9 +163,11 @@ export class PhraseGate {
         Math.max(0.3, this.longestPair + slack - held),
       );
     }
-    return Math.min(0.85, Math.max(minimum, wait));
+    const tail = Math.min(0.85, Math.max(minimum, wait));
+    return this.quiet >= Math.round(tail * this.sr);
   }
   finish() {
+    this.lastTailMs = Math.round((1000 * this.quiet) / this.sr);
     const length =
       this.size -
       (this.automatic

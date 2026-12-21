@@ -1,6 +1,12 @@
 import { createSignal, createEffect, onCleanup } from "solid-js";
 import { openMic } from "./audio";
 import WorkerClass from "./transcribe.worker?worker&inline";
+import {
+  createLatencyMeter,
+  type CaptureTime,
+  type OnSound,
+  type Timings,
+} from "./latency.ts";
 import { PhraseGate } from "./phrase.ts";
 import { draft, emptyScore, type Score } from "./score.ts";
 import {
@@ -26,10 +32,13 @@ type Version = {
   base: Score;
   current: Score;
   result: Part;
+  directModel?: string;
   take: Phrase;
   elapsed?: number;
 };
 type Review = Prepared & {
+  timing?: Timings;
+  directModel?: string;
   previous?: Version;
   base: Score;
   current: Score;
@@ -48,10 +57,13 @@ function version({
   base,
   current,
   result,
+  directModel,
   take,
   elapsed,
 }: Review): Version | undefined {
-  return result ? { base, current, result, take, elapsed } : undefined;
+  return result
+    ? { base, current, result, directModel, take, elapsed }
+    : undefined;
 }
 
 // A move preserves the lead's note array. Only keep the take when that
@@ -102,6 +114,7 @@ type Packet = {
   samples: Float32Array;
   sr: number;
   to: Target;
+  time?: CaptureTime;
   prepared?: Promise<Prepared | Error>;
 };
 type Actions = {
@@ -110,7 +123,13 @@ type Actions = {
   focus: (score: Score) => number | undefined;
   transport: (text: string) => Promise<void>;
   provider: () => Provider | undefined;
-  commit: (score: Score, lanes: number[], model: string, part?: Score) => void;
+  commit: (
+    score: Score,
+    lanes: number[],
+    model: string,
+    part?: Score,
+    onSound?: OnSound,
+  ) => void;
   message: (s: string) => void;
   pause: () => void;
 };
@@ -136,7 +155,7 @@ async function submit(
   focus?: number,
 ) {
   signal.throwIfAborted();
-  const start = performance.now();
+  const sent = performance.now();
   const raw = await perform(base, take, provider, audio, {
     signal,
     correction,
@@ -144,10 +163,40 @@ async function submit(
     onRetry,
     focus,
   });
-  return { raw, elapsed: performance.now() - start };
+  const answered = performance.now();
+  return { raw, sent, answered, elapsed: answered - sent };
+}
+
+// A diagnostic never commits an edit, runs a command or changes the active model.
+async function audition(
+  { take, audio }: Prepared,
+  base: Score,
+  provider: Provider,
+  signal: AbortSignal,
+  onRetry: RetryNotice,
+  focus?: number,
+) {
+  const { raw, elapsed } = await submit(
+    { take, audio, provider, base },
+    signal,
+    onRetry,
+    undefined,
+    focus,
+  );
+  signal.throwIfAborted();
+  const reply = interpretReply(base, take, raw);
+  if ("transport" in reply || !reply.partBars)
+    throw Error("The model heard a command instead of music.");
+  return {
+    current: reply.score,
+    score: isolate(reply.score, reply.lanes, reply.partBars),
+    lead: reply.lanes[0],
+    elapsed,
+  };
 }
 
 export function createCapture(actions: Actions) {
+  const measure = createLatencyMeter();
   // One worker per listening session. One-shot imports also use this path.
   let worker: Worker | undefined;
   function destroyWorker() {
@@ -312,7 +361,7 @@ export function createCapture(actions: Actions) {
         correction,
         result: retry ? source.result : undefined,
       };
-      const { raw, elapsed } = await submit(
+      const { raw, sent, answered, elapsed } = await submit(
         clip,
         signal,
         report,
@@ -340,8 +389,27 @@ export function createCapture(actions: Actions) {
         const part = reply.partBars
           ? isolate(reply.score, reply.lanes, reply.partBars)
           : undefined;
+        // A backing lane could trigger the output detector before the new part.
+        const timing =
+          !retry &&
+          source.time &&
+          part &&
+          reply.score.tracks.every(
+            (notes, i) =>
+              !notes.length ||
+              !reply.score.levels[i] ||
+              reply.lanes.includes(i),
+          )
+            ? measure(source.time, chosen.model, sent, answered)
+            : undefined;
         const commit = () =>
-          actions.commit(reply.score, reply.lanes, chosen.model, part);
+          actions.commit(
+            reply.score,
+            reply.lanes,
+            chosen.model,
+            part,
+            timing?.onSound,
+          );
         if (!part) return edit(commit);
         commit();
         const current = actions.score();
@@ -355,6 +423,8 @@ export function createCapture(actions: Actions) {
                 : prior.previous
               : undefined,
           elapsed,
+          timing,
+          directModel: correction ? undefined : chosen.model,
           result: part,
           correction: undefined,
         });
@@ -412,7 +482,11 @@ export function createCapture(actions: Actions) {
     if (!input) return;
     const to = automatic() ? target() : (mode() as Take);
     const { sr, provider } = input;
-    const packet = { samples, sr, to };
+    const time =
+      automatic() && gate
+        ? { closed: performance.now(), tail: gate.lastTailMs }
+        : undefined;
+    const packet = { samples, sr, to, time };
     if (!working()) return void resolvePhrase(packet);
     // BPM only bounds analysis at eight bars. Shorter clips fit even the
     // fastest possible response, so measure them while the model is busy.
@@ -499,6 +573,26 @@ export function createCapture(actions: Actions) {
     window.removeEventListener("pagehide", cancel);
     cancel();
   });
+  // Use the validated score that produced the preview, including any
+  // pre-existing backing. The selected connection stays in charge of edits.
+  function useVersion(r: Review, next: Version) {
+    if (review() !== r || mode() || working() || opening()) return false;
+    actions.commit(
+      next.current,
+      partLanes(next.result),
+      next.directModel ?? r.provider.model,
+      next.result,
+    );
+    remember({
+      audio: r.audio,
+      provider: r.provider,
+      ...next,
+      current: actions.score(),
+      previous: version(r),
+    });
+    return true;
+  }
+
   return {
     mode,
     automatic,
@@ -519,21 +613,7 @@ export function createCapture(actions: Actions) {
     edit,
     usePrevious() {
       const r = review();
-      if (!r?.previous || mode() || working()) return;
-      const { previous } = r;
-      actions.commit(
-        previous.current,
-        partLanes(previous.result),
-        r.provider.model,
-        previous.result,
-      );
-      remember({
-        audio: r.audio,
-        provider: r.provider,
-        ...previous,
-        current: actions.score(),
-        previous: version(r),
-      });
+      if (r?.previous) useVersion(r, r.previous);
     },
     feedback(correction: string, target: Target) {
       const clip = review();
@@ -547,6 +627,7 @@ export function createCapture(actions: Actions) {
           ...r,
           provider,
           elapsed: undefined,
+          timing: undefined,
           failure: undefined,
           limited: undefined,
         });
@@ -585,15 +666,38 @@ export function createCapture(actions: Actions) {
         "Auto",
         signal,
       );
-      const { raw, elapsed } = await submit(
-        { ...clip, provider, base },
+      return audition(clip, base, provider, signal, onRetry);
+    },
+    async compare(
+      provider: Provider,
+      signal: AbortSignal,
+      onRetry: RetryNotice,
+    ) {
+      const clip = review();
+      if (!clip || input || opening() || pending)
+        throw Error("This take is no longer available.");
+      const { score, current, elapsed, lead } = await audition(
+        clip,
+        clip.base,
+        provider,
         signal,
         onRetry,
+        actions.focus(clip.base),
       );
-      const reply = interpretReply(base, clip.take, raw);
-      if ("transport" in reply || !reply.lanes.length)
-        throw Error("The model heard a command instead of music.");
-      return { score: reply.score, lead: reply.lanes[0], elapsed };
+      const next = {
+        base: clip.base,
+        current,
+        result: score,
+        take: clip.take,
+        elapsed,
+        directModel: provider.model,
+      };
+      return {
+        score,
+        lead,
+        elapsed,
+        use: () => !signal.aborted && useVersion(clip, next),
+      };
     },
     music: (samples: Float32Array, sr: number, to: Target) =>
       resolvePhrase({ samples, sr, to }),

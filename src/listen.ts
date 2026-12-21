@@ -29,6 +29,7 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
     margin = 0.1;
   let coarse = false,
     previous = -Infinity,
+    lastPeriod = 0,
     referenceEnergy = 0;
   const groups = new Float64Array(length + maxLag + 1);
   const energyAt = new Float64Array(groups.length + 1);
@@ -117,11 +118,18 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
       const delta = (0.5 * (a - c)) / (a - 2 * b + c);
       const score = b + 0.25 * (c - a) * delta;
       if (score > best) {
-        best = score + 0.08;
         period = l - 1 + delta;
+        // A vowel can briefly favor the second harmonic. Near an octave
+        // up, let the old period win on a smaller improvement. A real
+        // octave still wins when doubling its period adds no evidence.
+        const octave =
+          shift < 0.03 * rate &&
+          Math.abs(lastPeriod - 2 * period) < 0.15 * period;
+        best = score + (octave ? 0.01 : 0.08);
         if (best >= 1) break;
       }
     }
+    lastPeriod = period;
     if (!period) return 0;
     return 69 + 12 * Math.log2(rate / (period * 440));
   };
@@ -296,6 +304,7 @@ function pitched(
   const pitches = new Float32Array(active.length);
   const sums = new Float64Array(active.length + 1);
   const changes = new Float32Array(active.length);
+  const transition = 7; // 70 ms for pitch and articulation to settle together.
   let size = 0;
 
   function add(a: number, b: number) {
@@ -356,14 +365,14 @@ function pitched(
       // needs a sharper edge before we count it as a separate note.
       const context = Math.min(i - start, size - i);
       if (changes[i] < (context >= 18 ? 0.68 : 0.75)) continue;
-      if (context < 10 && changes[i] < 1.15 && Math.abs(jump(i, 2)) < 0.4)
-        continue;
+      const step = Math.abs(jump(i, 2));
+      if (context < 10 && changes[i] < 1.15 && step < 0.4) continue;
       for (let j = Math.max(4, i - 5); j <= Math.min(size - 4, i + 5); j++)
         if (changes[j] > changes[i]) continue outer;
       // A short scoop or release next to a sustained pitch needs its
-      // own articulation before splitting it into a separate note.
+      // own articulation. A sharp step can sustain a 60 ms run.
       if (
-        context < 6 &&
+        context < (step >= 1 ? 6 : transition) &&
         Math.max(i - start, size - i) >= 10 &&
         !attacks.some(
           (attack) => attack.restart && Math.abs(attack.frame - ticks[i]) <= 2,
@@ -391,11 +400,16 @@ function pitched(
   let nextAttack = 0;
   // An uninterrupted pitch can still have multiple distinct articulations.
   const tones: typeof spans = [];
-  for (const [from, note, to] of spans) {
+  for (let i = 0; i < spans.length; i++) {
+    const [from, note, to] = spans[i];
+    // A pitch change and the consonant next to it are one onset.
+    // Away from a transition, allow fast repeats on the same pitch.
+    const first = spans[i - 1]?.[2] >= from - 3 ? from + transition : from;
+    const last = spans[i + 1]?.[0] <= to + 3 ? to + 1 - transition : to - 3;
     let at = from;
     while (nextAttack < attacks.length && attacks[nextAttack].frame <= to) {
       const { frame, restart } = attacks[nextAttack++];
-      if (restart && frame - at >= 4 && to - frame >= 3) {
+      if (restart && frame - at >= 4 && frame >= first && frame <= last) {
         tones.push([at, note, frame - 1]);
         at = frame;
         if (tones.length === 128) return tones;

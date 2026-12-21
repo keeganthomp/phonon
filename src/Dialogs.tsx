@@ -58,7 +58,9 @@ export function Dialogs(props: { studio: Studio }) {
                   <I n="close" />
                 </button>
               </h2>
-              <Show when={popup() === "Review take"}>
+              <Show
+                when={popup() === "Review take" || popup() === "Compare models"}
+              >
                 <Show
                   when={props.studio.capture.review()}
                   fallback={
@@ -215,7 +217,10 @@ export function Dialogs(props: { studio: Studio }) {
                   </>
                 )}
               </Show>
-              <Show when={popup() === "Check model" && audioModel()} keyed>
+              <Show
+                when={popup() === "Check model" && props.studio.provider()}
+                keyed
+              >
                 {(provider) => (
                   <ModelCheck studio={props.studio} provider={provider} />
                 )}

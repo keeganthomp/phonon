@@ -19,6 +19,7 @@ import {
   type Score,
 } from "./score.ts";
 import { init, update, micLevel } from "./audio";
+import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
 import type { Take, Target } from "./performance.ts";
 import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
@@ -86,8 +87,9 @@ export function createStudio() {
   }
   function requestAudio(intent: AudioIntent, choose = false) {
     if (sessionLocked()) return;
-    if (!choose && audioModel()) return open(intent);
-    if (!import.meta.env.DEV && import.meta.env.VITE_CLOUD !== "1")
+    const check = intent === "Check model";
+    if (!choose && (check ? provider() : audioModel())) return open(intent);
+    if (!check && !import.meta.env.DEV && import.meta.env.VITE_CLOUD !== "1")
       return message("Use the hosted studio or dev server for audio models.");
     setAudioIntent(intent);
     setPopup("Model");
@@ -99,7 +101,7 @@ export function createStudio() {
       (!prompt && capture.review()?.failure && receivesAudio(chosen)
         ? "Review take"
         : undefined);
-    if (intent && !receivesAudio(chosen)) return;
+    if (intent && intent !== "Check model" && !receivesAudio(chosen)) return;
     batch(() => {
       if (intent === "Review take") capture.retarget(chosen);
       models.choose(chosen);
@@ -152,6 +154,7 @@ export function createStudio() {
     score: Score,
     action: "edit" | "history" | "load" | "audition" = "edit",
     lead?: number,
+    onSound?: OnSound,
   ) =>
     batch(() => {
       const before = p();
@@ -191,7 +194,7 @@ export function createStudio() {
         action === "audition" ||
         pos() >= steps(score)
       )
-        jump();
+        jump(0, onSound);
       else syncAudio();
       save();
       const at = performance.now();
@@ -232,18 +235,18 @@ export function createStudio() {
   function travel(back: boolean) {
     if (!locked() && !capture.active()) moveHistory(back);
   }
-  function syncAudio(at?: number) {
-    update(p(), playing(), at, loop());
+  function syncAudio(at?: number, onSound?: OnSound) {
+    update(p(), playing(), at, loop(), onSound);
   }
   function repeat(value: boolean) {
     setLoop(value);
     syncAudio();
   }
-  function jump(n = 0) {
+  function jump(n = 0, onSound?: OnSound) {
     sampled = performance.now();
     peaks.fill(0);
     seek(n);
-    syncAudio(n);
+    syncAudio(n, onSound);
   }
   const prepare = () =>
     init((meter) => {
@@ -357,13 +360,14 @@ export function createStudio() {
       jump();
     },
     provider,
-    commit(score, lanes, model, part = score) {
+    commit(score, lanes, model, part = score, onSound) {
       apply(
         score,
         lanes.length || auditionEdit(p(), score, playing(), pos())
           ? "audition"
           : "edit",
         lanes[0],
+        onSound,
       );
       const summary = lanes.map((i) => trackName(score, i)).join(" with ");
       message(

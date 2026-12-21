@@ -20,7 +20,8 @@ const hooks = registerHooks({
              push = packet;
              return {sr: 16000, close() { push = undefined; }};
            }
-           export function update() {}
+           export let onset;
+           export function update(p, play, seek, loop, onSound) { onset = play && seek === 0 ? onSound : undefined; }
            export async function init() {}
            export function micLevel() { return 0; }`
         : id === "./art"
@@ -473,4 +474,136 @@ test("an audio import interrupted during decode never reaches the provider", asy
   assert.equal(fetch.mock.callCount(), 0);
   assert.match(app.toast(), /Import canceled/);
   assert.ok(!app.locked());
+});
+
+test("comparison sends one identical take and starting score per explicit model without committing", async (t) => {
+  const { capture, score, calls, hear, respond } = studio(t);
+  await hear(melody);
+  const current = score(),
+    clip = capture.review();
+  assert.equal(clip.directModel, flashLite);
+  const signal = new AbortController().signal;
+  const check = (model) =>
+    capture.compare({ vendor: "openai", model, models: [] }, signal, () => {});
+  respond({ ...melody, tracks: { 4: [[0, 64, 4]] } });
+  for (const model of ["gpt-6.3-astra", "gpt-audio-1.5"]) {
+    const result = await check(model);
+    const sent = calls.at(-1);
+    assert.equal(sent.vendor, "openai");
+    assert.equal(sent.model, model);
+    for (const key of ["take", "audio", "score", "focus"])
+      assert.deepEqual(sent[key], calls[0][key]);
+    assert.equal(result.lead, 4);
+    assert.equal(result.score.tracks[4][0][1], 64);
+    assert.equal(score(), current);
+    assert.equal(capture.review(), clip);
+  }
+  respond({ transport: "undo" });
+  await assert.rejects(check("gpt-6.3-astra"), /command/);
+  assert.equal(score(), current);
+  capture.discard();
+  await assert.rejects(check("gpt-audio-1.5"), /no longer/);
+  assert.equal(calls.length, 4);
+});
+
+test("comparison aborts without keeping a late model result", async (t) => {
+  const { capture, hear, respond, score } = studio(t);
+  await hear(melody);
+  const current = score();
+  const job = Promise.withResolvers();
+  respond(job.promise);
+  const cancel = new AbortController();
+  const run = capture.compare(
+    capture.review().provider,
+    cancel.signal,
+    () => {},
+  );
+  cancel.abort();
+  job.resolve(melody);
+  await assert.rejects(run, { name: "AbortError" });
+  assert.equal(score(), current);
+});
+
+test("Talk reports measured silence through first output and skips backing, imports and retries", async (t) => {
+  const s = browserStudio(t);
+  s.selectModel({ model: flashLite, vendor: "gemini", models: [] });
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ raw: JSON.stringify(melody) }),
+  );
+  const c = s.capture;
+  await c.begin("Talk");
+  sing(12);
+  for (let i = 0; i < 32; i++) mic.push(new Float32Array(320), 0);
+  await tick();
+  const clip = c.review();
+  assert.ok(clip.timing);
+  assert.equal(clip.timing.reading(), undefined);
+  assert.equal(typeof mic.onset, "function");
+  mic.onset(performance.now() + 20);
+  const timing = clip.timing.reading();
+  assert.equal(timing.tail, 640);
+  assert.equal(timing.request, clip.elapsed);
+  assert.ok(timing.preparation >= 0 && timing.output >= 20);
+  assert.ok(
+    Math.abs(
+      timing.total -
+        timing.tail -
+        timing.request -
+        timing.preparation -
+        timing.output,
+    ) < 0.01,
+  );
+  c.finish();
+  await c.retry("", "Auto");
+  assert.equal(c.review().timing, undefined);
+  await c.music(Float32Array.of(1), 16000, "Auto");
+  assert.equal(c.review().timing, undefined);
+  s.loadSession(
+    applyPatch(emptyScore(), { tracks: { 3: [[0, 1, 1]] } }),
+    "Beat",
+  );
+  await c.begin("Talk");
+  sing();
+  c.finish();
+  await tick();
+  assert.equal(c.review().timing, undefined);
+  assert.equal(mic.onset, undefined);
+});
+
+test("model check is accessible for a text-only connection without enabling mic capture", (t) => {
+  const s = browserStudio(t);
+  const chosen = { vendor: "openai", model: "text-only", models: [] };
+  s.selectModel(chosen);
+  s.requestAudio("Check model");
+  assert.equal(s.popup(), "Check model");
+  assert.equal(s.audioModel(), undefined);
+});
+
+test("using a comparison preserves backing, avoids repeat requests and keeps edits on the selected provider", async (t) => {
+  const backing = applyPatch(emptyScore(), { tracks: { 3: [[0, 1, 1]] } });
+  const { capture, hear, respond, score, calls } = studio(t, backing);
+  await hear(melody);
+  const original = score();
+  const active = capture.review().provider;
+  const alternate = { vendor: "openai", model: "gpt-audio-1.5", models: [] };
+  respond({ ...melody, tracks: { 4: [[0, 65, 4]] } });
+  const probe = () =>
+    capture.compare(alternate, new AbortController().signal, () => {});
+  const a = await probe(),
+    b = await probe();
+  assert.equal(a.score.tracks[3].length, 0);
+  assert.equal(a.use(), true);
+  assert.equal(score().tracks[4][0][1], 65);
+  assert.deepEqual(score().tracks[3], backing.tracks[3]);
+  assert.equal(score().tracks[0].length, 0);
+  assert.equal(capture.review().provider, active);
+  assert.equal(capture.review().directModel, alternate.model);
+  assert.equal(capture.review().result, a.score);
+  assert.equal(b.use(), false);
+  capture.usePrevious();
+  assert.deepEqual(score(), original);
+  assert.equal(capture.review().directModel, active.model);
+  assert.equal(calls.length, 3);
+  await capture.retry("", "Auto");
+  assert.equal(calls.at(-1).model, active.model);
 });

@@ -29,7 +29,7 @@ export const kit = [
   "rimshot",
 ];
 const keys = ["Keys", "Pulse", "Bells"];
-const pitches = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ");
+export const pitches = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ");
 const drumRows = [74, 45, 14, 35, 4, 61, 26];
 
 export function trackName(score: Score, lane: number) {

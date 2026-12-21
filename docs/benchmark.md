@@ -1,0 +1,44 @@
+# Singing benchmark
+
+Run with Node 24 or later. Extract Vocadito outside the repository and point the script at the directory containing `Audio` and `Annotations`. The default command runs offline, even if provider keys are set.
+
+```sh
+node scripts/benchmark.mjs /path/to/vocadito
+```
+
+The runner takes the first eight seconds of files `vocadito_1.wav` through `vocadito_40.wav` in numeric order. This fits eight bars at Phonon’s maximum tempo. It expects the original mono 44.1 kHz PCM16 files and both sets of note CSVs under `Annotations/Notes`. Use `--limit N` for the first N clips.
+
+## Compare selected models
+
+**This sends audio to providers and can incur charges.** Only use recordings you have permission to share. Supply `OPENAI_API_KEY` or `GEMINI_API_KEY` through the environment. Keep keys and recordings out of Git and shell history. Select each model explicitly. A remote run requires `--send` and a limit from 1 to 40.
+
+```sh
+node scripts/benchmark.mjs /path/to/vocadito --send --limit 2 \
+  --model gpt-6.3-astra --model gpt-audio-1.5 --model gemini-3.5-flash-lite
+```
+
+This example runs six sequential interpretations. You can also select `--model gemini-helium`. Each selected provider receives the same eight-second WAV, measurements, empty project and Auto instructions for each clip. The script uses Phonon’s provider adapters and score validation. Human annotations stay local. The adapter may resend once if a provider rejects its JSON format setting before generation. Provider errors stop the run. The script writes aggregate JSON to stdout and saves no files.
+
+## Read the results
+
+- `absolute` compares local measurements against the recording clock. `aligned` shifts the first onset of each sequence to zero so a loop can omit leading silence. Compare models with `aligned.local`. There is no tempo fitting or transposition.
+- `A1` and `A2` are independent human annotations. Each event matches at most once within ±50 ms. `onsetF1` checks timing. `noteF1` also requires the same nearest MIDI pitch. Both pool counts across clips and use twice the matches divided by expected plus predicted events. `extra` and `missed` use the stricter match.
+- Only the validated lead is scored. `leads` counts chosen instruments. Drum hits can match attacks only. Empty or rejected musical results contribute zero matches and count toward `empty`.
+- `p50Ms` and `p95Ms` measure local analysis or the model request through score interpretation. Audio encoding, playback and device latency are excluded.
+
+Record the revision, clip limit and model IDs alongside comparisons. A strict transcription score can penalize deliberate rhythm repairs. This corpus covers solo singing. Beatboxing, mix quality, first audible sound, actual cost and listener preference need separate checks.
+
+## Local regression check
+
+Absolute timing on all 40 excerpts, comparing the previous detector at `d28b6c7` with the change to octave tracking and note boundaries. Both runs used the same script and WAVs.
+
+| Reference |         Note F1 |        Onset F1 |     Extra |    Missed |
+| --------- | --------------: | --------------: | --------: | --------: |
+| A1        | 69.52% → 70.21% | 81.35% → 81.53% | 241 → 218 | 300 → 303 |
+| A2        | 65.49% → 66.05% | 77.95% → 78.34% | 322 → 300 | 243 → 247 |
+
+The detector returned 832 notes, down from 858. It produced fewer spurious notes at the cost of a few more misses. These recordings informed tuning. The figures measure local detection on development data. They do not measure model quality or generalization to new singers.
+
+## Talk boundaries
+
+Replaying the 40 complete recordings in 20 ms blocks at 44.1 kHz through the old and new Talk gates produced the same 57 phrases, sample for sample. The simulation used a fresh gate per recording, 96 BPM, the empty project's eight-bar limit at 40 BPM, and one second of silence after the last sample. Three phrases closed 100 ms earlier. The remaining 54 closed at the same time. This check covers segmentation only. Provider delays and device buffering are excluded.

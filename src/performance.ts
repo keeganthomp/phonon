@@ -1,5 +1,5 @@
 import { adjustRules } from "./adjust.ts";
-import { chatAudioModel } from "./catalog.ts";
+import { chatAudioModel, astra } from "./catalog.ts";
 import { grids, quantizeNotes } from "./transform.ts";
 import { shapeInstructions, shapedPart } from "./shape.ts";
 import { timingReference, type Cue } from "./timing.ts";
@@ -53,7 +53,7 @@ export function audioCapable(vendor: string, model: string) {
     ? /^gemini-/.test(model)
     : vendor === "openai" &&
         (model === chatAudioModel ||
-          /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/.test(model));
+          model.replace(/-\d{4}-\d\d-\d\d$/, "") === astra);
 }
 
 export function validTake(take: Phrase): boolean {

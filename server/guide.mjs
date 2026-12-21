@@ -1,3 +1,4 @@
+import { harmonyCue } from "../src/harmony.ts";
 import { destinations, sectionCue } from "../src/performance.ts";
 import { hasMusic, pitchedLanes } from "../src/score.ts";
 
@@ -24,9 +25,12 @@ export function recordingContext(input) {
   const backing = !!guide.lengths && auto && !playing;
   const count = guide.bands ? 3 : guide.grid.length;
   const labels = guide.lengths ? "corrected MIDI pitches" : "drum IDs";
+  const harmony = guide.lengths
+    ? harmonyCue(take.tones, playing ? score : undefined)
+    : "";
   const rule = guide.bands
     ? 'For three repeating mouth sounds, assign one drum ID per timbre in [low,mid,high] order. Return {"lead":3,"guide":[1,2,3]} for kick, snare, closed hat. Change IDs to match the audio. This uses the exact rhythm and accents above. Use full tracks for a different rhythm or other sounds.'
-    : `If this rhythm fits by ear, prefer {lead,guide}. Set guide to exactly ${count} ${labels} in order to use these positions, lengths, accents and tempo. Set synth for track 4. Never repeat the lead. For changed timing or count use {lead,bpm,bars,tracks}.`;
+    : `If this rhythm fits by ear, prefer {lead,guide} without tracks. Set guide to exactly ${count} ${labels} in order to adopt this timing and accents. For a different part, timing or count use {lead,bpm,bars,tracks}.`;
   const articulation = guide.lengths
     ? " If consonants cut a connected melody short, add gate:0.9 for a minimum fraction (0.25–1) of each adjacent slot. Omit for detached notes or rests."
     : "";
@@ -35,7 +39,9 @@ export function recordingContext(input) {
     : "";
   return {
     context,
-    cue: text + "\n" + rule + articulation + extra,
+    cue: [text, harmony, rule + articulation + extra]
+      .filter(Boolean)
+      .join("\n"),
     guide: { ...guide, leads, backing, count },
   };
 }

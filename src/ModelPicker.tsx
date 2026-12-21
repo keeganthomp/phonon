@@ -27,7 +27,7 @@ const label = (id: Tab) => (id === "custom" ? "Custom" : services[id].label);
 const tabOf = (p: Provider): Tab => ("vendor" in p ? p.vendor : "custom");
 export function ModelPicker(props: { studio: Studio }) {
   const { models, open, refs, selectModel, audioIntent } = props.studio;
-  const audioOnly = !!audioIntent();
+  const audioOnly = !!audioIntent() && audioIntent() !== "Check model";
   const initial = models.active();
   const tabs: Tab[] = !cloudBuild
     ? ["custom"]

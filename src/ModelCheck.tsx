@@ -2,42 +2,55 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import { sample } from "./audio";
 import {
   checks,
+  checkEdit,
   compare,
   reference,
   swungHum,
   type CheckLane,
 } from "./model-check.ts";
-import type { Provider } from "./models.ts";
+import { receivesAudio, type Provider } from "./models.ts";
 import type { Studio } from "./studio";
 
-type Result = ReturnType<typeof compare> & { elapsed: number };
+type Check = "edit" | CheckLane;
+type Result =
+  | Awaited<ReturnType<typeof checkEdit>>
+  | (ReturnType<typeof compare> & { elapsed: number });
 
 export function ModelCheck(props: { studio: Studio; provider: Provider }) {
+  const audio = receivesAudio(props.provider);
+  const tests: { lane: Check; label: string; hint: string }[] = [
+    { lane: "edit", label: "Test edit", hint: "120 → 100 BPM" },
+    ...(audio ? checks : []),
+  ];
   const controller = new AbortController();
   const { signal } = controller;
   onCleanup(() => controller.abort());
   const [notice, report] = createSignal("");
-  const [pending, setPending] = createSignal<CheckLane>();
+  const [pending, setPending] = createSignal<Check>();
   const [results, setResults] = createSignal<
-    Partial<Record<CheckLane, Result | string>>
+    Partial<Record<Check, Result | string>>
   >({});
-  async function run(lane: CheckLane) {
+  async function run(lane: Check) {
     if (pending() !== undefined) return;
     report("");
     setPending(lane);
     let result: Result | string;
     try {
-      const rate = 16000;
-      const samples =
-        lane === 4 ? swungHum(rate) : await sample(reference(lane), rate);
-      const { score, lead, elapsed } = await props.studio.capture.check(
-        samples,
-        rate,
-        props.provider,
-        signal,
-        report,
-      );
-      result = { ...compare(lane, score, lead), elapsed };
+      if (lane === "edit")
+        result = await checkEdit(props.provider, signal, report);
+      else {
+        const rate = 16000;
+        const samples =
+          lane === 4 ? swungHum(rate) : await sample(reference(lane), rate);
+        const { score, lead, elapsed } = await props.studio.capture.check(
+          samples,
+          rate,
+          props.provider,
+          signal,
+          report,
+        );
+        result = { ...compare(lane, score, lead), elapsed };
+      }
     } catch (e) {
       result = e instanceof Error ? e.message : "Couldn’t check this model.";
     }
@@ -49,12 +62,17 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
     <>
       <p class="route">{props.provider.model}</p>
       <p>
-        Test Talk with a two-second synthetic loop at 120 BPM. Each test sends
-        one clip and a blank project. Your mic stays off. API charges may apply.
+        Each test sends a sample loop to this model. Your mic stays off and your
+        project stays untouched. API charges may apply.
       </p>
-      <For each={checks}>
-        {({ lane, label }) => {
+      <For each={tests}>
+        {({ lane, label, hint }) => {
           const result = () => results()[lane];
+          const status = () => {
+            if (pending() !== lane) return result() ? "Retest" : hint;
+            if (notice()) return "Retrying…";
+            return lane === "edit" ? "Editing…" : "Listening…";
+          };
           return (
             <>
               <button
@@ -63,19 +81,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                 onclick={() => run(lane)}
               >
                 {label}
-                <small>
-                  {pending() === lane
-                    ? notice()
-                      ? "Retrying…"
-                      : "Listening…"
-                    : result()
-                      ? "Retest"
-                      : lane === 0
-                        ? "4 notes"
-                        : lane === 4
-                          ? "8 notes"
-                          : "8 hits"}
-                </small>
+                <small>{status()}</small>
               </button>
               <div role="status">
                 <Show when={pending() === lane && notice()}>
@@ -85,6 +91,11 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                   {(r) =>
                     typeof r === "string" ? (
                       <p>{r}</p>
+                    ) : !("matches" in r) ? (
+                      <div class="check-result">
+                        <strong>100 BPM · Loop intact</strong>
+                        <span>{(r.elapsed / 1000).toFixed(2)} s</span>
+                      </div>
                     ) : (
                       <div class="check-result">
                         <strong>
@@ -114,8 +125,13 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
         }}
       </For>
       <p>
-        Lead notes and drum hits count if they match within 80 ms. Backing parts
-        are excluded.
+        <Show
+          when={audio}
+          fallback="This model supports text edits only. Choose an audio model to test Talk."
+        >
+          Lead notes and drum hits count if they match within 80 ms. Backing
+          parts are excluded.
+        </Show>
       </p>
       <button onclick={() => props.studio.requestAudio("Check model", true)}>
         Change model

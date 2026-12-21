@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { measure } from "../src/listen.ts";
+import { swungHum } from "../src/model-check.ts";
 import { PhraseGate } from "../src/phrase.ts";
 
 test("quiet bass entrances survive startup while 50/60 Hz hum and hiss stay out", () => {
@@ -34,5 +35,31 @@ test("quiet bass entrances survive startup while 50/60 Hz hum and hiss stay out"
           [hz === 82 ? 40 : 57],
         );
     }
+  }
+});
+
+test("Talk releases a connected hum after 520 ms without trimming its final note", () => {
+  for (const sr of [8000, 16000, 44100, 48000, 96000]) {
+    const gate = new PhraseGate(sr, true);
+    const source = swungHum(sr);
+    const quiet = new Float32Array(sr / 50);
+    for (let i = 0; i < source.length; i += quiet.length) {
+      const block = source.subarray(i, i + quiet.length);
+      const rms = Math.sqrt(
+        block.reduce((sum, x) => sum + x * x, 0) / block.length,
+      );
+      assert.equal(gate.push(block, rms, 120), undefined);
+    }
+    for (let i = 0; i < 25; i++)
+      assert.equal(gate.push(quiet, 0, 120), undefined);
+    const clip = gate.push(quiet, 0, 120);
+    assert.equal(gate.lastTailMs, 520);
+    assert.equal(clip.length, source.length + Math.round(0.09 * sr));
+    assert.deepEqual(clip.subarray(0, source.length), source);
+    assert.equal(gate.active, false);
+    gate.push(quiet, 0, 120);
+    assert.equal(gate.lastTailMs, 520);
+    gate.finish();
+    assert.equal(gate.lastTailMs, 0);
   }
 });

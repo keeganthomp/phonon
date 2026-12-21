@@ -1,9 +1,34 @@
+import { agent, type Provider, type RetryNotice } from "./models.ts";
+import { reuseLanes } from "./schedule.ts";
 import { emptyScore, noteName, trackName, type Score } from "./score.ts";
 
+// Exercise the same request, parser and score validation as the prompt bar.
+export async function checkEdit(
+  provider: Provider,
+  signal: AbortSignal,
+  onRetry: RetryNotice,
+) {
+  const score = reference(0);
+  const start = performance.now();
+  const result = await agent(
+    score,
+    "Set the tempo to 100 BPM. Change nothing else.",
+    provider,
+    { signal, onRetry },
+  );
+  signal.throwIfAborted();
+  const expected = { ...score, bpm: 100 };
+  if ("transport" in result || result.bpm !== expected.bpm)
+    throw Error("Connected, but the model missed the tempo change.");
+  if (reuseLanes(expected, result) !== expected)
+    throw Error("Tempo changed, but the model also changed the loop.");
+  return { elapsed: performance.now() - start };
+}
+
 export const checks = [
-  { lane: 4, label: "Test swung hum" },
-  { lane: 0, label: "Test melody" },
-  { lane: 3, label: "Test drums" },
+  { lane: 4, label: "Test swung hum", hint: "8 notes" },
+  { lane: 0, label: "Test melody", hint: "4 notes" },
+  { lane: 3, label: "Test drums", hint: "8 hits" },
 ] as const;
 export type CheckLane = (typeof checks)[number]["lane"];
 export function reference(lane: CheckLane) {

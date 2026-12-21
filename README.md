@@ -33,7 +33,11 @@ Try **Play example** in an empty studio to hear Glint, a four-bar project with a
 
 **Fix one thing.** Try “lower the third note a semitone”, “hold the last note twice as long” or “move every snare a little later”. A pitch or length edit can take effect while the note is sounding. If the changed notes have already ended, Phonon replays the loop. Correcting a take in Review updates each repetition of the performed phrase. Ordinary prompts address the full timeline.
 
-**Quick start → Check model** (inside **Tools** when a part exists) sends a two-second synthetic swung hum, melody or drum pattern through the selected audio model in the same default Auto mode as Talk. The hum includes a repeated note, slides, vibrato and accented downbeats. Each button makes a separate request. Only the synthetic clip, its measurements and a blank score are sent. The check compares the lead’s pitch or drum sound and attack time within 80 ms. It shows the chosen instrument, any backing part, loop length, tempo and round-trip time. Use **Review take** to compare a real recording with the music you got back. Provider charges may apply.
+**Quick start → Check model** (inside **Tools** when a part exists) tests the selected model without touching your project or mic. **Test edit** sends a four-note loop and asks for 100 BPM. It checks that all notes and settings survived. An audio model can also interpret a two-second synthetic swung hum, melody or beat in Auto. Each button sends a separate request. The check counts matching lead pitches or drum sounds within 80 ms of the expected attack. It shows instruments, tempo and round-trip time.
+
+**Review take → Compare models** lets you audition the same take with connected audio models. A direct interpretation already on hand is reused. Tap **Run** beside a model to send it the recording, measurements and starting score without correction text. Tap **Hear** to replay its isolated result for free while the panel stays open. **Use** keeps that exact version without another request. It preserves the active model for future edits. **Use previous** restores the prior take. Use **Change model** in Review to connect another provider. Provider charges can apply to checks and comparisons.
+
+**Time to first sound** in Review estimates the time from the last voiced Talk block to the first audible browser output. Expand it for the pause, analysis and queue, model round trip and playback. Opening rests count. Phonon skips imports, retries, manual takes and overdubs with audible backing. After five qualifying takes it shows median and p95 for the same model in the last 50 measurements in this tab. Hardware input delay and acoustic speaker timing require external measurement.
 
 ## Data and credentials
 
@@ -63,6 +67,7 @@ The picker shows the last availability failure for each model on this connection
 | Command | Result |
 | --- | --- |
 | `npm test` | WASM build, Node and Rust tests with simulated provider calls |
+| `npm run benchmark -- /path/to/vocadito` | [Singing benchmark](docs/benchmark.md) with two human annotations, offline by default |
 | `npm run check` | Formatting, tests, TypeScript and hosted build |
 | `npm run build` | Standalone HTML for custom text endpoints and existing projects |
 | `npm run site` | Combined studio and server in `build/worker/index.js` |

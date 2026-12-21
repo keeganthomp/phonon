@@ -41,15 +41,17 @@ export function worklet(onMeter = () => {}, onUpdate, sampleRate = 48000) {
   const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
   const port = {
     postMessage(data) {
-      if (data !== true) onMeter(data);
-      else queue.acknowledge();
+      if (data === true) queue.acknowledge();
+      else if (typeof data === "number") queue.sounded(data * 1000);
+      else onMeter(data);
     },
   };
   const queue = schedule((data) => {
     onUpdate?.(data);
     port.onmessage({ data });
   });
-  vm.runInNewContext(readFileSync("src/worklet.js", "utf8"), {
+  const scope = {
+    currentFrame: 0,
     registerProcessor: (name, cls) => {
       if (name === "music") Processor = cls;
     },
@@ -57,7 +59,8 @@ export function worklet(onMeter = () => {}, onUpdate, sampleRate = 48000) {
       port = port;
     },
     sampleRate,
-  });
+  };
+  vm.runInNewContext(readFileSync("src/worklet.js", "utf8"), scope);
   const node = new Processor({ processorOptions: { mod: wasm } });
-  return { node, port, queue, sampleRate };
+  return { node, port, queue, sampleRate, scope };
 }
