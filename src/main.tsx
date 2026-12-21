@@ -428,7 +428,7 @@ function App() {
                   : active()
                     ? "Pause to finish"
                     : working()
-                      ? "Interpreting…"
+                      ? "Ready for next take"
                       : "Hum, speak or beatbox"}
               </span>
               <Show
@@ -484,7 +484,7 @@ function App() {
             <Targets
               selected={capture.target()}
               choose={capture.setTarget}
-              disabled={working() || active()}
+              disabled={capture.queued() || active()}
             />
           </Show>
         </div>

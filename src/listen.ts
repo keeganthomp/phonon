@@ -1,4 +1,4 @@
-import { decayMs, diffuse, preRollMs } from "./noise.ts";
+import { decayMs, preRollMs, roomNoise } from "./noise.ts";
 import { clamp } from "./score.ts";
 
 // A reduced sample rate keeps pitch search independent of the device sample rate.
@@ -170,7 +170,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
       // A distinct attack after silence can be a final hi-hat.
       envelope[count - decay - 1] >= room * 0.7 &&
       Math.max(...tail) < threshold &&
-      diffuse(input.subarray(-2 * hop), sr)
+      roomNoise(input.subarray(-2 * hop), sr)
     ) {
       // Only trust the tail across the whole take when it matches the
       // quietest frames. A gain change at the end must not mask pickups.
@@ -182,7 +182,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
       while (end > count - decay && envelope[end - 1] < threshold) end--;
       if (
         Math.max(...envelope.subarray(0, 6)) < threshold &&
-        diffuse(input.subarray(0, 2 * hop), sr)
+        roomNoise(input.subarray(0, 2 * hop), sr)
       )
         while (start < preRollMs / 10 && envelope[start] < threshold) start++;
     }

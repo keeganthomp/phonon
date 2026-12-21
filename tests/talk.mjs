@@ -318,21 +318,77 @@ test("worklet stays within its p99 render budget during live edits and at full p
   assert.equal(measure("64 voices with effects"), times.length);
 });
 
-test("targeted fast takes send after 400 ms of quiet without clipping slower phrases", () => {
-  function tail(focused, gap) {
-    const gate = new PhraseGate(48000, true);
-    const block = new Float32Array(960);
-    const push = (rms) => gate.push(block, rms, 96, 96, focused);
-    for (let i = 0; i < 4; i++) {
-      if (i) for (let k = 0; k < gap; k++) assert.equal(push(0), undefined);
-      for (let j = 0; j < 4; j++) assert.equal(push(0.2), undefined);
+test("Talk shortens the wait for steady pairs and keeps space for skipped hits", () => {
+  for (const sr of [16000, 44100, 48000]) {
+    const gate = new PhraseGate(sr, true);
+    const block = new Float32Array(sr / 50);
+    const push = (rms) => gate.push(block, rms, 96);
+    function tail(intervals) {
+      for (const interval of [0, ...intervals]) {
+        for (let ms = 80; ms < interval; ms += 20)
+          assert.equal(push(0), undefined);
+        for (let j = 0; j < 4; j++) assert.equal(push(0.2), undefined);
+      }
+      for (let i = 1; i <= 45; i++) if (push(0)) return i * 20;
+      assert.fail("No phrase");
     }
-    for (let i = 1; i <= 45; i++) if (push(0)) return i * 20;
-    assert.fail("No phrase");
+    assert.equal(tail([240, 240, 240]), 540);
+    assert.equal(tail([620, 620, 620]), 620);
+    assert.equal(tail([240, 160, 240, 160, 240]), 460);
+    assert.equal(tail([160, 240, 160, 240, 160]), 460);
+    assert.equal(tail([240, 160, 240, 160, 240, 160, 240]), 380);
+    assert.equal(tail([120, 120, 120, 120, 120]), 300);
+    assert.equal(tail(Array(7).fill(200)), 380);
+    assert.equal(tail(Array(7).fill(240)), 460);
+    // A deliberate rest or an irregular rhythm keeps the longer pause.
+    assert.equal(tail([240, 160, 240, 160, 240, 440]), 620);
+    assert.equal(tail([240, 240, 240, 240, 240, 480, 240]), 620);
+    assert.equal(tail([200, 220, 280, 200, 240, 200, 240]), 620);
   }
-  assert.equal(tail(true, 8), 400);
-  assert.equal(tail(false, 8), 620);
-  assert.equal(tail(true, 27), 620);
+});
+
+test("Talk keeps a very soft entrance and fading last note across a breath", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    const { push } = room(rate);
+    for (let i = 0; i < 25; i++) push(0);
+    for (let i = 0; i < 15; i++) push(0, (t) => 0.0046 * Math.sin(220 * t));
+    for (let i = 0; i < 12; i++) push(0);
+    for (let i = 0; i < 15; i++) push(0, (t) => 0.0022 * Math.sin(330 * t));
+    let clip;
+    for (let i = 0; i < 40 && !clip; i++) clip = push(0);
+    assert.equal(clip.length, Math.round(1.05 * rate));
+    const { tones } = measure(clip, rate, 40);
+    assert.deepEqual(
+      tones.map((t) => t[1]),
+      [57, 64],
+    );
+    assert.ok(tones[1][3] >= 280);
+  }
+});
+
+test("steady mains hum and low hiss neither trigger Talk nor keep it open", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    for (const hz of [50, 60, 0]) {
+      const { gate, push } = room(rate);
+      const input = (sing) =>
+        push(
+          hz ? 0 : 0.0025,
+          (t) =>
+            0.014 * Math.sin(hz * t) + (sing ? 0.07 * Math.sin(220 * t) : 0),
+        );
+      for (let i = 0; i < 40; i++) push(0);
+      for (let i = 0; i < 40; i++) {
+        assert.equal(input(false), undefined);
+        assert.ok(!gate.active);
+      }
+      for (let i = 0; i < 40; i++) assert.equal(input(true), undefined);
+      assert.ok(gate.active);
+      let clips = 0;
+      for (let i = 0; i < 60; i++) if (input(false)) clips++;
+      assert.equal(clips, 1);
+      assert.ok(!gate.active);
+    }
+  }
 });
 
 test("Talk accounts for the last note's duration without splitting a skipped beat", () => {
@@ -352,7 +408,7 @@ test("Talk accounts for the last note's duration without splitting a skipped bea
       play(11, false);
     }
     play(15, true);
-    play(19, false);
+    play(17, false);
     const clip = push(false);
     assert.equal(clip.length, Math.round(2.49 * sr));
     assert.equal(clip[Math.round(2.4 * sr) - 1], 0.25);
@@ -371,7 +427,7 @@ test("Talk accounts for the last note's duration without splitting a skipped bea
   }
 });
 
-test("audition held moves and paused timbre changes, keep the clock for future onsets", async () => {
+test("keep the clock for held moves, future edits and removals, replay past-only changes", async () => {
   const { auditionEdit } = await import("../src/schedule.ts");
   const p = demo();
   p.tracks[0] = [
@@ -379,8 +435,15 @@ test("audition held moves and paused timbre changes, keep the clock for future o
     [12, 66, 3],
   ];
   const pluck = applyPatch(p, { move: [0, 4], synth: 1 });
-  assert.ok(auditionEdit(p, pluck, true, 2));
+  assert.equal(auditionEdit(p, pluck, true, 2), false);
   assert.equal(auditionEdit(p, pluck, true, 10), false);
+  const pitch = applyPatch(p, {
+    adjust: { lane: 0, notes: [1], transpose: 2 },
+  });
+  assert.equal(auditionEdit(p, pitch, true, 2), false);
+  assert.ok(auditionEdit(p, pitch, true, 10));
+  const removed = applyPatch(p, { tracks: { 0: [[0, 69, 8]] } });
+  assert.equal(auditionEdit(p, removed, true, 10), false);
   const lead = applyPatch(pluck, { synth: 0 });
   assert.ok(auditionEdit(pluck, lead, false, 0));
   assert.ok(auditionEdit(pluck, lead, true, 14));

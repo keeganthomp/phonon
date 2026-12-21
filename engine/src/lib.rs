@@ -218,6 +218,8 @@ pub struct Engine {
     active: u64,
     next: usize,
     clock: f64,
+    seek_step: f64,
+    edited: u8,
     steps: f64,
     dt: f32,
     step_seconds: f32,
@@ -246,6 +248,8 @@ impl Engine {
             active: 0,
             next: 0,
             clock: 0.,
+            seek_step: 0.,
+            edited: 0,
             steps: 0.,
             dt: 0.,
             step_seconds: 0.,
@@ -283,6 +287,8 @@ impl Engine {
         } else {
             0.
         };
+        self.seek_step = self.clock;
+        self.edited = 0;
     }
 
     pub fn bars(&mut self, count: u32) {
@@ -307,15 +313,8 @@ impl Engine {
         replaced: bool,
     ) {
         if replaced {
-            let mut mask = self.active;
-            while mask != 0 {
-                let slot = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                // Editing a future note must not cut an unchanged held note.
-                let voice = &mut self.voices[slot];
-                if voice.lane() == index && !self.grid[index].contains(&voice.note) {
-                    voice.release_early(self.dt);
-                }
+            if self.mix_ready {
+                self.edited |= 1 << index;
             }
             self.effects[index].clear();
         }
@@ -324,6 +323,61 @@ impl Engine {
             self.effects[index].set(0., 0., 0.);
         } else {
             self.effects[index].set(delay, reverb, filter);
+        }
+    }
+
+    // Once per edited lane, after the new tempo and timbre are available.
+    // Keep unchanged voices and resize live gates without a second attack.
+    fn reconcile(&mut self, lane: usize, cursor: usize) {
+        let mut kept = [false; 128];
+        let mut mask = self.active;
+        while mask != 0 {
+            let voice = &mut self.voices[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            if voice.lane() != lane {
+                continue;
+            }
+            if let Some(i) = self.grid[lane].iter().position(|e| {
+                e.start == voice.note.start
+                    && e.pitch == voice.note.pitch
+                    && e.velocity == voice.note.velocity
+            }) {
+                let note = self.grid[lane][i];
+                if voice.note == note {
+                    kept[i] |= voice.held(self.dt);
+                    continue;
+                }
+                let left = note.time() + note.len as f64 - self.clock;
+                if lane != DRUMS && i < cursor && left > 0. && voice.held(self.dt) {
+                    voice.note = note;
+                    voice.hold(self.dt, left as f32 * self.step_seconds);
+                    kept[i] = true;
+                    continue;
+                }
+            }
+            voice.release_early(self.dt);
+        }
+        if lane == DRUMS {
+            return;
+        }
+        // A later strike supersedes an earlier one on the same key, even
+        // when the later note has ended. Never replay a pre-seek attack.
+        let mut seen = [false; 128];
+        for i in (0..cursor).rev() {
+            let note = self.grid[lane][i];
+            if note.time() < self.seek_step {
+                break;
+            }
+            if std::mem::replace(&mut seen[note.pitch as usize], true) || kept[i] {
+                continue;
+            }
+            // Accumulated clock error at note-off can leave a fraction
+            // of a sample. A new attack here would replay the release.
+            let left = (note.time() + note.len as f64 - self.clock) as f32 * self.step_seconds;
+            if left >= self.dt {
+                let slot = self.trigger(lane, note);
+                self.voices[slot].hold(self.dt, left);
+            }
         }
     }
 
@@ -342,7 +396,7 @@ impl Engine {
         next
     }
 
-    fn trigger(&mut self, lane: usize, event: Event) {
+    fn trigger(&mut self, lane: usize, event: Event) -> usize {
         let mut incoming = Voice::new(
             lane,
             event,
@@ -366,7 +420,7 @@ impl Engine {
                     if lane == PADS {
                         incoming.continue_pad(voice, self.dt);
                         *voice = incoming;
-                        return;
+                        return slot;
                     }
                     voice.release_early(self.dt);
                 }
@@ -376,9 +430,11 @@ impl Engine {
         if self.active & (1 << self.next) != 0 && self.active != u64::MAX {
             self.next = self.active.trailing_ones() as usize;
         }
-        self.voices[self.next] = incoming;
-        self.active |= 1 << self.next;
-        self.next = (self.next + 1) % self.voices.len();
+        let slot = self.next;
+        self.voices[slot] = incoming;
+        self.active |= 1 << slot;
+        self.next = (slot + 1) % self.voices.len();
+        slot
     }
 
     pub fn render(&mut self, n: usize, sr: f32, bpm: f32, style: u32) {
@@ -419,6 +475,11 @@ impl Engine {
             .grid
             .each_ref()
             .map(|lane| lane.partition_point(|event| event.time() < self.clock));
+        while self.edited != 0 {
+            let lane = self.edited.trailing_zeros() as usize;
+            self.edited &= self.edited - 1;
+            self.reconcile(lane, cursors[lane]);
+        }
         let mut next = self.clock;
         for i in 0..n {
             self.clock += phase_step;
@@ -428,6 +489,7 @@ impl Engine {
             // Snap only sub-sample accumulation error at the bar line.
             if self.clock >= steps - 1e-8 {
                 self.clock -= steps;
+                self.seek_step = 0.;
                 if self.clock.abs() < 1e-8 {
                     self.clock = 0.;
                 }

@@ -147,6 +147,14 @@ impl Voice {
         self.lane as usize
     }
 
+    pub fn held(&self, dt: f32) -> bool {
+        self.frame as f32 * dt < self.length
+    }
+
+    pub fn hold(&mut self, dt: f32, seconds: f32) {
+        self.length = self.frame as f32 * dt + seconds;
+    }
+
     // The gate follows the beat. Keep oscillator phase and release in real time.
     pub fn retime(&mut self, dt: f32, ratio: f32) {
         let t = self.frame as f32 * dt;

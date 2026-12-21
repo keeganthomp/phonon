@@ -1,4 +1,4 @@
-import type { Note, Score } from "./score.ts";
+import { hasMusic, type Note, type Score } from "./score.ts";
 
 // Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
 // Only changed lanes cross the real-time boundary. The worklet owns its grid.
@@ -35,46 +35,53 @@ export function mix(score: Score, previous?: Score) {
     previous && previous.tracks[i] !== score.tracks[i] ? 1 : 0,
   ]);
 }
-export function partChanged(before: Score, after: Score, lane: number) {
+function timbreChanged(before: Score, after: Score, lane: number) {
   return (
-    before.tracks[lane] !== after.tracks[lane] ||
     (lane === 0 && before.style !== after.style) ||
     (lane === 4 && before.synth !== after.synth)
   );
 }
+export function partChanged(before: Score, after: Score, lane: number) {
+  return (
+    before.tracks[lane] !== after.tracks[lane] ||
+    timbreChanged(before, after, lane)
+  );
+}
+function sameNote([s, n, d, v = 1]: Note, b: Note) {
+  return s === b[0] && n === b[1] && d === b[2] && v === (b[3] ?? 1);
+}
 
-// Let an edit join the current loop when its next onset is still ahead.
-// Restart for a held note transferred between instruments to avoid a gap.
+// Live edits join the current loop if any changed note can be heard in it.
+// The engine picks up a new sustain, but timbre alone waits for note-on.
 export function auditionEdit(
   before: Score,
   after: Score,
   playing: boolean,
   position: number,
 ) {
-  return after.tracks.some(
-    (lane, i) =>
-      lane.length &&
-      partChanged(before, after, i) &&
-      (!playing ||
-        !before.tracks.some((track) => track.length) ||
-        lane.every(([at]) => at < position) ||
-        (before.tracks.includes(lane) &&
-          lane.some(
-            ([at, , duration]) => at < position && at + duration > position,
-          ))),
-  );
+  const live = playing && hasMusic(before);
+  let changed = false;
+  for (const [i, lane] of after.tracks.entries()) {
+    if (!partChanged(before, after, i)) continue;
+    const timbre = timbreChanged(before, after, i);
+    for (const note of lane) {
+      const same =
+        lane === before.tracks[i] ||
+        before.tracks[i].some((old) => sameNote(note, old));
+      if (same && !timbre) continue;
+      if (!live) return true;
+      const [at, , duration] = note;
+      if (at >= position || (!same && i !== 3 && at + duration > position))
+        return false;
+      changed = true;
+    }
+  }
+  return changed;
 }
 export function reuseLanes(prev: Score, next: Score) {
   const equal = (a: Note[], b: Note[]) =>
     a === b ||
-    (a.length === b.length &&
-      a.every(
-        ([s, n, d, v = 1], i) =>
-          s === b[i][0] &&
-          n === b[i][1] &&
-          d === b[i][2] &&
-          v === (b[i][3] ?? 1),
-      ));
+    (a.length === b.length && a.every((note, i) => sameNote(note, b[i])));
   const tracks = next.tracks.map((lane, i) =>
     equal(lane, prev.tracks[i]) ? prev.tracks[i] : lane,
   );

@@ -393,13 +393,7 @@ export function createCapture(actions: Actions) {
     if (queue()) return;
     const was = gate.active;
     const score = actions.score();
-    const phrase = gate.push(
-      block,
-      rms,
-      score.bpm,
-      windowBpm(score),
-      target() !== "Auto",
-    );
+    const phrase = gate.push(block, rms, score.bpm, windowBpm(score));
     if (was !== gate.active) mark(gate.active);
     if (phrase) {
       ready(phrase);

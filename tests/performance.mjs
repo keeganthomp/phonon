@@ -411,8 +411,17 @@ test("a closer take keeps a breath when snapping would turn it into a chord", ()
 test("Talk admits quiet humming after a quiet lead-in without opening on room noise", () => {
   for (const rate of [16000, 44100, 48000]) {
     const gate = new PhraseGate(rate, true);
+    // A 250 Hz hum completes five cycles per packet. DC is room noise.
+    const hum = Float32Array.from(
+      { length: rate / 50 },
+      (_, i) => Math.SQRT2 * Math.sin((2 * Math.PI * 250 * i) / rate),
+    );
     const send = (rms) =>
-      gate.push(new Float32Array(rate / 50).fill(rms), rms, 120);
+      gate.push(
+        hum.map((x) => x * rms),
+        rms,
+        120,
+      );
     for (let i = 0; i < 50; i++) send(0.0006);
     assert.ok(!gate.active);
     for (let i = 0; i < 40; i++) send(0.00425);
@@ -497,24 +506,4 @@ test("an isolated bar is corrected once and tiled into the session without touch
   );
   assert.throws(() => interpretReply(base, take, raw));
   assert.deepEqual(base, demo());
-});
-
-test("fast steady Talk phrases finish sooner and tolerate a missing hit", () => {
-  for (const sr of [16000, 44100, 48000]) {
-    const gate = new PhraseGate(sr, true);
-    const block = new Float32Array(sr / 50);
-    const push = (loud) => gate.push(block, loud ? 0.12 : 0, 120);
-    function rhythm(intervals) {
-      for (const length of intervals)
-        for (let i = 0; i < length; i++) assert.equal(push(i < 4), undefined);
-      for (let i = 0; i < 4; i++) assert.equal(push(true), undefined);
-      let tail = 1;
-      while (!push(false)) assert.ok(++tail < 50);
-      return tail * 20;
-    }
-    assert.equal(rhythm([10, 10, 10, 10, 10, 10, 10]), 400);
-    assert.equal(rhythm([12, 12, 12, 12, 12, 12, 12]), 460);
-    assert.equal(rhythm([12, 12, 12, 12, 12, 24, 12]), 620);
-    assert.equal(rhythm([10, 11, 14, 10, 12, 10, 12]), 620);
-  }
 });

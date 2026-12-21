@@ -184,14 +184,19 @@ export function createStudio() {
         }
       });
     });
-  function travel(back: boolean) {
+  // A spoken undo belongs to the previous phrase even if the next one is
+  // already recording. Only direct UI actions need to wait for capture.
+  function moveHistory(back: boolean) {
     const from = back ? undo() : redo(),
       to = back ? redo() : undo();
-    if (!from.length || capture.manual() || capture.active()) return;
+    if (!from.length) return;
     message(back ? "Undone" : "Redone");
     (back ? U : R)(from.slice(0, -1));
     (back ? R : U)([...to, p()]);
     apply(from.at(-1)!, "history");
+  }
+  function travel(back: boolean) {
+    if (!locked() && !capture.active()) moveHistory(back);
   }
   function syncAudio(at?: number) {
     update(p(), playing(), at, loop());
@@ -232,7 +237,7 @@ export function createStudio() {
     }
   }
   async function transport(text: string) {
-    if (text === "undo" || text === "redo") return travel(text === "undo");
+    if (text === "undo" || text === "redo") return moveHistory(text === "undo");
     if (text === "rewind") {
       jump();
       message("Rewound");
@@ -484,7 +489,7 @@ export function createStudio() {
         e.preventDefault();
         rec() ? finish() : toggle();
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === "z" && !locked()) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
         travel(!e.shiftKey);
       }

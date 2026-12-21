@@ -1,4 +1,4 @@
-import { decayMs, diffuse, preRollMs } from "./noise.ts";
+import { decayMs, preRollMs, roomNoise } from "./noise.ts";
 
 // The worklet sends 20 ms of PCM per message. Segment by sample count, never
 // by UI timers, so a missed animation frame cannot split or truncate a take.
@@ -10,8 +10,9 @@ export class PhraseGate {
   private gaps = 0;
   private longestGap = 0;
   private onset = 0;
-  private shortest = Infinity;
-  private longest = 0;
+  private priorOnset = 0;
+  private shortestPair = Infinity;
+  private longestPair = 0;
   // Start conservatively, then let a quiet room admit much softer humming.
   private floor = 0.0025;
   private ambient = 0;
@@ -34,18 +35,17 @@ export class PhraseGate {
     const threshold = this.size
       ? Math.min(1.8 * this.floor, 1.25 * this.floor + 0.004)
       : Math.min(3.2 * this.floor, 1.4 * this.floor + 0.006);
-    // A soft pitched entrance can sit below the initial threshold.
-    // Check for repeating cycles before learning that note as room noise.
+    // Only admit quieter entrances and fading tails if the waveform repeats.
     const heard =
-      rms > (this.size ? 0.0025 : 0.004) &&
-      (rms > threshold ||
-        (rms > 1.35 * this.floor && !diffuse(block, this.sr, true)));
+      (rms > (this.size ? 0.0025 : 0.004) && rms > threshold) ||
+      (rms > (this.size ? 0.001 : 0.0025) &&
+        rms > 1.1 * this.floor &&
+        !roomNoise(block, this.sr, true));
     if (
-      !this.automatic ||
       (!this.size && !heard) ||
-      rms <= Math.max(0.0025, this.floor * 1.2) ||
+      rms <= Math.max(0.001, this.floor * 1.2) ||
       rms >= 0.025 ||
-      !diffuse(block, this.sr)
+      !roomNoise(block, this.sr)
     ) {
       this.noiseSamples = 0;
       return heard;
@@ -70,15 +70,10 @@ export class PhraseGate {
     if (!this.voiced) this.reset();
     return false;
   }
-  push(
-    block: Float32Array,
-    rms: number,
-    bpm: number,
-    windowBpm = bpm,
-    focused = false,
-  ) {
-    const audible = this.audible(block, rms);
-    if (this.automatic && !this.size && !audible) {
+  push(block: Float32Array, rms: number, bpm: number, windowBpm = bpm) {
+    // Manual recording keeps every sample until Stop.
+    const audible = !this.automatic || this.audible(block, rms);
+    if (!this.size && !audible) {
       this.floor += 0.04 * (rms - this.floor);
       this.pre.push(block);
       if (this.pre.length > preRollMs / 20) this.pre.shift();
@@ -95,40 +90,44 @@ export class PhraseGate {
       const at = this.size - block.length;
       if (!this.voiced) this.onset = at;
       else if (this.quiet >= 0.04 * this.sr) {
+        // Measure pairs of intervals. Swung eighths alternate long-short
+        // even when the beat itself is steady.
+        if (this.gaps) {
+          const pair = (at - this.priorOnset) / this.sr;
+          this.shortestPair = Math.min(this.shortestPair, pair);
+          this.longestPair = Math.max(this.longestPair, pair);
+        }
         this.gaps++;
-        const interval = (at - this.onset) / this.sr;
+        this.priorOnset = this.onset;
         this.onset = at;
-        this.shortest = Math.min(this.shortest, interval);
-        this.longest = Math.max(this.longest, interval);
         this.longestGap = Math.max(this.longestGap, this.quiet / this.sr);
       }
       this.quiet = 0;
       this.voiced += block.length;
     } else this.quiet += block.length;
     if (this.size >= (1920 / windowBpm + 0.19) * this.sr) return this.finish();
-    if (
-      this.automatic &&
-      !audible &&
-      this.quiet >= Math.round(this.tail(bpm, focused) * this.sr)
-    )
+    if (!audible && this.quiet >= Math.round(this.tail(bpm) * this.sr))
       return this.finish();
   }
-  private tail(bpm: number, focused: boolean) {
+  private tail(bpm: number) {
     // Leave a breath for spoken edits and up to a beat for sparse rhythms.
     // Once a cadence emerges, use its longest rest with timing slack.
     const steady =
       this.voiced >= 0.6 * this.sr &&
       this.voiced >= 0.72 * (this.size - this.quiet);
     const wait = steady || this.gaps >= 3 ? this.longestGap + 0.08 : 60 / bpm;
-    // Count two pulses from the last attack. A held note has already used
-    // part of that time. A short one still needs room for a skipped beat.
+    // Leave room for a skipped pulse, regardless of the chosen instrument.
+    // Four short hits can establish a beat. For longer syllables wait for
+    // another attack so a pause in a spoken request doesn't split it.
     let minimum = 0.62;
-    if (focused && this.gaps >= 3) minimum = 0.4;
-    else if (this.gaps >= 5 && this.longest - this.shortest <= 0.045) {
-      const held = (this.size - this.quiet - this.onset) / this.sr;
+    const held = (this.size - this.quiet - this.onset) / this.sr;
+    const spread = this.longestPair - this.shortestPair;
+    if (this.gaps >= (held < 0.16 ? 3 : 4) && spread <= 0.045) {
+      // After three complete pairs use the measured variation as slack.
+      const slack = this.gaps < 6 ? 0.14 : 0.06 + spread;
       minimum = Math.min(
         minimum,
-        Math.max(0.4, 2 * this.longest + 0.06 - held),
+        Math.max(0.3, this.longestPair + slack - held),
       );
     }
     return Math.min(0.85, Math.max(minimum, wait));
@@ -161,7 +160,7 @@ export class PhraseGate {
     this.noiseSamples = 0;
     this.blocks = [];
     this.size = this.voiced = this.quiet = this.gaps = this.longestGap = 0;
-    this.shortest = Infinity;
-    this.longest = this.onset = 0;
+    this.shortestPair = Infinity;
+    this.longestPair = this.priorOnset = this.onset = 0;
   }
 }

@@ -7,16 +7,26 @@ import { applyPatch } from "../src/patch.ts";
 import { flashLite } from "../src/catalog.ts";
 import { reuseLanes } from "../src/schedule.ts";
 
-// Use the browser's reactive runtime. Only the microphone and Vite worker
-// imports need stand-ins to exercise the controller without a browser.
+// Use the browser's reactive runtime with an injectable microphone.
 const hooks = registerHooks({
   resolve(id, context, next) {
     if (id === "solid-js") return next("solid-js/dist/solid.js", context);
+    if (id === "./capture" || id === "./palette")
+      return next(id + ".ts", context);
     const source =
       id === "./audio"
-        ? "export function openMic() {}"
-        : id === "./transcribe.worker?worker&inline"
-          ? `export default class {
+        ? `export let push;
+           export function openMic(auto, packet) {
+             push = packet;
+             return {sr: 16000, close() { push = undefined; }};
+           }
+           export function update() {}
+           export function init() {}
+           export function micLevel() { return 0; }`
+        : id === "./art"
+          ? "export function sculpture() { return () => {}; }"
+          : id === "./transcribe.worker?worker&inline"
+            ? `export default class {
               postMessage({samples, mode}) {
                 this.onmessage({data: {
                   audio: String(samples[0]),
@@ -25,7 +35,7 @@ const hooks = registerHooks({
               }
               terminate() {}
             }`
-          : undefined;
+            : undefined;
     if (source)
       return {
         shortCircuit: true,
@@ -35,6 +45,8 @@ const hooks = registerHooks({
   },
 });
 const { createCapture } = await import("../src/capture.ts");
+const { createStudio } = await import("../src/studio.ts");
+const mic = await import("./audio");
 hooks.deregister();
 globalThis.window = globalThis.document = new EventTarget();
 
@@ -198,4 +210,57 @@ test("retrying a performance cannot issue an unrelated command", async (t) => {
     assert.ok(capture.review().failure);
     assert.equal(score(), initial);
   }
+});
+
+test("spoken undo lands before the next instrument even when recording overlaps", async (t) => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  window.setTimeout = () => 0;
+  const s = createRoot((dispose) => {
+    t.after(dispose);
+    const app = createStudio();
+    app.refs.music = { clientWidth: 640 };
+    for (const lane of app.p().tracks)
+      app.lanes.push({ animate() {}, getAnimations: () => [] });
+    return app;
+  });
+  const first = Promise.withResolvers();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    calls.push(JSON.parse(body));
+    if (calls.length === 1) return first.promise;
+    return Response.json({ raw: JSON.stringify(melody) });
+  });
+  s.selectModel({ model: flashLite, vendor: "gemini", models: [] });
+  s.loadSession(
+    applyPatch(emptyScore(), { tracks: { 3: [[0, 1, 1]] } }),
+    "Beat",
+  );
+  const c = s.capture;
+  await c.begin("Talk");
+  const sing = () => {
+    for (let i = 0; i < 10; i++) mic.push(new Float32Array(320).fill(0.2), 0.2);
+  };
+  sing();
+  c.sendPhrase();
+  await new Promise(setImmediate);
+  assert.ok(c.working());
+  assert.equal(calls[0].take.target, "Auto");
+  c.setTarget("Hum");
+  sing();
+  s.travel(true);
+  assert.ok(s.p().tracks[3].length);
+  first.resolve(Response.json({ raw: '{"transport":"undo"}' }));
+  await new Promise(setImmediate);
+  assert.ok(c.active());
+  assert.deepEqual(s.p(), emptyScore());
+  c.finish();
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].take.target, "Hum");
+  assert.deepEqual(calls[1].score, emptyScore());
+  assert.deepEqual(s.p().tracks[0], melody.tracks[0]);
+  assert.equal(mic.push, undefined);
 });

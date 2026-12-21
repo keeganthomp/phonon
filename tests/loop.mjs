@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyScore } from "../src/score.ts";
+import { applyPatch } from "../src/patch.ts";
+import { auditionEdit } from "../src/schedule.ts";
 import { worklet } from "./fixture.js";
 
 function render(node, frames) {
@@ -51,10 +53,10 @@ test("a future edit preserves the held key and a removal releases it in 4 ms", (
   const held = [0, 60, 8],
     future = [9, 72, 4];
   score.tracks[0] = [held, future];
-  function afterEdit(notes, style = 0) {
+  function afterEdit(notes, style = 0, frames = 4800) {
     const { node, queue } = worklet();
     queue.submit(score, true, 0);
-    render(node, 4800);
+    render(node, frames);
     if (notes)
       queue.submit(
         { ...score, style, tracks: [notes, ...score.tracks.slice(1)] },
@@ -65,10 +67,76 @@ test("a future edit preserves the held key and a removal releases it in 4 ms", (
   const reference = afterEdit();
   assert.ok(reference[0] > 0.1);
   assert.deepEqual(afterEdit([held, [9, 70, 4]]), reference);
+  // Changing the next key exactly at note-off preserves the entire release.
+  const end = (held[2] * 15 * 48000) / score.bpm;
+  assert.deepEqual(
+    afterEdit([held, [9, 70, 4]], 0, end),
+    afterEdit(undefined, 0, end),
+  );
   assert.deepEqual(afterEdit(score.tracks[0], 2), reference);
   const cut = afterEdit([future]);
   assert.equal(cut[0], reference[0]);
   assert.ok(!cut.subarray(192).some(Boolean));
+});
+
+// At 180 BPM and 49,152 Hz each step is exactly 4096 frames.
+function editAtTwo(score, next = score, seek) {
+  const { node, queue } = worklet(undefined, undefined, 49152);
+  queue.submit(score, true, 0);
+  render(node, 8192);
+  assert.equal(auditionEdit(score, next, true, 2), false);
+  queue.submit(next, true, seek);
+  return render(node, 32768);
+}
+
+test("a new pitch or instrument joins a held note for its remaining time", () => {
+  const p = { ...emptyScore(), bpm: 180 };
+  p.tracks[0] = [
+    [0, 60, 5],
+    [112, 65, 4],
+  ];
+  for (const next of [
+    applyPatch(p, { adjust: { lane: 0, notes: [1], transpose: 2 } }),
+    applyPatch(p, { move: [0, 4], synth: 2 }),
+  ]) {
+    const expected = structuredClone(next);
+    const held = expected.tracks.find((t) => t.length)[0];
+    held[0] = 2;
+    held[2] -= 2;
+    const output = editAtTwo(p, next);
+    assert.ok(output.slice(384, 1024).some(Boolean));
+    assert.deepEqual(output.slice(384), editAtTwo(expected).slice(384));
+    assert.ok(!output.slice(-4096).some(Boolean));
+  }
+});
+
+test("changing a held note's length preserves its attack, phase and release", () => {
+  const p = { ...emptyScore(), bpm: 180 };
+  p.tracks[4] = [[0, 69, 4]];
+  for (const stretch of [0.75, 1.5]) {
+    const next = applyPatch(p, { adjust: { lane: 4, notes: [1], stretch } });
+    assert.deepEqual(editAtTwo(p, next), editAtTwo(next));
+  }
+});
+
+test("live edits never revive a drum, a superseded key or a skipped attack", () => {
+  const p = { ...emptyScore(), bpm: 180 };
+  p.tracks[4] = [
+    [0, 69, 8],
+    [0.25, 69, 0.25],
+  ];
+  const future = applyPatch(p, {
+    tracks: {
+      4: [...p.tracks[4], [12, 72, 1]],
+      3: [
+        [0, 1, 4],
+        [12, 2, 1],
+      ],
+    },
+  });
+  assert.ok(!editAtTwo(p, future).some(Boolean));
+  const shifted = applyPatch(p, { tracks: { 4: [[0, 68, 8]] } });
+  assert.ok(!editAtTwo(p, shifted, 3).some(Boolean));
 });
 
 test("a sustained pad survives more than 64 short hits when voices are free", () => {

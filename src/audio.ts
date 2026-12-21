@@ -121,7 +121,8 @@ export async function openMic(
       let power = 0;
       for (let i = 0; i < data.length; i++) power += data[i] * data[i];
       const rms = Math.sqrt(power / data.length);
-      level = Math.min(1, rms * 6);
+      // Keep quiet syllables visible without boosting the recorded signal.
+      level = Math.min(1, Math.sqrt(rms * 6));
       onBlock(data, rms);
     };
     input.onprocessorerror = onLost;
