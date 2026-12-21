@@ -1,3 +1,5 @@
+import type { Measurements } from "./listen.ts";
+import { pitchedAnchors } from "./timing.ts";
 import { drumMap, parseReply } from "./patch.ts";
 import {
   emptyScore,
@@ -7,6 +9,7 @@ import {
   phraseBars,
   validate,
   type Score,
+  type Note,
 } from "./score.ts";
 
 export function shapeInstructions(
@@ -18,15 +21,31 @@ export function shapeInstructions(
     "Play a confident version of the intended phrase. Keep the contour, distinctive intervals, repeats, accents, syncopation and rests. Infer key and pulse by ear in context. Fix scoops, pitch drift and rushed or late attacks. Join broken sustains, recover missed syllables and complete an unfinished ending. Keep the hook recognizable. Give sung notes room to ring (75–95% of the intended slot).",
     "take.tones [ms,approximate MIDI,strength,durationMs] and take.hits [ms,brightness,strength] measure the SAME sound. Use the audio to resolve uncertainty. Sung words are music. Ignore brief weak pitch spikes on consonants. Keep every phrase through the end.",
     "For music write {lead,bpm,bars,tracks}. lead is the primary track number. Tracks: 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Only for track 4 also set synth (0 lead, 1 pluck, 2 brass). Honor requested sounds. Match the gesture and keep the sung octave unless a different register is requested.",
-    "bpm 40–220, match score.bpm if set. bars 1–8, shortest complete loop with no empty bars. tracks maps track numbers to [start,pitch,length,velocity] rows in sixteenth steps (16 per bar). Start at zero or an intentional pickup. Use whole steps except for swing, triplets and deliberate feel. Integer MIDI 21–108 or drum IDs: " +
+    "bpm 40–220, match score.bpm if set. bars 1–8, shortest complete loop with no empty bars. tracks maps track numbers to [start,pitch,length] in sixteenths (16 per bar). Start at zero or an intentional pickup. Use whole steps except for swing, triplets and deliberate feel. Integer MIDI 21–108 or drum IDs: " +
       drumMap +
-      ". Length 0.1–128, velocity 0.01–1. Lead accents around 0.85. No effects or duplicate unisons. Up to 128 events per track after repeating to the session length.",
+      ". Length 0.1–128. For a lead matching the performed attacks one for one, use three values to play the recorded accents. Add a fourth value (velocity 0.01–1) for overrides, changed rhythms, added notes and backing. No effects or duplicate unisons. Up to 128 events per track after repeating.",
     target !== undefined
       ? "Only write track " + target + ". No other track."
       : backing
         ? "Start with the performed hook. For a pitched hook, add one quiet, sparse supporting part on a different track when it helps the hook feel complete: e.g. a low bass answering a melody, or two soft pad chords outlining its harmony. Give it breathing room in a different register. For a requested solo or a drum groove keep only the performed track."
         : "Add just the performed part, in harmony and time with the session. Prefer an empty suitable track when layering. Do not copy any existing tracks into the reply.",
   ].join("\n");
+}
+
+// Three-value rows ask for the performer's touch. Only map a complete
+// line of matching attacks. A new rhythm or a chord has no unique mapping.
+function applyAccents(notes: Note[], source: number[][], bpm: number) {
+  if (notes.length < 2 || source.length !== notes.length) return;
+  let peak = 0;
+  for (let i = 0; i < notes.length; i++) {
+    const elapsed = ((notes[i][0] - notes[0][0]) * 15000) / bpm;
+    const delta = elapsed - (source[i][0] - source[0][0]);
+    if (notes[i][0] === notes[i - 1]?.[0] || Math.abs(delta) > 100) return;
+    peak = Math.max(peak, source[i][2]);
+  }
+  // One gain preserves relative strength. Explicit model velocities win.
+  for (let i = 0; i < notes.length; i++)
+    notes[i][3] ??= (0.9 * source[i][2]) / peak;
 }
 
 // Estimate phrase energy from squared velocity and held time. Stacked
@@ -57,6 +76,7 @@ export function shapedPart(
   reply: Record<string, unknown>,
   target: number | undefined,
   session: Score,
+  take: Measurements,
 ) {
   const { bpm, bars, synth } = reply;
   const tracks = parseReply(reply.tracks);
@@ -117,6 +137,12 @@ export function shapedPart(
   );
   for (const i of lanes) {
     const events = score.tracks[i].sort((a, b) => a[0] - b[0]);
+    if (i === lead && events.some((n) => n.length === 3))
+      applyAccents(
+        events,
+        i === 3 ? take.hits : pitchedAnchors(take.tones),
+        score.bpm,
+      );
     // A model may count the bar of the last attack even when its
     // explicit duration extends into the following bar. The lead is first.
     if (i === lead && i !== 3) {

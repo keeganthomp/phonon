@@ -55,17 +55,18 @@ function room(rate, automatic = true) {
 
 test("Talk finishes over steady hiss at startup or after a gain change", () => {
   for (const rate of [8000, 16000, 44100, 48000, 96000]) {
-    for (const floor of [0, 0.012]) {
+    for (const floor of [0, 0.006, 0.012]) {
+      const hiss = floor || 0.012;
       const { gate, push } = room(rate);
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 28; i++) {
         assert.equal(push(floor), undefined);
         assert.ok(!gate.active);
       }
       const hum = (t) => 0.06 * Math.sin(267 * t);
       for (let i = 0; i < 40; i++) assert.equal(push(floor, hum), undefined);
       assert.ok(gate.active);
-      for (let i = 0; i < 30; i++) assert.equal(push(0.012), undefined);
-      const clip = push(0.012);
+      for (let i = 0; i < 30; i++) assert.equal(push(hiss), undefined);
+      const clip = push(hiss);
       // Keep the pre-roll and 90 ms of decay. No extra calibration delay.
       assert.equal(clip.length, Math.round(1.01 * rate));
       const { hits, tones } = measure(clip, rate, 40);
@@ -77,7 +78,7 @@ test("Talk finishes over steady hiss at startup or after a gain change", () => {
         tones.map(([, note]) => note),
         [60],
       );
-      for (let i = 0; i < 60; i++) assert.equal(push(0.012), undefined);
+      for (let i = 0; i < 60; i++) assert.equal(push(hiss), undefined);
       assert.ok(!gate.active);
     }
   }
@@ -388,4 +389,21 @@ test("audition held moves and paused timbre changes, keep the clock for future o
     auditionEdit(lead, applyPatch(lead, { levels: { 4: 0.6 } }), false, 0),
     false,
   );
+});
+
+test("a quiet held pitch stays intact above steady hiss", () => {
+  for (const rate of [8000, 16000, 44100, 48000, 96000]) {
+    const { push } = room(rate);
+    const hum = (t) => 0.045 * Math.sin(267 * t);
+    for (let i = 0; i < 5; i++) push(0.018);
+    for (let i = 0; i < 40; i++) push(0.018, hum);
+    for (let i = 0; i < 30; i++) assert.equal(push(0.018), undefined);
+    const { hits, tones } = measure(push(0.018), rate, 40);
+    assert.equal(hits.length, 1);
+    assert.deepEqual(
+      tones.map(([, note]) => note),
+      [60],
+    );
+    assert.ok(tones[0][3] >= 760);
+  }
 });

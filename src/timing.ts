@@ -1,8 +1,44 @@
 import { phraseBars } from "./score.ts";
 
+// Three even taps can masquerade as straight eighths. Require four
+// consistently accented groups before suggesting a triplet pulse.
+function tripletPulse(times: number[], hits: number[][]) {
+  if (times.length < 12 || times.length % 3) return;
+  const interval = times.at(-1)! / (times.length - 1);
+  for (let i = 0; i < times.length; i++) {
+    if (Math.abs(times[i] / interval - i) > 0.22) return;
+    if (i % 3 && hits[i - (i % 3)][2] < 1.15 * hits[i][2]) return;
+  }
+  return 20000 / interval;
+}
+
+// Repeated long-short pairs can fit the wrong straight grid exactly.
+// Time complete pairs, retaining the measured swing inside each pair.
+function pairedPulse(times: number[]) {
+  if (times.length < 6) return;
+  const pairs = Math.floor((times.length - 1) / 2);
+  const period = times[2 * pairs] / pairs;
+  let swing = 0;
+  for (let i = 1; i < times.length; i += 2) swing += times[i] - times[i - 1];
+  swing /= period * Math.floor(times.length / 2);
+  if (swing < 0.54 || swing > 0.76) return;
+  for (let i = 1; i < times.length; i++) {
+    const phase = times[i] / period - Math.floor(i / 2);
+    if (Math.abs(phase - (i % 2 ? swing : 0)) > 0.08) return;
+  }
+  return 60000 / period;
+}
+
 // Weight the onset grid and the gaps between attacks. The latter help
 // distinguish a steady beat from a sequence of coincidental subdivisions.
-function pulse(times: number[]) {
+function pulse(
+  times: number[],
+  tail: number,
+  tempo?: number,
+  drums?: number[][],
+) {
+  const swing = drums && pairedPulse(times);
+  if (tempo) return { bpm: tempo, loose: !!swing };
   if (times.length < 4) return;
   function miss(value: number) {
     const step = Math.round(value);
@@ -10,7 +46,19 @@ function pulse(times: number[]) {
   }
   let bpm = 0,
     best = Infinity;
-  for (let candidate = 65; candidate <= 170; candidate++) {
+  // Keep every attack inside the loop and allow the last note to ring.
+  // For long takes, search down to half the fastest pulse that fits.
+  const span = times.at(-1)! + Math.max(1, tail);
+  const ceiling = Math.max(40, Math.min(170, Math.floor((128 * 15000) / span)));
+  const floor = Math.max(40, Math.min(65, Math.floor(ceiling / 2)));
+  const grouped = swing ?? (drums && tripletPulse(times, drums));
+  if (grouped && grouped <= 340) {
+    let rate = grouped;
+    while (Math.round(rate) > ceiling) rate /= 2;
+    if (Math.round(rate) >= floor)
+      return { bpm: Math.round(rate), loose: true };
+  }
+  for (let candidate = floor; candidate <= ceiling; candidate++) {
     const unit = 15000 / candidate;
     let cost = 0.07 * times.length * Math.abs(Math.log2(candidate / 110));
     let previous = 0;
@@ -39,8 +87,8 @@ function pulse(times: number[]) {
   }
   const fit = Math.round((15000 * cross) / energy);
   if (
-    fit >= 65 &&
-    fit <= 170 &&
+    fit >= floor &&
+    fit <= ceiling &&
     times.every((t) => slot(t, fit) === slot(t, bpm))
   )
     bpm = fit;
@@ -50,7 +98,7 @@ function pulse(times: number[]) {
 // Ignore a lone quiet blip separated from a much stronger phrase when
 // fitting its clock. The model still hears the whole recording and gets
 // every measurement, including quiet pickups and fast grace notes.
-function pitchedAnchors(tones: number[][]) {
+export function pitchedAnchors(tones: number[][]) {
   const anchors = tones.filter(
     ([, , strength, length]) => length >= 100 || strength > 0.4,
   );
@@ -81,15 +129,30 @@ function gridPositions(
   const steady = !fixed && !loose && slots.every((t) => t % 2 === 0);
   return raw.map((at, i) => {
     const slot = slots[i];
+    // A final pickup just inside bar eight must not round into bar nine.
+    if (slot === 128 && at < 128)
+      return Math.min(127.99, Math.round(at * 100) / 100);
     const collision = slot === slots[i - 1] || slot === slots[i + 1];
     if (
       !collision &&
       !loose &&
-      (steady || Math.abs(at - slot) <= Math.min(0.25, 35 / unit))
+      Math.abs(at - slot) <= (steady ? 80 / unit : Math.min(0.25, 35 / unit))
     )
       return slot;
     return Math.round(at * 100) / 100;
   });
+}
+
+// A repeated mouth kick can leave a pitch in every decay. When short,
+// nearly identical tones are much weaker than the attacks, use the
+// attacks for the clock. Leave both interpretations open to the model.
+function percussiveTails(tones: number[][], hits: number[][]) {
+  if (hits.length < 4 || tones.length < 2) return false;
+  const pitches = tones.map((t) => t[1]);
+  if (Math.max(...pitches) - Math.min(...pitches) > 3) return false;
+  const strength = (events: number[][]) =>
+    events.reduce((sum, event) => sum + event[2], 0) / events.length;
+  return strength(hits) > 1.5 * strength(tones);
 }
 
 export function timingReference(
@@ -100,14 +163,18 @@ export function timingReference(
 ) {
   const anchors = pitchedAnchors(tones);
   const sustained = anchors.reduce((sum, t) => sum + t[3], 0);
+  const tails =
+    sustained < 220 * anchors.length && percussiveTails(anchors, hits);
   const pitched =
     !hits.length ||
-    (anchors.length >= 2 &&
+    (!tails &&
+      anchors.length >= 2 &&
       (anchors.length >= hits.length || sustained >= 100 * hits.length));
   const events = pitched ? anchors : hits;
   if (!events.length || (events.length < 2 && !tempo)) return;
   const times = events.map(([t]) => t - events[0][0]);
-  const clock = tempo ? { bpm: tempo, loose: false } : pulse(times);
+  const tail = pitched ? anchors.at(-1)![3] : 0;
+  const clock = pulse(times, tail, tempo, pitched ? undefined : hits);
   const melody = pitched
     ? `If melodic, preserve the performed register and the entire MIDI contour [${anchors.map((t) => t[1])}]. Check short outliers against the audio. Consonants also make hits. Sing or hum → one pitched lead.`
     : "";
@@ -118,7 +185,7 @@ export function timingReference(
   const grid = gridPositions(times, bpm, loose, tempo !== undefined);
   const last = grid.at(-1)!;
   if (last >= 128) return melody || undefined;
-  const bars = phraseBars(last, pitched ? steps(anchors.at(-1)![3]) : 0);
+  const bars = phraseBars(last, steps(tail));
   const feel = grid.some((t) => !Number.isInteger(t))
     ? "Keep the fractional steps for swing, triplets and uneven phrasing. Preserve elapsed time."
     : "Keep swing and triplets.";
@@ -156,11 +223,13 @@ export function timingReference(
   const brightness = hits.map((h) => Math.round(h[1] * 100));
   // Expose clearly separated timbres without assigning drum sounds locally.
   const bands: number[][] = [];
+  // Brightness spans a wider range at higher device sample rates.
+  const gap = Math.max(5, Math.round(Math.max(...brightness) / 10));
   let previous = -Infinity;
   for (const i of brightness
     .map((_, i) => i)
     .sort((a, b) => brightness[a] - brightness[b])) {
-    if (brightness[i] - previous >= 10) bands.push([]);
+    if (brightness[i] - previous >= gap) bands.push([]);
     bands.at(-1)!.push(grid[i]);
     previous = brightness[i];
   }
@@ -177,5 +246,8 @@ export function timingReference(
           )
           .join(" ")
       : "";
-  return `${hits.length} attacks, ${tones.length} measurable tones. ${reference} Attack brightness ×100 in order [${brightness}].${groups} If beatboxing, match timbre and brightness across the phrase. Low, weighty → kick 1. Mid, noisy → snare 2. High, thin → hat 3. Brief tones beneath thumps can be kicks.`;
+  const ambiguity = tails
+    ? " Short, weaker pitches follow these attacks. Listen for repeated sung notes versus resonant percussion."
+    : "";
+  return `${hits.length} attacks, ${tones.length} measurable tones.${ambiguity} ${reference} Attack brightness ×100 in order [${brightness}].${groups} If beatboxing, match timbre and brightness across the phrase. Low, weighty → kick 1. Mid, noisy → snare 2. High, thin → hat 3. Brief tones beneath thumps can be kicks.`;
 }

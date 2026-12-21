@@ -3,17 +3,21 @@ import { clamp } from "./score.ts";
 
 // A reduced sample rate keeps pitch search independent of the device sample rate.
 // Retain original-rate spectral information for consonants and drum transients.
-function contour(input: Float32Array, sr: number) {
+function contour(input: Float32Array, sr: number, noisy: boolean) {
   const stride = Math.max(1, Math.floor(sr / 8000)),
     rate = sr / stride;
   const signal = new Float32Array(Math.floor(input.length / stride));
-  let dc = 0;
+  let dc = 0,
+    low = 0;
   for (let i = 0, k = 0; i < signal.length; i++) {
     let sum = 0;
     for (let j = 0; j < stride; j++) sum += input[k++];
     const x = sum / stride;
     dc += 0.02 * (x - dc);
-    signal[i] = x - dc;
+    // Smooth hiss only in the pitch detector. Keep the original edges
+    // for beatbox attacks and the original recording for the model.
+    low = noisy ? low + 0.4 * (x - dc - low) : x - dc;
+    signal[i] = low;
   }
   const maxLag = Math.ceil(rate / 60),
     minLag = Math.floor(rate / 930);
@@ -100,7 +104,8 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   if (count < 4) return;
   const envelope = new Float32Array(count),
     edges = new Float32Array(count);
-  let peak = 0;
+  let totalEnergy = 0,
+    peak = 0;
   for (let i = 0; i < count; i++) {
     let energy = 0,
       edge = 0;
@@ -112,20 +117,17 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     }
     envelope[i] = Math.sqrt(energy / hop);
     edges[i] = Math.sqrt(edge / hop);
+    totalEnergy += energy;
     peak = Math.max(peak, envelope[i]);
   }
   if (!Number.isFinite(peak) || peak <= 0.0025) return;
   // Use at most 100 ms of quiet frames for the floor. A fixed fraction
   // of a long take can mistake softer sung syllables for room noise.
   const floor = envelope.slice().sort()[Math.min(10, Math.floor(0.05 * count))];
-  const gate = Math.max(
-    0.001,
-    peak * 0.02,
-    floor < peak * 0.2 ? floor * 2.5 : 0,
-  );
-  // A steady hiss can look like a drum hit. Limit this check to the
-  // mic's pre-roll and decay so quiet notes in the middle survive.
-  let start = 0,
+  let gate = Math.max(0.001, peak * 0.02, floor < peak * 0.2 ? floor * 2.5 : 0);
+  // A burst of hiss can look like a drum hit in the pre-roll or decay.
+  let noisy = false,
+    start = 0,
     end = count;
   const decay = decayMs / 10;
   if (count >= 2 * decay) {
@@ -133,13 +135,20 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     const room = Math.min(...tail);
     const threshold = 1.4 * room;
     if (
-      room > gate &&
+      room > peak * 0.04 &&
       room < peak * 0.65 &&
       // A distinct attack after silence can be a final hi-hat.
       envelope[count - decay - 1] >= room * 0.7 &&
       Math.max(...tail) < threshold &&
       diffuse(input.subarray(-2 * hop), sr)
     ) {
+      // Only trust the tail across the whole take when it matches the
+      // quietest frames. A gain change at the end must not mask pickups.
+      // Leave the pitch detector untouched when the hiss is more than
+      // 12 dB below the overall recording level.
+      const rms = Math.sqrt(totalEnergy / (count * hop));
+      noisy = floor >= room * 0.8 && floor <= threshold && room >= 0.25 * rms;
+      if (noisy) gate = threshold;
       while (end > count - decay && envelope[end - 1] < threshold) end--;
       if (
         Math.max(...envelope.subarray(0, 6)) < threshold &&
@@ -191,14 +200,21 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     if (frame - first >= maxFrames) break;
     let index = frame;
     const levels = sharp ? edges : envelope;
-    for (let j = frame + 1; j < Math.min(frame + 4, count); j++)
+    // Compare the same attack window even when the loudest frame shifts
+    // from a sharp consonant to the pitched body of a repeated kick.
+    let energy = 0,
+      change = 0;
+    for (let j = frame; j < Math.min(frame + 4, count); j++) {
       if (levels[j] > levels[index]) index = j;
+      energy += envelope[j] ** 2;
+      change += edges[j] ** 2;
+    }
     // For a noisy transient over a tone, the RMS of first differences
     // estimates the noise amplitude scaled by sqrt(2).
     const strength = sharp
       ? Math.min(envelope[index], edges[index] * Math.SQRT1_2)
       : envelope[index];
-    const brightness = (edges[index] * sr) / (envelope[index] * 48000);
+    const brightness = (Math.sqrt(change / energy) * sr) / 48000;
     attacks.push({
       frame,
       brightness: Math.round(brightness * 1000) / 1000,
@@ -208,7 +224,7 @@ function scan(input: Float32Array, sr: number, bpm: number) {
     });
   }
   if (first < 0) return;
-  return { active, hop, envelope, attacks, peak, gate };
+  return { active, hop, envelope, attacks, peak, gate, noisy };
 }
 
 function pitched(
@@ -217,7 +233,7 @@ function pitched(
   frames: NonNullable<ReturnType<typeof scan>>,
 ) {
   const { hop, active, attacks } = frames;
-  const pitch = contour(input, sr);
+  const pitch = contour(input, sr, frames.noisy);
   const spans: [number, number, number][] = [];
   const ticks = new Uint16Array(active.length);
   const pitches = new Float32Array(active.length);

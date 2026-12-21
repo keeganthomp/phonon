@@ -494,3 +494,181 @@ test("a faint isolated pre-roll sound does not shift a melody or remove a connec
   tones[0][0] = 400;
   assert.match(sectionCue({ ...take, tones }), /71,55,56,57,58/);
 });
+
+test("a long first take keeps the whole timing guide within eight bars", () => {
+  for (const [count, gap, bpm, bars] of [
+    [40, 500, 60, 5],
+    [32, 1500, 40, 8],
+  ]) {
+    const tones = Array.from({ length: count }, (_, i) => [
+      i * gap,
+      60 + (i % 4),
+      0.8,
+      gap - 50,
+    ]);
+    const phrase = { ...take, durationMs: count * gap, tones };
+    const cue = sectionCue(phrase);
+    assert.match(cue, new RegExp("pulse " + bpm + " BPM, " + bars + " bars"));
+    const slots = cue
+      .match(/positions \[([\d.,]+)\]/)[1]
+      .split(",")
+      .map(Number);
+    assert.deepEqual(
+      slots.map((s) => (s * 15000) / bpm),
+      tones.map(([ms]) => ms),
+    );
+  }
+});
+
+test("the guide leaves space for a long release and a final hit just inside bar eight", () => {
+  const tones = Array.from({ length: 32 }, (_, i) => [
+    i * 500,
+    60,
+    0.8,
+    i === 31 ? 3000 : 400,
+  ]);
+  const phrase = { ...take, durationMs: 18600, tones };
+  assert.match(sectionCue(phrase), /pulse 60 BPM, 5 bars/);
+  const hits = tones.map(([ms]) => [ms, 0.3, 0.8]);
+  hits.push([16000, 0.3, 0.8]);
+  const drums = { ...phrase, hits, tones: [] };
+  assert.match(sectionCue(drums), /pulse 60 BPM, 5 bars/);
+  hits.at(-1)[0] = 15995;
+  assert.match(
+    sectionCue(drums, 120),
+    /Project pulse 120 BPM, 8 bars.*127\.96\]/,
+  );
+});
+
+test("swung mouth percussion keeps a single bar and its original offbeats", () => {
+  for (const delay of [30, 60, 100, 120]) {
+    const hits = Array.from({ length: 8 }, (_, i) => [
+      120 + i * 300 + (i % 2 ? delay : 0),
+      [0.1, 0.55, 0.34, 0.55][i % 4],
+      i % 2 ? 0.65 : 0.9,
+    ]);
+    const phrase = { ...take, target: "Beatbox", hits, durationMs: 2550 };
+    for (const bpm of [undefined, 100, 105]) {
+      const cue = sectionCue(phrase, bpm);
+      const rate = bpm ?? 100;
+      assert.ok(cue.includes("pulse " + rate + " BPM, 1 bar."));
+      const slots = JSON.parse(cue.match(/positions (\[[\d.,]+\])/)[1]);
+      hits.forEach(([at], i) =>
+        assert.ok(Math.abs((slots[i] * 15000) / rate - (at - 120)) < 1),
+      );
+    }
+  }
+});
+
+test("a slow pulse keeps deliberate syncopation between regular notes", () => {
+  const tones = Array.from({ length: 32 }, (_, i) => [
+    i * 1500 + (i === 29 ? 150 : 0),
+    60,
+    0.8,
+    1200,
+  ]);
+  assert.match(
+    sectionCue({ ...take, tones, durationMs: 48000 }),
+    /112,116\.4,120,124\]/,
+  );
+});
+
+test("even triplets with accents on each beat avoid a longer straight loop", () => {
+  const hits = Array.from({ length: 12 }, (_, i) => [
+    110 + i * 200,
+    i % 3 ? 0.55 : 0.12,
+    i % 3 ? 0.62 : 0.87,
+  ]);
+  const phrase = { ...take, target: "Beatbox", durationMs: 2510, hits };
+  assert.match(
+    sectionCue(phrase),
+    /100 BPM, 1 bar.+0,1\.33,2\.67,4,5\.33,6\.67,8,/,
+  );
+  assert.match(sectionCue(phrase, 150), /Project pulse 150 BPM, 2 bars/);
+  hits[3][2] = 0.61;
+  assert.match(sectionCue(phrase), /pulse 150 BPM, 2 bars/);
+});
+
+test("a model can play sung and beatboxed accents with three-value lead notes", () => {
+  for (const lane of [0, 3]) {
+    const source = [0.5, 0.8, 1, 0.4].map((strength, i) => [
+      i * 300 + 120,
+      ...(lane === 3 ? [0.5, strength] : [60, strength, 220]),
+    ]);
+    const phrase = {
+      ...take,
+      hits: lane === 3 ? source : [],
+      tones: lane === 3 ? [] : source,
+    };
+    const notes = [0, 2.15, 4, 6].map((at, i) => [
+      at,
+      lane === 3 ? 2 : 62,
+      1,
+      ...(i === 1 ? [0.33] : []),
+    ]);
+    const raw = JSON.stringify({
+      bpm: 100,
+      bars: 1,
+      lead: lane,
+      tracks: { [lane]: notes.toReversed() },
+    });
+    const score = interpretReply(emptyScore(), phrase, raw).score;
+    const track = score.tracks[lane];
+    assert.deepEqual(
+      track.map((n) => n.slice(0, 3)),
+      notes.map((n) => n.slice(0, 3)),
+    );
+    assert.deepEqual(
+      track.map((n) => Math.round(100 * n[3])),
+      [45, 33, 90, 36],
+    );
+  }
+});
+
+test("a changed rhythm, chord or partial melody never borrows unrelated accents", () => {
+  const phrase = {
+    ...take,
+    tones: [
+      [100, 60, 0.9, 120],
+      [400, 62, 0.4, 120],
+      [700, 61, 0.8, 120],
+    ],
+  };
+  for (const times of [
+    [0, 2, 7],
+    [0, 0, 4],
+    [0, 2],
+  ]) {
+    const tracks = {
+      0: times.map((at, i) => [at, 60 + i, 1]),
+      2: [[0, 36, 2, 0.1]],
+    };
+    const { score } = interpretReply(
+      emptyScore(),
+      phrase,
+      JSON.stringify({ lead: 0, bpm: 100, bars: 1, tracks }),
+    );
+    assert.ok(score.tracks[0].every((n) => n[3] === 0.82));
+    assert.deepEqual(score.tracks[2], tracks[2]);
+  }
+});
+
+test("Auto uses the attack clock for brief kick tails and preserves an accented sung line", () => {
+  const hits = Array.from({ length: 8 }, (_, i) => [
+    120 + 300 * i + (i % 2) * 60,
+    0.2,
+    0.98,
+  ]);
+  const tones = hits.map(([ms]) => [ms + 70, 38, 0.43, 150]);
+  const phrase = { ...take, hits, tones, durationMs: 2600 };
+  const cue = sectionCue(phrase);
+  assert.match(cue, /8 attacks, 8 measurable tones/);
+  assert.match(cue, /100 BPM, 1 bar.+0,2.4,4,6.4,8,10.4,12,14.4.+from 120 ms/);
+  assert.match(sectionCue({ ...phrase, target: "Hum" }), /MIDI contour/);
+  for (const vocal of [
+    tones.map(([ms, p]) => [ms, p, 0.8, 150]),
+    tones.map(([ms, p], i) => [ms, p + i, 0.43, 150]),
+    tones.map(([ms, p]) => [ms, p, 0.43, 225]),
+  ])
+    assert.match(sectionCue({ ...phrase, tones: vocal }), /MIDI contour/);
+});

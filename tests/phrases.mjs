@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measure } from "../src/listen.ts";
-import { interpretReply, validTake } from "../src/performance.ts";
+import { interpretReply, sectionCue, validTake } from "../src/performance.ts";
 import { emptyScore } from "../src/score.ts";
 
 function wave(sr, seconds, sample) {
@@ -311,5 +311,36 @@ test("a soft final hi-hat after a rest stays in the attack list", () => {
       hits.map(([ms]) => ms),
       [200, 800],
     );
+  }
+});
+
+test("repeated mouth percussion stays grouped when hits straddle analysis frames", () => {
+  for (const sr of rates) {
+    const n = noise();
+    let last = 0;
+    const samples = wave(sr, 2, (t) => {
+      if (t < 0.1) return 0;
+      const i = Math.floor((t - 0.1) / 0.251);
+      const u = t - 0.1 - i * 0.251;
+      if (u >= 0.13) return 0;
+      const x = n(),
+        edge = x - last;
+      last = x;
+      if (i % 2) return edge * 0.4 * Math.exp(-u / 0.024);
+      if (i % 4) return (0.55 * x + 0.3 * sine(170, u)) * Math.exp(-u / 0.05);
+      return (
+        0.7 * sine(95, u) * Math.exp(-u / 0.069) +
+        0.18 * edge * Math.exp(-u / 0.006)
+      );
+    });
+    const cue = sectionCue({
+      ...measure(samples, sr, 120),
+      target: "Beatbox",
+      durationMs: 2000,
+      shape: true,
+    });
+    assert.match(cue, /Lowest brightness at steps \[0,8\]/);
+    assert.match(cue, /Middle brightness at steps \[4,12\]/);
+    assert.match(cue, /Highest brightness at steps \[2,6,10,14\]/);
   }
 });

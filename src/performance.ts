@@ -414,7 +414,7 @@ export function interpretReply(
   if (take.shape) {
     const target =
       take.target === "Auto" ? undefined : destinations[take.target];
-    const part = shapedPart(reply, target, score);
+    const part = shapedPart(reply, target, score, take);
     return installPart(score, take, part.score, part.lanes);
   }
   const selected = reply.startMs === undefined ? 0 : reply.startMs;

@@ -60,7 +60,7 @@ export class PhraseGate {
     if (this.noiseSamples < 0.18 * this.sr) return heard;
     this.floor = this.ambient;
     this.voiced = this.voiceBeforeNoise;
-    this.quiet = this.noiseSamples - block.length;
+    this.quiet = Math.max(this.quiet, this.noiseSamples - block.length);
     this.noiseSamples = 0;
     if (!this.voiced) this.reset();
     return false;
