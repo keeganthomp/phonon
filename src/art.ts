@@ -378,7 +378,7 @@ function makeRenderer(shape: Weave) {
     },
   };
 }
-export function sculpture(el: HTMLDivElement, state: Motion) {
+export function sculpture(el: HTMLElement, state: Motion) {
   const weave = new Weave();
   const primary = makeRenderer(weave),
     reduce = matchMedia("(prefers-reduced-motion: reduce)");

@@ -5,7 +5,14 @@ import { createStudio } from "./studio";
 import { colors } from "./palette";
 import { modelName } from "./catalog.ts";
 import { Targets } from "./Targets";
-import { names, noteName, steps, hasMusic, pitchScale, trackName } from "./score.ts";
+import {
+  names,
+  noteName,
+  steps,
+  hasMusic,
+  pitchScale,
+  trackName,
+} from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
 import { Mute, Tempo, TrackName, Volume } from "./Mix";
@@ -42,10 +49,9 @@ function App() {
     meters,
     lanes,
     suggestions,
-    editing,
-    editorLane,
-    closeEditor,
+    stage,
   } = studio;
+  const { editing, editorLane } = stage;
   const { automatic, manual, opening, working, active } = capture;
   const listening = () => !!rec() || opening();
   const length = createMemo(() => steps(p()));
@@ -186,10 +192,10 @@ function App() {
               <span class="gap" />
               <button
                 class="trash"
-                classList={{ away: !studio.chosen() }}
+                classList={{ away: !stage.chosen() }}
                 title="Delete note"
-                disabled={!studio.chosen() || sessionLocked()}
-                onclick={studio.removeNote}
+                disabled={!stage.chosen() || sessionLocked()}
+                onclick={stage.remove}
               >
                 <I n="trash" />
               </button>
@@ -211,7 +217,7 @@ function App() {
                   <button onclick={() => edit().abort()}>Cancel edit</button>
                 )}
               </Show>
-              <button class="done" onclick={closeEditor}>
+              <button class="done" onclick={stage.close}>
                 Done
               </button>
             </div>
@@ -222,13 +228,13 @@ function App() {
                 trackName(p(), editorLane()!) +
                 " notes. Arrow keys move the selected note."
               }
-              ref={studio.mountEditor}
+              ref={stage.mount}
             />
             <Show when={!p().tracks[editorLane()!].length}>
               <p class="hint">Tap anywhere to add a note</p>
             </Show>
             <span class="spoken" aria-live="polite">
-              {studio.chosenName()}
+              {stage.describe()}
             </span>
           </div>
         </Show>
@@ -358,7 +364,7 @@ function App() {
                   style={{ "--track": colors[i()] }}
                   class="lane"
                   classList={{ muted: !p().levels[i()] }}
-                  onclick={(e) => studio.edit(i(), stepAt(e, e.currentTarget))}
+                  onclick={(e) => stage.edit(i(), stepAt(e, e.currentTarget))}
                 >
                   <For each={notes()}>
                     {(n) => (

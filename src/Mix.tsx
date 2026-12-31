@@ -23,7 +23,8 @@ function scrub(
     if (!from) return;
     from = undefined;
     if (moving) {
-      keep ? studio.commit() : studio.revert();
+      if (keep) studio.gestures.commit();
+      else studio.gestures.revert();
       options.active(false);
     }
   };
@@ -68,7 +69,7 @@ function scrub(
 }
 
 export function Mute(props: { studio: Studio; lane: number }) {
-  const { p, mute, sessionLocked } = props.studio;
+  const { p, gestures, sessionLocked } = props.studio;
   const silent = () => !p().levels[props.lane];
   return (
     <button
@@ -77,7 +78,7 @@ export function Mute(props: { studio: Studio; lane: number }) {
       aria-label={"Mute " + trackName(p(), props.lane)}
       aria-pressed={silent()}
       disabled={sessionLocked()}
-      onclick={() => mute(props.lane)}
+      onclick={() => gestures.mute(props.lane)}
     >
       <I n={silent() ? "muted" : "sound"} />
     </button>
@@ -90,15 +91,16 @@ export function TrackName(props: {
   effects: string;
   meter: (el: HTMLElement) => void;
 }) {
-  const { p, edit, editing, closeEditor, fade, sessionLocked } = props.studio;
+  const { p, stage, gestures, sessionLocked } = props.studio;
   const [active, activate] = createSignal(false);
   const level = () => p().levels[props.lane];
   const events = scrub(props.studio, {
     read: level,
-    write: (value) => fade(props.lane, value),
+    write: (value) => gestures.fade(props.lane, value),
     scale: 0.008,
     active: activate,
-    tap: () => (editing() === props.lane ? closeEditor() : edit(props.lane)),
+    tap: () =>
+      stage.editing() === props.lane ? stage.close() : stage.edit(props.lane),
   });
   return (
     <button
@@ -106,7 +108,7 @@ export function TrackName(props: {
       classList={{ scrubbing: active() }}
       title="Tap to edit notes. Drag for volume."
       aria-label={"Edit " + trackName(p(), props.lane)}
-      aria-expanded={editing() === props.lane}
+      aria-expanded={stage.editing() === props.lane}
       disabled={sessionLocked()}
       {...events}
     >
@@ -122,7 +124,7 @@ export function TrackName(props: {
 }
 
 export function Volume(props: { studio: Studio; lane: number }) {
-  const { p, fade, commit, sessionLocked } = props.studio;
+  const { p, gestures, sessionLocked } = props.studio;
   const level = () => p().levels[props.lane];
   return (
     <label class="volume">
@@ -136,8 +138,10 @@ export function Volume(props: { studio: Studio; lane: number }) {
         disabled={sessionLocked()}
         value={level()}
         style={{ "--fill": (100 * level()) / 1.5 + "%" }}
-        onInput={(e) => fade(props.lane, e.currentTarget.valueAsNumber)}
-        onchange={() => commit()}
+        onInput={(e) =>
+          gestures.fade(props.lane, e.currentTarget.valueAsNumber)
+        }
+        onchange={() => gestures.commit()}
       />
       <span>{percent(level())}</span>
     </label>
@@ -145,12 +149,12 @@ export function Volume(props: { studio: Studio; lane: number }) {
 }
 
 export function Tempo(props: { studio: Studio }) {
-  const { p, tempo, commit, sessionLocked } = props.studio;
+  const { p, gestures, sessionLocked } = props.studio;
   const [active, activate] = createSignal(false);
   const [typing, type] = createSignal(false);
   const events = scrub(props.studio, {
     read: () => p().bpm,
-    write: tempo,
+    write: gestures.tempo,
     scale: 0.35,
     active: activate,
     tap: () => type(true),
@@ -160,8 +164,8 @@ export function Tempo(props: { studio: Studio }) {
     type(false);
     const bpm = parseFloat(text);
     if (!Number.isFinite(bpm) || Math.round(bpm) === p().bpm) return;
-    tempo(bpm);
-    commit();
+    gestures.tempo(bpm);
+    gestures.commit();
   }
   return (
     <Show
@@ -179,8 +183,8 @@ export function Tempo(props: { studio: Studio }) {
             if (!by) return;
             e.preventDefault();
             e.stopPropagation();
-            tempo(p().bpm + by * (e.shiftKey ? 10 : 1));
-            commit(undefined, true);
+            gestures.tempo(p().bpm + by * (e.shiftKey ? 10 : 1));
+            gestures.commit({ nudge: true });
           }}
         >
           <strong>{p().bpm}</strong> BPM
