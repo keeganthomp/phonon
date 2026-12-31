@@ -1,25 +1,28 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { complete, ProviderError } from "../server/providers.mjs";
-import { comparisonIds } from "../src/catalog.ts";
+import { ApiError } from "../server/failure.ts";
+import { complete } from "../server/providers.ts";
+import { comparisonIds, type Vendor } from "../src/catalog.ts";
 import { measure } from "../src/listen.ts";
-import {
-  interpretReply,
-  takeInstructions,
-  validTake,
-} from "../src/performance.ts";
-import { emptyScore, trackName } from "../src/score.ts";
+import { takeInstructions } from "../src/instructions.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake, type Phrase } from "../src/take.ts";
+import { byTime, drumLane, emptyScore, toMs, trackName } from "../src/score.ts";
 import { audioClip, pcmWave } from "../src/wave.ts";
 
 const rate = 44100;
 const seconds = 8; // Fits eight bars even at 220 bpm.
 const models = Object.values(comparisonIds).flat();
+type Env = Record<string, string | undefined>;
+type Attack = [ms: number, pitch: number];
+type Row = { notes: Attack[]; refs: Attack[][]; ms: number; lead?: string };
+type Selected = { id: string; vendor: Vendor; key: string };
 class BenchmarkError extends Error {}
 
-function options(args, env) {
+function options(args: string[], env: Env) {
   const usage = new BenchmarkError(
-    "Usage: node scripts/benchmark.mjs DATA [--limit 1-40] [--send --limit N --model ID …]\nSupported models: " +
+    "Usage: node scripts/benchmark.ts DATA [--limit 1-40] [--send --limit N --model ID …]\nSupported models: " +
       models.join(", "),
   );
   let parsed;
@@ -52,7 +55,7 @@ function options(args, env) {
     new Set(model).size !== model.length
   )
     throw usage;
-  const requests = model.map((id) => {
+  const requests = model.map((id): Selected => {
     if (!models.includes(id)) throw usage;
     const vendor = comparisonIds.gemini.includes(id) ? "gemini" : "openai";
     const variable = vendor === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
@@ -64,7 +67,7 @@ function options(args, env) {
   return { dir: positionals[0], limit: count, requests };
 }
 
-function readClip(dir, id) {
+function readClip(dir: string, id: number) {
   const name = "vocadito_" + id;
   try {
     const wav = readFileSync(join(dir, "Audio", name + ".wav"));
@@ -85,7 +88,7 @@ function readClip(dir, id) {
         join(dir, "Annotations", "Notes", name + "_notesA" + n + ".csv"),
         "utf8",
       );
-      const notes = [];
+      const notes: Attack[] = [];
       for (const row of csv.trim().split("\n")) {
         const [at, hz, length] = row.split(",").map(Number);
         if (
@@ -100,7 +103,7 @@ function readClip(dir, id) {
           ]);
       }
       if (!notes.length) throw Error();
-      return notes.sort((a, b) => a[0] - b[0]);
+      return notes.sort(byTime);
     });
     return { samples, refs };
   } catch {
@@ -112,9 +115,14 @@ function readClip(dir, id) {
 
 // Greedy pairing within each pitch (or all attacks) maximizes one-to-one
 // matches inside a fixed tolerance. Discard attacks too early to match again.
-export function matches(notes, ref, pitched, relative) {
+export function matches(
+  notes: Attack[],
+  ref: Attack[],
+  pitched: boolean,
+  relative: boolean,
+) {
   const offset = relative && notes.length ? notes[0][0] - ref[0][0] : 0;
-  const next = new Map();
+  const next = new Map<number, number>();
   let count = 0;
   for (const [at, pitch] of notes) {
     const key = pitched ? pitch : 0;
@@ -134,7 +142,7 @@ export function matches(notes, ref, pitched, relative) {
 }
 
 // How often the two annotators agree with each other, scored the same way.
-function agreement(rows, pitched) {
+function agreement(rows: Row[], pitched: boolean) {
   let count = 0,
     total = 0;
   for (const {
@@ -146,9 +154,10 @@ function agreement(rows, pitched) {
   return Number(((2 * count) / total).toFixed(4));
 }
 
-function summary(rows, relative) {
+function summary(rows: Row[], relative: boolean) {
   const elapsed = rows.map((r) => r.ms).sort((a, b) => a - b);
-  const percentile = (q) => Math.round(elapsed[Math.ceil(rows.length * q) - 1]);
+  const percentile = (q: number) =>
+    Math.round(elapsed[Math.ceil(rows.length * q) - 1]);
   const annotations = [0, 1].map((index) => {
     let pitched = 0,
       attacks = 0,
@@ -161,7 +170,7 @@ function summary(rows, relative) {
       pitched += matches(notes, ref, true, relative);
       attacks += matches(notes, ref, false, relative);
     }
-    const f1 = (count) =>
+    const f1 = (count: number) =>
       Number(((2 * count) / (expected + predicted)).toFixed(4));
     return {
       expected,
@@ -172,7 +181,7 @@ function summary(rows, relative) {
       missed: expected - pitched,
     };
   });
-  const leads = {};
+  const leads: Record<string, number> = {};
   for (const { lead } of rows) if (lead) leads[lead] = (leads[lead] ?? 0) + 1;
   return {
     p50Ms: percentile(0.5),
@@ -184,7 +193,12 @@ function summary(rows, relative) {
   };
 }
 
-async function play({ id, vendor, key }, take, audio, clip) {
+async function play(
+  { id, vendor, key }: Selected,
+  take: Phrase,
+  audio: string,
+  clip: number,
+): Promise<Omit<Row, "refs">> {
   const score = emptyScore();
   const start = performance.now();
   let raw;
@@ -198,7 +212,7 @@ async function play({ id, vendor, key }, take, audio, clip) {
       audio,
     );
   } catch (e) {
-    const reason = e instanceof ProviderError ? e.message : "Provider failed.";
+    const reason = e instanceof ApiError ? e.message : "Provider failed.";
     throw new BenchmarkError(id + " on clip " + clip + ": " + reason);
   }
   let reply;
@@ -208,24 +222,25 @@ async function play({ id, vendor, key }, take, audio, clip) {
     // A rejected musical result contributes zero matches to both references.
   }
   const ms = performance.now() - start;
-  if (!reply?.partBars) return { notes: [], ms };
+  if (!reply || !("partBars" in reply)) return { notes: [], ms };
+  const { bpm } = reply.score;
   const lane = reply.lanes[0];
-  const notes = reply.score.tracks[lane].map(([step, pitch]) => [
-    Math.round((15000 * step) / reply.score.bpm),
-    lane === 3 ? -1 : pitch,
+  const notes = reply.score.tracks[lane].map(([step, pitch]): Attack => [
+    Math.round(toMs(step, bpm)),
+    lane === drumLane ? -1 : pitch,
   ]);
   return { notes, ms, lead: trackName(reply.score, lane) };
 }
 
-export async function benchmark(args, env = {}) {
+export async function benchmark(args: string[], env: Env = {}) {
   const { dir, limit, requests } = options(args, env);
   // Fail before any upload on missing files or annotations.
-  const local = [];
-  const clips = [];
+  const local: Row[] = [];
+  const clips: { refs: Attack[][]; take: Phrase; audio: string }[] = [];
   for (let i = 0; i < limit; i++) {
     const { samples, refs } = readClip(dir, i + 1);
     const start = performance.now();
-    const take = {
+    const take: Phrase = {
       target: "Auto",
       shape: true,
       durationMs: seconds * 1000,
@@ -233,18 +248,26 @@ export async function benchmark(args, env = {}) {
     };
     if (!validTake(take))
       throw new BenchmarkError("Invalid measurements on clip " + (i + 1));
-    local.push({ refs, notes: take.tones, ms: performance.now() - start });
+    local.push({
+      refs,
+      notes: take.tones.map(([ms, pitch]) => [ms, pitch]),
+      ms: performance.now() - start,
+    });
     if (requests.length)
       clips.push({ refs, take, audio: audioClip(samples, rate) });
   }
-  const remote = Object.fromEntries(requests.map((r) => [r.id, []]));
+  const remote: Record<string, Row[]> = Object.fromEntries(
+    requests.map((r) => [r.id, []]),
+  );
   for (const [i, { take, audio, refs }] of clips.entries()) {
     for (const request of requests) {
       const row = await play(request, take, audio, i + 1);
       remote[request.id].push({ refs, ...row });
     }
   }
-  const aligned = { local: summary(local, true) };
+  const aligned: Record<string, ReturnType<typeof summary>> = {
+    local: summary(local, true),
+  };
   for (const [id, rows] of Object.entries(remote))
     aligned[id] = summary(rows, true);
   return {

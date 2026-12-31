@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { expandGuide, recordingContext } from "../server/guide.mjs";
+import { expandGuide, recordingContext } from "../server/guide.ts";
 import { harmonyCue } from "../src/harmony.ts";
 import { emptyScore, validate } from "../src/score.ts";
 
@@ -79,5 +79,8 @@ test("drums, corrections and recordings without a pitched guide skip harmony cue
     { take: { ...take, tones: take.tones.slice(0, 3) } },
     { take: { ...take, shape: false } },
   ])
-    assert.doesNotMatch(recordingContext(input).cue ?? "", /Prominent pitches/);
+    assert.doesNotMatch(
+      recordingContext({ score: emptyScore(), ...input }).cue ?? "",
+      /Prominent pitches/,
+    );
 });

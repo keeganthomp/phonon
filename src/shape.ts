@@ -1,16 +1,26 @@
-import type { Measurements } from "./listen.ts";
-import { pitchedAnchors } from "./timing.ts";
+import { isIndex } from "./command.ts";
+import type { Hit, Tone } from "./listen.ts";
 import { drumMap, parseReply } from "./patch.ts";
 import {
+  activeLanes,
+  byTime,
+  clamp,
+  drumLane,
   emptyScore,
   hasMusic,
+  minLength,
   names,
   occupiedBars,
   phraseBars,
+  steps,
+  synthLane,
+  toMs,
   validate,
-  type Score,
   type Note,
+  type Score,
 } from "./score.ts";
+import { destinations, type Phrase } from "./take.ts";
+import { pitchedAnchors } from "./timing.ts";
 
 export function shapeInstructions(
   target: number | undefined,
@@ -38,11 +48,11 @@ export function shapeInstructions(
 
 // Three-value rows ask for the performer's touch. Only map a complete
 // line of matching attacks. A new rhythm or a chord has no unique mapping.
-function applyAccents(notes: Note[], source: number[][], bpm: number) {
+function applyAccents(notes: Note[], source: (Hit | Tone)[], bpm: number) {
   if (notes.length < 2 || source.length !== notes.length) return;
   let peak = 0;
   for (let i = 0; i < notes.length; i++) {
-    const elapsed = ((notes[i][0] - notes[0][0]) * 15000) / bpm;
+    const elapsed = toMs(notes[i][0] - notes[0][0], bpm);
     const delta = elapsed - (source[i][0] - source[0][0]);
     if (notes[i][0] === notes[i - 1]?.[0] || Math.abs(delta) > 100) return;
     peak = Math.max(peak, source[i][2]);
@@ -58,7 +68,7 @@ function dynamics(score: Score, lane: number) {
   const stepsPerSecond = score.bpm / 15;
   // Holding a pluck or struck key longer doesn't sustain its attack.
   const decay =
-    lane === 4 && score.synth === 1 ? 0.45 : lane === 0 ? 1 : Infinity;
+    lane === synthLane && score.synth === 1 ? 0.45 : lane === 0 ? 1 : Infinity;
   let peak = 0;
   let energy = 0;
   for (const note of score.tracks[lane]) {
@@ -66,7 +76,7 @@ function dynamics(score: Score, lane: number) {
     peak = Math.max(peak, velocity);
     // The kit ignores note length. Budget a typical 300 ms hit in steps.
     const length =
-      lane === 3
+      lane === drumLane
         ? 0.3 * stepsPerSecond
         : Math.min(note[2], decay * stepsPerSecond);
     energy += length * velocity ** 2;
@@ -74,41 +84,37 @@ function dynamics(score: Score, lane: number) {
   return { peak, energy };
 }
 
+const loopFields = ["bpm", "bars", "lead", "tracks", "synth"];
+
 // The model writes musical time directly. The engine bounds the score and
 // balances the supporting part without guessing pitches or generating music.
 export function shapedPart(
   reply: Record<string, unknown>,
-  target: number | undefined,
+  take: Phrase,
   session: Score,
-  take: Measurements,
 ) {
+  const target = take.target === "Auto" ? undefined : destinations[take.target];
   const { bpm, bars, synth } = reply;
   const tracks = parseReply(reply.tracks);
-  const fail = (): never => {
-    throw Error("Couldn’t build that loop. Try a closer version in Review.");
-  };
+  const fail = () =>
+    Error("Couldn’t build that loop. Try a closer version in Review.");
   if (
-    Object.keys(reply).some(
-      (k) => !["bpm", "bars", "lead", "tracks", "synth"].includes(k),
-    ) ||
+    Object.keys(reply).some((key) => !loopFields.includes(key)) ||
     bars === undefined
   )
-    return fail();
+    throw fail();
   const part = emptyScore();
-  const lanes: number[] = [];
   for (const [key, events] of Object.entries(tracks)) {
     const i = Number(key);
     if (
-      !Number.isInteger(i) ||
       key !== String(i) ||
-      !names[i] ||
+      !isIndex(i, names.length) ||
       !Array.isArray(events)
     )
-      return fail();
-    if (!events.length) continue;
+      throw fail();
     part.tracks[i] = events;
-    lanes.push(i);
   }
+  const lanes = activeLanes(part);
   // The sole populated lane is unambiguous even if the model echoed an
   // incorrect lead index. Multiple parts always require an explicit lead.
   const lead = lanes.length === 1 ? lanes[0] : reply.lead;
@@ -117,12 +123,12 @@ export function shapedPart(
     !lanes.includes(lead) ||
     (target !== undefined && lead !== target)
   )
-    return fail();
+    throw fail();
   if (lanes.length > 1) {
-    if (target !== undefined || hasMusic(session)) return fail();
+    if (target !== undefined || hasMusic(session)) throw fail();
     // Keep the model's explicit lead when it adds too many parts. There
     // is no reliable way to choose between competing accompaniments.
-    if (lead === 3 || lanes.length > 2) {
+    if (lead === drumLane || lanes.length > 2) {
       for (const i of lanes) if (i !== lead) part.tracks[i] = [];
       lanes.splice(0, lanes.length, lead);
     } else if (lanes[0] !== lead) lanes.reverse();
@@ -131,37 +137,37 @@ export function shapedPart(
     ...part,
     bpm,
     bars,
-    synth: part.tracks[4].length ? (synth ?? 0) : 0,
+    synth: part.tracks[synthLane].length ? (synth ?? 0) : 0,
   });
   let leadBars = 1,
     occupied = 1;
   for (const i of lanes) {
-    const events = score.tracks[i].sort((a, b) => a[0] - b[0]);
+    const events = score.tracks[i].sort(byTime);
     if (i === lead && events.some((n) => n.length === 3))
       applyAccents(
         events,
-        i === 3 ? take.hits : pitchedAnchors(take.tones),
+        i === drumLane ? take.hits : pitchedAnchors(take.tones),
         score.bpm,
       );
     for (let j = 0; j < events.length; j++) {
       const n = events[j];
       n[3] ??= 0.82;
-      if (i !== lead || i === 3) continue;
+      if (i !== lead || i === drumLane) continue;
       const next = events[j + 1];
       // A chord or pad voice can ring beyond the last attack. Count the
       // sounding duration after monophonic retriggers cut earlier notes.
       if (i !== 1 && next && next[0] > n[0] && events[j - 1]?.[0] !== n[0])
-        n[2] = Math.max(0.1, Math.min(n[2], next[0] - n[0]));
+        n[2] = clamp(next[0] - n[0], minLength, n[2]);
       leadBars = Math.max(leadBars, phraseBars(n[0], n[2]));
     }
-    occupied = Math.max(occupied, occupiedBars(events, i !== 3));
+    occupied = Math.max(occupied, occupiedBars(events, i !== drumLane));
   }
   // Drop surplus silent bars but honor the full release of the lead.
   score.bars = Math.max(leadBars, Math.min(score.bars, occupied));
   for (const i of lanes) {
-    if (i === 3) continue;
+    if (i === drumLane) continue;
     for (const n of score.tracks[i])
-      n[2] = Math.max(0.1, Math.min(n[2], score.bars * 16 - n[0]));
+      n[2] = clamp(steps(score) - n[0], minLength, n[2]);
   }
   const backing = lanes[1];
   if (backing !== undefined) {
@@ -173,7 +179,7 @@ export function shapedPart(
     // One gain for the whole part preserves accents and never boosts it.
     const gain = Math.min(
       1,
-      (backing === 3 ? 0.55 : 0.38) / support.peak,
+      (backing === drumLane ? 0.55 : 0.38) / support.peak,
       (0.5 * mix * hook.peak) / support.peak,
       0.4 * mix * Math.sqrt(hook.energy / support.energy),
     );

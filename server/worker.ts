@@ -1,8 +1,8 @@
 import html from "../dist/index.html";
-import { api } from "./api.mjs";
+import { api, type Env } from "./api.ts";
 
 export default {
-  fetch(request, env) {
+  fetch(request: Request, env: Env) {
     const path = new URL(request.url).pathname;
     if (path.startsWith("/api/")) return api(request, env);
     if (

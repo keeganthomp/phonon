@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listModels, complete } from "../server/providers.mjs";
+import { listModels, complete } from "../server/providers.ts";
+import { emptyScore } from "../src/score.ts";
 
 const key = "dummy-key",
   prompt = "Return a JSON score patch",
-  input = { request: "slower" };
+  input = { score: emptyScore(), request: "slower" };
 const run = (provider, model) => complete(provider, key, model, prompt, input);
 
 test("OpenAI discovery and Responses output ignore non-message items", async (t) => {

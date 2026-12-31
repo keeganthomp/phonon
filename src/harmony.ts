@@ -1,4 +1,12 @@
-import { noteName, pitchedLanes, pitches, type Score } from "./score.ts";
+import type { Tone } from "./listen.ts";
+import {
+  barSteps,
+  noteName,
+  pitchedLanes,
+  pitches,
+  steps,
+  type Score,
+} from "./score.ts";
 import { pitchedAnchors } from "./timing.ts";
 
 // Combine octaves for harmonic evidence. Only the model chooses a key.
@@ -25,10 +33,11 @@ function loopHarmony(score: Score) {
     const level = score.levels[lane];
     if (!level) continue;
     for (const [at, pitch, duration, velocity = 1] of score.tracks[lane]) {
-      const end = Math.min(at + duration, score.bars * 16);
+      const end = Math.min(at + duration, steps(score));
       // Split held notes across bar lines. Preserve empty bars for alignment.
-      for (let i = Math.floor(at / 16); i * 16 < end; i++) {
-        const held = Math.min(end, (i + 1) * 16) - Math.max(at, i * 16);
+      for (let i = Math.floor(at / barSteps); i * barSteps < end; i++) {
+        const held =
+          Math.min(end, (i + 1) * barSteps) - Math.max(at, i * barSteps);
         add(bars[i], pitch, held * velocity * level);
       }
     }
@@ -42,7 +51,7 @@ function loopHarmony(score: Score) {
   );
 }
 
-export function harmonyCue(tones: number[][], score?: Score) {
+export function harmonyCue(tones: Tone[], score?: Score) {
   const voice: Weights = new Map();
   const anchors = pitchedAnchors(tones);
   if (!anchors.length) return "";

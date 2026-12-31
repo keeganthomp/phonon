@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { demo } from "./fixture.js";
 import { emptyScore, dry } from "../src/score.ts";
-import {
-  interpretReply,
-  validTake,
-  isolate,
-  sectionCue,
-} from "../src/performance.ts";
+import { sectionCue } from "../src/instructions.ts";
+import { isolate } from "../src/part.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake } from "../src/take.ts";
 import { PhraseGate } from "../src/phrase.ts";
 import { perform } from "../src/models.ts";
 

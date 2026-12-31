@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluate } from "../scripts/accuracy.mjs";
-import {
-  interpretReply,
-  isolate,
-  phraseOrder,
-  validTake,
-} from "../src/performance.ts";
+import { evaluate } from "../scripts/accuracy.ts";
+import { isolate, phraseOrder } from "../src/part.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake } from "../src/take.ts";
 import { emptyScore } from "../src/score.ts";
-import { sectionCue } from "../src/performance.ts";
+import { sectionCue } from "../src/instructions.ts";
 import { tunedTones } from "../src/tuning.ts";
 
 test("synthetic takes hold the tempo, pitch and entrance scores in the docs", () => {

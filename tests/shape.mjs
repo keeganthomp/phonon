@@ -3,15 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { renderLoop } from "../src/render.ts";
 import { emptyScore, dry } from "../src/score.ts";
-import {
-  interpretReply,
-  isolate,
-  partLanes,
-  validTake,
-  takeInstructions,
-  sectionCue as cueFor,
-} from "../src/performance.ts";
-import { responseSchema } from "../server/schema.mjs";
+import { takeInstructions, sectionCue as cueFor } from "../src/instructions.ts";
+import { isolate, partLanes } from "../src/part.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake } from "../src/take.ts";
+import { responseSchema } from "../server/schema.ts";
 
 const sectionCue = (...args) => cueFor(...args).text;
 

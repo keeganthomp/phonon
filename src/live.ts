@@ -1,4 +1,5 @@
-import { measure, pitchOf } from "./listen.ts";
+import { measure } from "./listen.ts";
+import { pitchOf } from "./pitch.ts";
 
 export type LiveNote = { from: number; to: number; pitch: number };
 export type LiveHit = { at: number; brightness: number; strength: number };

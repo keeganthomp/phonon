@@ -1,28 +1,39 @@
+import type { TakeInput } from "../src/context.ts";
+import { isMap, within } from "../src/command.ts";
 import { harmonyCue } from "../src/harmony.ts";
-import { destinations, sectionCue } from "../src/performance.ts";
-import { hasMusic, pitchedLanes } from "../src/score.ts";
+import { sectionCue } from "../src/instructions.ts";
+import { destinations } from "../src/take.ts";
+import { drumLane, hasMusic, pitchedLanes, toSteps } from "../src/score.ts";
+import type { Guide as Timeline } from "../src/timing.ts";
+
+// The measured timeline, and what a model may do with it.
+export type Guide = Timeline & {
+  leads: number[];
+  backing: boolean;
+  count: number;
+};
 
 // Derive the prompt, allowed response and expansion from the same timeline.
 // Neither provider needs to copy timing data back across the network.
-export function recordingContext(input) {
+export function recordingContext(input: TakeInput) {
   const { score, take, correction } = input;
-  const playing = score && hasMusic(score);
+  const playing = hasMusic(score);
   const { text, guide } = sectionCue(take, playing ? score.bpm : undefined);
   // Empty project defaults would bias the first take toward 96 BPM and eight bars.
-  const context = { ...input };
-  if (score && !playing) {
-    const { style, synth, levels, tracks } = score;
-    context.score = { style, synth, levels, tracks };
-  }
+  const { style, synth, levels, tracks } = score;
+  const context = playing
+    ? input
+    : { ...input, score: { style, synth, levels, tracks } };
   if (!guide || correction) return { context, cue: text };
 
-  const auto = take.target === "Auto";
-  const leads = !auto
-    ? [destinations[take.target]]
-    : guide.lengths
-      ? pitchedLanes
-      : [3];
-  const backing = !!guide.lengths && auto && !playing;
+  const { target } = take;
+  const leads =
+    target !== "Auto"
+      ? [destinations[target]]
+      : guide.lengths
+        ? pitchedLanes
+        : [drumLane];
+  const backing = !!guide.lengths && target === "Auto" && !playing;
   const count = guide.bands ? 3 : guide.grid.length;
   const labels = guide.lengths ? "corrected MIDI pitches" : "drum IDs";
   const harmony = guide.lengths
@@ -48,7 +59,10 @@ export function recordingContext(input) {
 
 // Only a complete, explicit set of model choices may adopt the guide.
 // All scores still go through the same validation, accent and mix logic.
-export function expandGuide(reply, guide) {
+export function expandGuide(
+  reply: Record<string, unknown>,
+  guide: Guide | undefined,
+): Record<string, unknown> | undefined {
   if (!Object.hasOwn(reply, "guide")) return reply;
   const { guide: labels, lead, backing, gate, ...rest } = reply;
   if (
@@ -56,17 +70,18 @@ export function expandGuide(reply, guide) {
     !Array.isArray(labels) ||
     labels.length !== guide.count ||
     !labels.every(Number.isInteger) ||
+    typeof lead !== "number" ||
     !guide.leads.includes(lead) ||
-    (gate !== undefined &&
-      (!guide.lengths || !Number.isFinite(gate) || gate < 0.25 || gate > 1)) ||
+    (gate !== undefined && (!guide.lengths || !within(gate, 0.25, 1))) ||
     Object.keys(rest).some((key) => key !== "synth")
   )
     return;
-  const tracks = {};
+  const tracks: Record<number, unknown> = {};
   if (backing !== undefined) {
     if (
       !guide.backing ||
-      !backing ||
+      !isMap(backing) ||
+      typeof backing.lane !== "number" ||
       !Number.isInteger(backing.lane) ||
       backing.lane === lead ||
       !Array.isArray(backing.notes) ||
@@ -80,9 +95,10 @@ export function expandGuide(reply, guide) {
   // the end of the phrase and rests longer than a quarter second.
   tracks[lead] = grid.map((at, i) => {
     let length = lengths?.[i] ?? 1;
-    if (gate && i + 1 < grid.length) {
+    if (gate !== undefined && i + 1 < grid.length) {
       const slot = grid[i + 1] - at;
-      if (slot - length <= bpm / 60) length = Math.max(length, slot * gate);
+      if (slot - length <= toSteps(250, bpm))
+        length = Math.max(length, slot * gate);
     }
     return [at, labels[guide.bands?.[i] ?? i], length];
   });

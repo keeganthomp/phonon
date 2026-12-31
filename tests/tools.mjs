@@ -5,7 +5,7 @@ import { editLimit, editTools } from "../src/tools.ts";
 import { dry, emptyScore, readScore } from "../src/score.ts";
 import { changes, reuseLanes } from "../src/schedule.ts";
 import { effectIds, processors } from "../src/effects.ts";
-import { responseSchema } from "../server/schema.mjs";
+import { responseSchema } from "../server/schema.ts";
 import { demo } from "./fixture.js";
 
 test("ordered edits see newly created notes and fail as one unit", () => {

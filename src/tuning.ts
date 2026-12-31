@@ -1,4 +1,4 @@
-import type { Measurements } from "./listen.ts";
+import type { Measurements, Tone } from "./listen.ts";
 
 // A singer without accompaniment can settle between keys or slide away from
 // where they started. Fit one straight tuning line through the take, so a
@@ -13,7 +13,7 @@ const spread = 25,
 const evidence = 12;
 const toKey = (cents: number) => cents - 100 * Math.round(cents / 100);
 
-export function tunedTones({ tones, cents }: Measurements) {
+export function tunedTones({ tones, cents }: Measurements): Tone[] {
   // Too few notes cannot separate a drifting singer from a wrong note.
   if (cents?.length !== tones.length || tones.length < 5) return tones;
   const start = tones[0][0];
@@ -37,7 +37,7 @@ export function tunedTones({ tones, cents }: Measurements) {
       slope = by;
     }
   if (!origin && !slope) return tones;
-  return tones.map(([ms, pitch, ...rest], i) => [
+  return tones.map(([ms, pitch, ...rest], i): Tone => [
     ms,
     pitch + Math.round((cents[i] - origin - slope * place[i]) / 100),
     ...rest,

@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "./audio";
 import { modelName } from "./catalog.ts";
 import { I } from "./Icon";
-import { partLanes, type Part } from "./performance.ts";
+import { partLanes, type Part } from "./part.ts";
 import { colors } from "./palette";
 import { trackName, noteName } from "./score.ts";
 import type { Studio } from "./studio";

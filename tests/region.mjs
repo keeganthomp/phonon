@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { responseSchema } from "../server/schema.mjs";
+import { responseSchema } from "../server/schema.ts";
 import { applyPatch } from "../src/patch.ts";
 import { interpretReply } from "../src/performance.ts";
 import { applyRegion } from "../src/region.ts";

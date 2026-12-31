@@ -3,7 +3,7 @@ import { renderWaves } from "./audio";
 import { modelName } from "./catalog.ts";
 import { I } from "./Icon";
 import { comparisonModels, providerName, type Provider } from "./models.ts";
-import { partLanes } from "./performance.ts";
+import { partLanes } from "./part.ts";
 import { trackName } from "./score.ts";
 import type { Studio } from "./studio";
 

@@ -1,4 +1,4 @@
-import { localModels } from "./server/dev.mjs";
+import { localModels } from "./server/dev.ts";
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import { viteSingleFile } from "vite-plugin-singlefile";
