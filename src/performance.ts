@@ -2,7 +2,7 @@ import { adjustRules } from "./adjust.ts";
 import { chatAudioModel, astra } from "./catalog.ts";
 import { grids, quantizeNotes } from "./transform.ts";
 import { shapeInstructions, shapedPart } from "./shape.ts";
-import { timingReference, type Cue } from "./timing.ts";
+import { pitchedAnchors, timingReference, type Cue } from "./timing.ts";
 import {
   applyPatch,
   arrange,
@@ -144,17 +144,31 @@ function spacing(events: number[][]) {
     return Math.round(ms) + "ms = " + equivalents.join(" or ");
 }
 
+// A drifting singer and a chromatic line can measure the same. Offer the second
+// reading beside the nearest keys and let the model decide by ear.
+function driftCue(take: Phrase) {
+  const tuned = tunedTones(take);
+  if (tuned === take.tones) return "";
+  const pitches = (tones: number[][]) => pitchedAnchors(tones).map((t) => t[1]);
+  const [nearest, corrected] = [pitches(take.tones), pitches(tuned)];
+  if (nearest.every((pitch, i) => pitch === corrected[i])) return "";
+  return ` If the singer drifted off pitch, the intended notes may be [${corrected}]. Choose the reading that fits one key and repeats the hook consistently.`;
+}
+
 export function sectionCue(take: Phrase, bpm?: number): Cue {
   const starts = phraseStarts(take);
   if (take.shape) {
     // A breath can split a melody into sections. Keep the same time origin
     // and tempo across all of them, including the rests.
     const reference = timingReference(
-      take.target === "Beatbox" ? [] : tunedTones(take),
+      take.target === "Beatbox" ? [] : take.tones,
       take.target === "Auto" || take.target === "Beatbox" ? take.hits : [],
       bpm,
       starts.length === 2 ? starts[1] : undefined,
     );
+    const drift = driftCue(take);
+    if (drift && reference.text?.includes("MIDI contour"))
+      reference.text += drift;
     if (starts.length === 1) return reference;
     return {
       text: [

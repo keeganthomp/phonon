@@ -1,7 +1,6 @@
 import { harmonyCue } from "../src/harmony.ts";
 import { destinations, sectionCue } from "../src/performance.ts";
 import { hasMusic, pitchedLanes } from "../src/score.ts";
-import { tunedTones } from "../src/tuning.ts";
 
 // Derive the prompt, allowed response and expansion from the same timeline.
 // Neither provider needs to copy timing data back across the network.
@@ -27,7 +26,7 @@ export function recordingContext(input) {
   const count = guide.bands ? 3 : guide.grid.length;
   const labels = guide.lengths ? "corrected MIDI pitches" : "drum IDs";
   const harmony = guide.lengths
-    ? harmonyCue(tunedTones(take), playing ? score : undefined)
+    ? harmonyCue(take.tones, playing ? score : undefined)
     : "";
   const rule = guide.bands
     ? 'For three repeating mouth sounds, assign one drum ID per timbre in [low,mid,high] order. Return {"lead":3,"guide":[1,2,3]} for kick, snare, closed hat. Change IDs to match the audio. This uses the exact rhythm and accents above. Use full tracks for a different rhythm or other sounds.'

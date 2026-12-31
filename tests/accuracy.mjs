@@ -8,6 +8,7 @@ import {
   validTake,
 } from "../src/performance.ts";
 import { emptyScore } from "../src/score.ts";
+import { sectionCue } from "../src/performance.ts";
 import { tunedTones } from "../src/tuning.ts";
 
 test("synthetic takes hold the tempo, pitch and entrance scores in the docs", () => {
@@ -24,6 +25,29 @@ test("tuning never rewrites a short phrase or a take without cents", () => {
   const tones = [55, 57, 59, 60].map((n, i) => [i * 300, n, 0.8, 250]);
   assert.equal(tunedTones({ tones, hits: [] }), tones);
   assert.equal(tunedTones({ tones, hits: [], cents: [45, 45, 45, 45] }), tones);
+});
+
+test("a drifting take keeps its nearest keys and adds a second reading", () => {
+  const notes = [60, 62, 64, 62, 60, 62, 64, 62, 60, 62, 64, 60];
+  const sung = notes.map((n, i) => n - i / 11);
+  const phrase = {
+    target: "Hum",
+    shape: true,
+    durationMs: 6000,
+    hits: [],
+    tones: sung.map((p, i) => [i * 400, Math.round(p), 0.8, 300]),
+    cents: sung.map((p) => Math.round(100 * (p - Math.round(p)))),
+  };
+  const nearest = phrase.tones.map((t) => t[1]);
+  const { text } = sectionCue(phrase);
+  assert.ok(text.includes(`MIDI contour [${nearest}]`));
+  assert.ok(text.includes(`intended notes may be [${notes}]`));
+  const steady = {
+    ...phrase,
+    tones: phrase.tones.map((t, i) => [t[0], notes[i], t[2], t[3]]),
+    cents: notes.map(() => 0),
+  };
+  assert.doesNotMatch(sectionCue(steady).text, /drifted/);
 });
 
 test("cents must match the measured tones", () => {

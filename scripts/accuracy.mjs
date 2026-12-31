@@ -44,6 +44,7 @@ function sing(notes, { normal }) {
   return samples;
 }
 
+// Scores the drift-corrected reading, offered beside the nearest keys.
 function pitchScore(offset) {
   const rng = random(11);
   let right = 0,
