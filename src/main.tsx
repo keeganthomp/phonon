@@ -7,14 +7,15 @@ import { modelName } from "./catalog.ts";
 import { Targets } from "./Targets";
 import {
   names,
+  noteName,
   steps,
   hasMusic,
-  noteName,
   pitchScale,
   trackName,
 } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
+import { Mute, Tempo, TrackName, Volume } from "./Mix";
 import "./style.css";
 function App() {
   const studio = createStudio();
@@ -48,11 +49,21 @@ function App() {
     meters,
     lanes,
     suggestions,
+    stage,
   } = studio;
+  const { editing, editorLane } = stage;
   const { automatic, manual, opening, working, active } = capture;
   const listening = () => !!rec() || opening();
   const length = createMemo(() => steps(p()));
-  const empty = createMemo(() => !hasMusic(p()));
+  // Deleting the last note keeps the editor, and the layout, where they are.
+  const empty = createMemo(() => !hasMusic(p()) && editing() === undefined);
+  const stepAt = (e: PointerEvent | MouseEvent, el: Element) => {
+    const b = el.getBoundingClientRect();
+    return Math.min(
+      length() - 1,
+      Math.max(0, Math.floor((length() * (e.clientX - b.left)) / b.width)),
+    );
+  };
   const columns = createMemo(() => (p().bars === 1 ? 4 : p().bars));
   const seconds = createMemo(() => Math.floor((pos() * 15) / p().bpm));
   const roll = names.map((_, lane) => {
@@ -96,6 +107,7 @@ function App() {
         running: playing(),
         empty: empty(),
         voicing: active() || working(),
+        editing: editing() !== undefined,
       }}
     >
       <header>
@@ -163,7 +175,7 @@ function App() {
                   : "Ready"}
         </div>
         <button
-          class="help"
+          class="help prompts"
           disabled={sessionLocked()}
           title={empty() ? "Help" : "Browse editing prompts"}
           onclick={() => open(empty() ? "Quick start" : "Tools")}
@@ -171,6 +183,61 @@ function App() {
           {empty() ? "Quick start" : "Tools"}{" "}
           <I n={empty() ? "help" : "tools"} />
         </button>
+        <Show when={editorLane() !== undefined}>
+          <div class="editor" style={{ "--track": colors[editorLane()!] }}>
+            <div class="tools">
+              <Mute studio={studio} lane={editorLane()!} />
+              <b>{trackName(p(), editorLane()!)}</b>
+              <Volume studio={studio} lane={editorLane()!} />
+              <span class="gap" />
+              <button
+                class="trash"
+                classList={{ away: !stage.chosen() }}
+                title="Delete note"
+                disabled={!stage.chosen() || sessionLocked()}
+                onclick={stage.remove}
+              >
+                <I n="trash" />
+              </button>
+              <Show
+                when={studio.pendingEdit()}
+                fallback={
+                  <button
+                    title="Browse editing prompts"
+                    disabled={
+                      sessionLocked() || !p().tracks[editorLane()!].length
+                    }
+                    onclick={() => open("Tools", "", editorLane())}
+                  >
+                    <I n="tools" /> <span>Tools</span>
+                  </button>
+                }
+              >
+                {(edit) => (
+                  <button onclick={() => edit().abort()}>Cancel edit</button>
+                )}
+              </Show>
+              <button class="done" onclick={stage.close}>
+                Done
+              </button>
+            </div>
+            <div
+              class="notes"
+              role="group"
+              aria-label={
+                trackName(p(), editorLane()!) +
+                " notes. Arrow keys move the selected note."
+              }
+              ref={stage.mount}
+            />
+            <Show when={!p().tracks[editorLane()!].length}>
+              <p class="hint">Tap anywhere to add a note</p>
+            </Show>
+            <span class="spoken" aria-live="polite">
+              {stage.describe()}
+            </span>
+          </div>
+        </Show>
         <div class="message" aria-live="polite">
           <Show when={readout()} keyed>
             {(text) => (
@@ -189,7 +256,12 @@ function App() {
           </Show>
         </div>
       </section>
-      <section class="desk">
+      <section
+        class="desk"
+        ref={(el) => {
+          refs.desk = el;
+        }}
+      >
         <Show when={empty() && !listening() && !working() && !capture.review()}>
           <div class="welcome">
             <h1>Hum, sing or beatbox</h1>
@@ -198,7 +270,7 @@ function App() {
         </Show>
         <div class="transport">
           <div class="tempo">
-            <strong>{p().bpm}</strong> BPM <em /> 4/4
+            <Tempo studio={studio} /> <em /> 4/4
           </div>
           <div class="buttons">
             <button
@@ -241,26 +313,23 @@ function App() {
           <div class="labels">
             <For each={names}>
               {(_, i) => (
-                <button
+                <div
+                  class="label"
                   style={{ "--track": colors[i()] }}
                   classList={{
                     muted: !p().levels[i()],
                     vacant: !roll[i()].notes().length,
+                    open: editing() === i(),
                   }}
-                  disabled={!roll[i()].notes().length || sessionLocked()}
-                  aria-label={"Edit " + trackName(p(), i())}
-                  aria-haspopup="dialog"
-                  onclick={() => open("Tools", "", i())}
                 >
-                  <small
-                    classList={{ fx: !!effects[i()]() }}
-                    title={effects[i()]() || "Dry"}
-                  >
-                    {effects[i()]() ? "FX" : "0" + (i() + 1)}
-                  </small>
-                  {trackName(p(), i())}
-                  <i ref={(el) => (meters[i()] = el)} />
-                </button>
+                  <Mute studio={studio} lane={i()} />
+                  <TrackName
+                    studio={studio}
+                    lane={i()}
+                    effects={effects[i()]()}
+                    meter={(el) => (meters[i()] = el)}
+                  />
+                </div>
               )}
             </For>
           </div>
@@ -270,21 +339,20 @@ function App() {
             ref={(el) => {
               refs.music = el;
             }}
-            onclick={(e) => {
-              if (empty()) return;
-              const b = e.currentTarget.getBoundingClientRect();
-              jump(
-                Math.min(
-                  length() - 1,
-                  Math.max(
-                    0,
-                    Math.floor((length() * (e.clientX - b.left)) / b.width),
-                  ),
-                ),
-              );
-            }}
           >
-            <div class="ruler">
+            <div
+              class="ruler"
+              onpointerdown={(e) => {
+                if (e.button) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                jump(stepAt(e, e.currentTarget));
+              }}
+              onpointermove={(e) => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                const step = stepAt(e, e.currentTarget);
+                if (step !== Math.floor(pos())) jump(step);
+              }}
+            >
               {Array.from({ length: columns() }, (_, i) => (
                 <span>{i + 1}</span>
               ))}
@@ -296,6 +364,7 @@ function App() {
                   style={{ "--track": colors[i()] }}
                   class="lane"
                   classList={{ muted: !p().levels[i()] }}
+                  onclick={(e) => stage.edit(i(), stepAt(e, e.currentTarget))}
                 >
                   <For each={notes()}>
                     {(n) => (
@@ -320,6 +389,21 @@ function App() {
                 </div>
               )}
             </For>
+            <Show when={editorLane() !== undefined}>
+              <div
+                class="window"
+                style={{
+                  "--track": colors[editorLane()!],
+                  transform: `translateY(${editorLane()! * 100}%)`,
+                }}
+              >
+                <i
+                  ref={(el) => {
+                    refs.window = el;
+                  }}
+                />
+              </div>
+            </Show>
             <div
               class="head"
               ref={(el) => {

@@ -11,6 +11,9 @@ const paths = {
   send: "M12 20V4m-7 7 7-7 7 7",
   tools: "M3 7h5m4 0h9M3 17h9m4 0h5M8 4v6m8 4v6",
   help: "M9 9a3 3 0 116 0c0 3-3 2-3 5m0 3v.1M22 12a10 10 0 11-20 0 10 10 0 0120 0",
+  sound: "M4 10v4h3l5 4V6L7 10Zm12-1a4 4 0 010 6m2.5-8.500a8 8 0 010 11",
+  muted: "M4 10v4h3l5 4V6L7 10Zm12.500 0 4 4m0-4-4 4",
+  trash: "M5 7h14M10 7V4.500h4V7M7 7l1 12.500h8L17 7m-7 4v5m4-5v5",
   close: "M6 6l12 12M6 18L18 6",
 };
 export function I(p: { n: keyof typeof paths }) {

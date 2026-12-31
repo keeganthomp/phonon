@@ -23,6 +23,7 @@ const hooks = registerHooks({
            export let onset;
            export function update(p, play, seek, loop, onSound) { onset = play && seek === 0 ? onSound : undefined; }
            export async function init() {}
+           export async function audition() {}
            export function outputDelay() { return 0; }
            export function micLevel() { return 0; }`
         : id === "./art"
@@ -669,4 +670,56 @@ test("using a comparison preserves backing, avoids repeat requests and keeps edi
   assert.equal(calls.length, 3);
   await capture.retry("", "Auto");
   assert.equal(calls.at(-1).model, active.model);
+});
+
+test("a drag previews live and leaves one undo step", (t) => {
+  const { p, undo, redo, loadSession, travel, gestures } = browserStudio(t);
+  loadSession(applyPatch(emptyScore(), melody), "Hand edits");
+  const before = p();
+  const depth = undo().length;
+  for (const level of [0.5, 0.4, 0.3]) gestures.fade(0, level);
+  assert.equal(p().levels[0], 0.3);
+  assert.equal(undo().length, depth);
+  // Undo waits for the hand to let go.
+  travel(true);
+  assert.equal(p().levels[0], 0.3);
+  gestures.commit();
+  assert.equal(undo().length, depth + 1);
+  travel(true);
+  assert.equal(p(), before);
+
+  gestures.tempo(150);
+  gestures.revert();
+  assert.equal(p(), before);
+  assert.equal(undo().length, depth);
+  assert.equal(redo().length, 1);
+});
+
+test("a run of nudges is one undo step and undo starts a new run", (t) => {
+  const { p, undo, loadSession, travel, gestures } = browserStudio(t);
+  loadSession(applyPatch(emptyScore(), melody), "Nudges");
+  const depth = undo().length;
+  const nudge = () => {
+    gestures.tempo(p().bpm + 1);
+    gestures.commit({ nudge: true });
+  };
+  nudge();
+  nudge();
+  assert.equal(p().bpm, 122);
+  assert.equal(undo().length, depth + 1);
+  travel(true);
+  assert.equal(p().bpm, 120);
+  nudge();
+  assert.equal(undo().length, depth + 1);
+});
+
+test("unmuting restores the fader", (t) => {
+  const { p, loadSession, gestures } = browserStudio(t);
+  loadSession(applyPatch(emptyScore(), melody), "Mute");
+  gestures.fade(0, 0.42);
+  gestures.commit();
+  gestures.mute(0);
+  assert.equal(p().levels[0], 0);
+  gestures.mute(0);
+  assert.equal(p().levels[0], 0.42);
 });
