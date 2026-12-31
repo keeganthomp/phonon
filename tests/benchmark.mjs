@@ -89,6 +89,7 @@ test("local by default, require opt-in, valid corpus, explicit limit, unique mod
   const report = await benchmark([dir, "--limit", "1"], env);
   assert.deepEqual(Object.keys(report.aligned), ["local"]);
   assert.equal(report.absolute.A1.expected, 2);
+  assert.deepEqual(report.annotators, { noteF1: 0.5, onsetF1: 1 });
   for (const args of [
     send.slice(1),
     send.slice(0, 3),

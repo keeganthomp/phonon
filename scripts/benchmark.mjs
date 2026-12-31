@@ -133,6 +133,19 @@ export function matches(notes, ref, pitched, relative) {
   return count;
 }
 
+// How often the two annotators agree with each other, scored the same way.
+function agreement(rows, pitched) {
+  let count = 0,
+    total = 0;
+  for (const {
+    refs: [a, b],
+  } of rows) {
+    count += matches(b, a, pitched, false);
+    total += a.length + b.length;
+  }
+  return Number(((2 * count) / total).toFixed(4));
+}
+
 function summary(rows, relative) {
   const elapsed = rows.map((r) => r.ms).sort((a, b) => a - b);
   const percentile = (q) => Math.round(elapsed[Math.ceil(rows.length * q) - 1]);
@@ -237,6 +250,10 @@ export async function benchmark(args, env = {}) {
   return {
     clips: limit,
     secondsPerClip: seconds,
+    annotators: {
+      noteF1: agreement(local, true),
+      onsetF1: agreement(local, false),
+    },
     absolute: summary(local, false),
     aligned,
   };

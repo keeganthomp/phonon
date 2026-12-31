@@ -297,134 +297,216 @@ function scan(input: Float32Array, sr: number, bpm: number) {
   return { active, hop, envelope, attacks, peak, gate, noisy };
 }
 
-function pitched(
-  input: Float32Array,
-  sr: number,
-  frames: NonNullable<ReturnType<typeof scan>>,
-) {
-  const { hop, active, attacks } = frames;
-  const pitch = contour(input, sr, frames.noisy);
-  const spans: [number, number, number, number][] = [];
-  const ticks = new Uint16Array(active.length);
-  const pitches = new Float32Array(active.length);
-  const sums = new Float64Array(active.length + 1);
-  const changes = new Float32Array(active.length);
-  const transition = 7; // 70 ms for pitch and articulation to settle together.
-  let size = 0;
+type Frames = NonNullable<ReturnType<typeof scan>>;
 
-  function add(a: number, b: number) {
-    // A slide can lack a stable pitch. Recover its onset only with at
-    // least six voiced frames contiguous with the first stable vowel.
-    // A gap in voicing starts a fresh run and resets ticks[0].
-    const start =
-        !spans.length && a >= 6 && ticks[a] - ticks[0] <= 12
-          ? ticks[0]
-          : ticks[a],
-      end = ticks[b - 1];
-    // After a breath, give a new scoop the same 30 ms to settle as
-    // the opening note. Keep both sides of connected notes with vibrato.
-    const previous = spans.at(-1);
-    const entrance =
-      !previous ||
-      (a === 0 &&
-        start - previous[2] >= 10 &&
-        Math.abs(pitches[a + 3] - pitches[a]) > 0.25);
-    const settled = entrance && b - a >= 12 ? a + 3 : a;
-    const segment = pitches.subarray(settled, b).sort();
-    // A brief pitch sweep without a stable center is not a separate tone.
-    if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
-      return;
-    const center = segment[segment.length >> 1];
-    const note = Math.round(center);
-    // Bridge brief losses of pitch lock, preserving deliberate rests.
-    if (previous && previous[1] === note && start - previous[2] <= 5)
-      previous[2] = end;
-    else spans.push([start, note, end, center]);
-  }
-  function jump(i: number, radius: number) {
-    const a = Math.max(0, i - radius),
-      b = Math.min(size, i + radius);
-    return (sums[b] - sums[i]) / (b - i) - (sums[i] - sums[a]) / (i - a);
-  }
-  function flush() {
-    // Compare the pitches on both sides of a possible transition. The
-    // short window locates sharp steps, the longer one averages vibrato.
-    for (let i = 4; i <= size - 4; i++) {
-      const fast = jump(i, 2),
-        slow = jump(i, 18);
-      const support = Math.min(1, i / 9, (size - i) / 9);
-      // Compress large, slow jumps so they cannot mask faster notes.
-      const stable = Math.sign(slow) * Math.sqrt(Math.abs(slow));
-      changes[i] = Math.max(
-        Math.abs(fast),
-        // A reversal stands out when the immediate jump outruns
-        // the wider trend. A uniform glide gets no extra weight.
-        Math.abs(1.5 * fast - 0.5 * jump(i, 6)),
-        support * Math.abs(0.8 * stable + 0.2 * fast),
-      );
-    }
-    // Keep only the strongest transition within 50 ms on either side.
-    let start = 0;
-    outer: for (let i = 4; i <= size - 4; i++) {
-      // A small connected interval is easier to distinguish from vibrato
-      // when both sides sustain for a full analysis window. A brief scoop
-      // needs a sharper edge before we count it as a separate note.
-      const context = Math.min(i - start, size - i);
-      if (changes[i] < (context >= 18 ? 0.68 : 0.75)) continue;
-      const step = Math.abs(jump(i, 2));
-      if (context < 10 && changes[i] < 1.15 && step < 0.4) continue;
-      for (let j = Math.max(4, i - 5); j <= Math.min(size - 4, i + 5); j++)
-        if (changes[j] > changes[i]) continue outer;
-      // A short scoop or release next to a sustained pitch needs its
-      // own articulation. A sharp step can sustain a 60 ms run.
-      if (
-        context < (step >= 1 ? 6 : transition) &&
-        Math.max(i - start, size - i) >= 10 &&
-        !attacks.some(
-          (attack) => attack.restart && Math.abs(attack.frame - ticks[i]) <= 2,
-        )
-      )
-        continue;
-      add(start, i);
-      start = i;
-      i += 5;
-    }
-    if (size - start >= 4) add(start, size);
-    size = 0;
-  }
+// The middle pitch of the voiced frames in a range.
+function middle(line: Float32Array, from: number, to: number) {
+  const voiced = line.subarray(from, to).filter(Boolean).sort();
+  return voiced[voiced.length >> 1];
+}
+
+// Pitch for every 10 ms frame, zero where unvoiced. A brief stretch one or two
+// octaves, or a twelfth, from its longer neighbor means the detector locked
+// onto the wrong period. Move it back instead of reading it as a leap.
+function track(input: Float32Array, sr: number, frames: Frames) {
+  const { active, envelope, hop, noisy } = frames;
+  const pitch = contour(input, sr, noisy);
+  const line = new Float32Array(envelope.length);
+  const runs: [number, number][] = [];
   for (const i of active) {
-    if (spans.length >= 128) break;
-    const midi = pitch(i * hop);
-    if (!midi) continue;
-    if (size && i - ticks[size - 1] > 3) flush();
-    ticks[size] = i;
-    pitches[size] = midi;
-    sums[size + 1] = sums[size] + midi;
-    size++;
+    line[i] = pitch(i * hop);
+    if (!line[i]) continue;
+    const run = runs.at(-1);
+    if (run && i - run[1] <= 3 && Math.abs(line[i] - line[run[1]]) < 5)
+      run[1] = i;
+    else runs.push([i, i]);
   }
-  flush();
-  let nextAttack = 0;
-  // An uninterrupted pitch can still have multiple distinct articulations.
-  const tones: typeof spans = [];
-  for (let i = 0; i < spans.length; i++) {
-    const [from, note, to, center] = spans[i];
-    // A pitch change and the consonant next to it are one onset.
-    // Away from a transition, allow fast repeats on the same pitch.
-    const first = spans[i - 1]?.[2] >= from - 3 ? from + transition : from;
-    const last = spans[i + 1]?.[0] <= to + 3 ? to + 1 - transition : to - 3;
-    let at = from;
-    while (nextAttack < attacks.length && attacks[nextAttack].frame <= to) {
-      const { frame, restart } = attacks[nextAttack++];
-      if (restart && frame - at >= 4 && frame >= first && frame <= last) {
-        tones.push([at, note, frame - 1, center]);
-        at = frame;
-        if (tones.length === 128) return tones;
+  runs.forEach(([a, b], k) => {
+    if (b - a >= 14) return;
+    const center = middle(line, a, b + 1);
+    let shift = 0,
+      nearest = 1.5;
+    for (const [run, edge] of [
+      [runs[k - 1], 1],
+      [runs[k + 1], 0],
+    ] as const) {
+      if (!run || run[1] - run[0] < b - a) continue;
+      if (Math.max(a - run[1], run[0] - b) > 6) continue;
+      for (const interval of [12, -12, 19, -19, 24, -24]) {
+        const distance = Math.abs(center + interval - line[run[edge]]);
+        if (distance >= nearest) continue;
+        nearest = distance;
+        shift = interval;
       }
     }
-    tones.push([at, note, to, center]);
-    if (tones.length === 128) break;
+    if (shift) for (let i = a; i <= b; i++) if (line[i]) line[i] += shift;
+  });
+  return line;
+}
+
+// Costs for reading a pitch line as notes. A frame costs its distance from the
+// held pitch, and each new note costs newNote less the evidence for a start.
+const newNote = 9,
+  attackCue = 9.5, // A clear restart outweighs a new note on its own.
+  leapCue = 7,
+  riseCue = 7,
+  shortest = 5;
+
+// Evidence that a syllable starts at each frame: the rise in level in dB,
+// placed on its steepest frame, or a restart found by the attack scan.
+function starts(level: Float32Array, { attacks }: Frames) {
+  const at = (i: number) => level[clamp(i, 0, level.length - 1)];
+  const rises = level.map((_, i) =>
+    clamp(
+      (at(i) + at(i + 1) + at(i + 2)) / 3 - (at(i - 1) + at(i - 2)) / 2,
+      0,
+      12,
+    ),
+  );
+  const cues = rises.map((rise, i) => {
+    for (let j = Math.max(0, i - 3); j <= i + 3; j++)
+      if (rises[j] > rise || (j < i && rises[j] === rise)) return 0;
+    return Math.min(rise, riseCue);
+  });
+  for (const { frame, restart } of attacks)
+    if (restart) cues[frame] = attackCue;
+  return cues;
+}
+
+// Find the cheapest series of held pitches through each voiced phrase.
+function pitched(input: Float32Array, sr: number, frames: Frames) {
+  const { envelope, gate } = frames;
+  const line = track(input, sr, frames);
+  const level = envelope.map((x) => 20 * Math.log10(Math.max(x, gate / 2)));
+  const cues = starts(level, frames);
+  const tones: [number, number, number, number][] = [];
+
+  // A step between two level pitches. A glide or a wobble scores near zero.
+  function leap(i: number) {
+    const a = line[i - 4],
+      b = line[i - 2],
+      c = line[i + 1],
+      d = line[i + 3];
+    if (!a || !b || !c || !d) return 0;
+    return Math.abs(c - b) - Math.abs(b - a) - Math.abs(d - c);
   }
-  return tones;
+  // A soft consonant bends the pitch, so quiet frames next to a loud vowel
+  // count for less.
+  function trust(i: number) {
+    let loudest = level[i];
+    for (let j = Math.max(0, i - 15); j <= i + 15 && j < level.length; j++)
+      loudest = Math.max(loudest, level[j]);
+    return clamp(1.1 - (loudest - level[i]) / 30, 0.1, 1);
+  }
+
+  function decode(from: number, to: number) {
+    const voiced = line.subarray(from, to).filter(Boolean);
+    const low = Math.min(...voiced);
+    const states = Math.round((Math.max(...voiced) - low) * 4) + 1;
+    const costs = new Float64Array(states);
+    // The state before each frame, or its complement where a note starts.
+    const back = new Int16Array((to - from) * states);
+    let cue = 0,
+      heard = 0;
+    for (let i = from; i < to; i++) {
+      const row = (i - from) * states;
+      cue = Math.max(cue, cues[i]);
+      if (!line[i]) {
+        for (let s = 0; s < states; s++) back[row + s] = s;
+        continue;
+      }
+      let best = 0;
+      for (let s = 1; s < states; s++) if (costs[s] < costs[best]) best = s;
+      const weight = trust(i);
+      const step = heard && !line[i - 1] ? Math.abs(line[i] - heard) : leap(i);
+      const evidence = weight * leapCue * clamp(2 * step - 1, 0, 1);
+      const start = heard
+        ? costs[best] + newNote - Math.max(cue, evidence)
+        : Infinity;
+      for (let s = 0; s < states; s++) {
+        const distance = Math.abs(line[i] - low - s / 4);
+        back[row + s] = start < costs[s] ? ~best : s;
+        costs[s] =
+          Math.min(costs[s], start) +
+          weight * Math.min(2, distance, distance * distance);
+      }
+      cue = 0;
+      heard = line[i];
+    }
+    let state = costs.indexOf(Math.min(...costs)),
+      end = to;
+    const notes: [number, number][] = [];
+    for (let i = to - 1; i > from; i--) {
+      state = back[(i - from) * states + state];
+      if (state >= 0) continue;
+      state = ~state;
+      notes.unshift([i, end]);
+      end = i;
+    }
+    notes.unshift([from, end]);
+    return notes;
+  }
+
+  // An attack beside a pitch change can split off a sliver of the same note.
+  function join(notes: [number, number][]) {
+    for (let k = 0; k < notes.length; k++) {
+      const [a, b] = notes[k];
+      if (b - a >= shortest) continue;
+      const matches = (note?: [number, number]) =>
+        note && Math.abs(middle(line, ...note) - middle(line, a, b)) < 0.5;
+      if (matches(notes[k + 1])) notes[k + 1][0] = a;
+      else if (matches(notes[k - 1])) notes[k - 1][1] = b;
+      else continue;
+      notes.splice(k--, 1);
+    }
+    return notes;
+  }
+
+  function read(from: number, to: number) {
+    // The first note of a take keeps its scoop. Count it from the attack.
+    let first = !tones.length;
+    for (const [a, b] of join(decode(from, to))) {
+      const voiced = line.subarray(a, b).filter(Boolean);
+      const size = voiced.length;
+      if (size < shortest) continue;
+      // Give the entrance of a phrase 30 ms to settle.
+      const pitches = (a === from && size >= 12 ? voiced.subarray(3) : voiced)
+        .slice()
+        .sort();
+      const quarter = pitches.length >> 2;
+      const inner = pitches.subarray(quarter, pitches.length - quarter);
+      // A brief sweep without a stable center is not a separate tone.
+      if (inner[inner.length - 1] - inner[0] > 2) continue;
+      // Average a short note, which can hold less than one vibrato cycle.
+      const center =
+        pitches.length < 25
+          ? inner.reduce((sum, x) => sum + x) / inner.length
+          : pitches[pitches.length >> 1];
+      let last = b - 1;
+      while (!line[last]) last--;
+      tones.push([
+        first && a - from <= 12 ? from : a,
+        Math.round(center),
+        last,
+        center,
+      ]);
+      first = false;
+    }
+  }
+
+  // Bridge brief losses of pitch lock. A longer gap ends the phrase.
+  let from = -1,
+    last = -1;
+  for (let i = 0; i <= line.length && tones.length < 128; i++) {
+    if (from >= 0 && (i === line.length || i - last > 5)) {
+      if (last - from >= 3) read(from, last + 1);
+      from = -1;
+    }
+    if (!line[i]) continue;
+    if (from < 0) from = i;
+    last = i;
+  }
+  return tones.slice(0, 128);
 }
 
 // Cents are each tone's signed distance from its nearest key, in tone order.
