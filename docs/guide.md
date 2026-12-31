@@ -17,7 +17,7 @@ A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, 
 
 **Choosing the track.** Leave **Auto** on, or tap a track under the mic to pin it.
 
-**Without an audio model**, Phonon measures the take in your browser and writes the loop itself. A hum goes to the first free track of Keys, Synth and Pads, or to Bass if it is low. Mouth drums become kick, snare and hat, and it [mixes some of them up](benchmark.md#beatboxing-without-a-model). It doesn't understand words.
+**Without an audio model**, Phonon measures the take in your browser and writes the loop itself. A hum goes to the first free track of Keys, Synth and Pads, or to Bass if it is low. Mouth drums become kick, snare and hat. It still [mixes some snares and hats up](benchmark.md#beatboxing-without-a-model). It doesn't understand words.
 
 **With an audio model**, the model hears the whole recording. It can fix shaky pitch and timing, fill in missed notes, choose the sound and follow spoken directions such as “make that a pluck”. The first time you press Talk, Phonon says who receives each phrase. The first take in an empty project can also get one quiet backing part. Say “just the melody” to leave it out.
 

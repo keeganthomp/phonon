@@ -1,6 +1,6 @@
 # Accuracy
 
-Two commands measure how well Phonon hears notes. `npm run accuracy` needs [no recordings](#synthetic-check). `npm run benchmark` uses real singing. [Beatboxing](#beatboxing-without-a-model) was scored separately.
+Three commands measure how well Phonon hears. `npm run accuracy` needs [no recordings](#synthetic-check). `npm run benchmark` uses real singing, and `npm run beatbox` uses [real beatboxing](#beatboxing-without-a-model).
 
 ## Singing benchmark
 
@@ -31,7 +31,7 @@ This example runs six sequential interpretations. You can also select `--model g
 - `annotators` scores A2 against A1 the same way, on the recording clock. Trained musicians only agree on about 71% of these notes, so a score near that is close to the ceiling for this data.
 - `p50Ms` and `p95Ms` measure local analysis or the model request through score interpretation. Audio encoding, playback and device latency are excluded.
 
-Record the revision, clip limit and model IDs alongside comparisons. A strict transcription score can penalize deliberate rhythm repairs. This corpus covers solo singing. Beatboxing, mix quality, first audible sound, actual cost and listener preference need separate checks.
+Record the revision, clip limit and model IDs alongside comparisons. A strict transcription score can penalize deliberate rhythm repairs. This corpus covers solo singing. Mix quality, first audible sound, actual cost and listener preference need separate checks.
 
 ## Local regression check
 
@@ -84,13 +84,27 @@ Note F1 favors the nearest key by design, because its reference rounds the annot
 
 ## Beatboxing without a model
 
-When no audio model is connected, `src/listen/drums.ts` names each mouth drum on the device. It was fitted to the improvised recordings in the [Amateur Vocal Percussion dataset](https://zenodo.org/records/5036529) (CC BY 4.0) from the 14 odd-numbered participants, plus their single-sound recordings at a lower weight. The 14 even-numbered participants were kept aside for scoring.
+When no audio model is connected, `src/listen/drums.ts` names each mouth drum on the device. It weighs the level of 16 bands at six moments around each attack, how the hit differs from the rest of the take, and the hits on either side. It can also decide that an attack is only the tail of the sound before it, such as the vowel in “ka”, and leave it out.
 
-| Held-out hits                | Kick, snare or hat named correctly |
-| ---------------------------- | ---------------------------------- |
-| Improvised beats             | 69%                                |
-| The same sound over and over | 60%                                |
+The weights are fitted to the [Amateur Vocal Percussion dataset](https://zenodo.org/records/5036529) (CC BY 4.0): 28 people with little or no beatboxing experience, all recorded on a laptop mic. Each beat is also heard through a thin mic, a dull mic and a noisy room. Download and extract the dataset outside the repository, then:
 
-Sorting by brightness alone got 55% on the improvised beats. Kicks are the most reliable. Snares and hats are often confused, because people make them with similar sounds. A connected model hears the recording itself and can use the rhythm to decide.
+```sh
+npm run beatbox -- /path/to/AVP_Dataset
+npm run beatbox -- /path/to/AVP_Dataset --fit
+```
+
+The first command scores the current weights. They have heard all 28 people, so that only guards against regressions. `--fit` splits the people into seven groups, scores each with weights fitted to the other six, then writes weights fitted to everyone. It takes about two minutes.
+
+This compares the detector with the one before it. Both were fitted to the 14 odd-numbered people and scored on beats by the other 14. **Named** is the share of sounds that got the right name. **In the loop** is an F1 score that also counts extra drums as mistakes.
+
+| Beats by 14 other people |     Named | In the loop |
+| ------------------------ | --------: | ----------: |
+| Set sounds               | 73% → 87% |   58% → 87% |
+| Their own sounds         | 71% → 76% |   65% → 76% |
+| All beats                | 72% → 81% |   61% → 81% |
+
+All 14 improved. Resampling them puts the average gain in the loop between 14 and 27 points. With `--fit`, the same score over all 28 is 90% for set sounds and 72% for their own.
+
+These people also helped choose the design, so expect a little less from new voices. Other real mics are untested. Most of the remaining mistakes are snares and hats that people make with nearly the same sound. A connected model hears the recording itself and can use the rhythm to decide.
 
 In Auto, the device takes 11% of six-second beatbox clips for a tune, and none of 79 clips from the 40 Vocadito singing recordings for a beat. Pin **Drums** to rule that out.
