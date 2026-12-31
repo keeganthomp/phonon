@@ -2,7 +2,7 @@ import { adjustRules } from "./adjust.ts";
 import { chatAudioModel, astra } from "./catalog.ts";
 import { grids, quantizeNotes } from "./transform.ts";
 import { shapeInstructions, shapedPart } from "./shape.ts";
-import { timingReference, type Cue } from "./timing.ts";
+import { pitchedAnchors, timingReference, type Cue } from "./timing.ts";
 import {
   applyPatch,
   arrange,
@@ -24,6 +24,7 @@ import {
   type Score,
 } from "./score.ts";
 import type { Measurements } from "./listen.ts";
+import { tunedTones } from "./tuning.ts";
 
 export const destinations = {
   Hum: 0,
@@ -66,7 +67,10 @@ export function validTake(take: Phrase): boolean {
     take.durationMs > 52000 ||
     (take.target !== "Auto" && !Object.hasOwn(destinations, take.target)) ||
     Object.keys(take).some(
-      (k) => !["target", "durationMs", "hits", "tones", "shape"].includes(k),
+      (k) =>
+        !["target", "durationMs", "hits", "tones", "cents", "shape"].includes(
+          k,
+        ),
     )
   )
     return false;
@@ -91,7 +95,14 @@ export function validTake(take: Phrase): boolean {
             row[3] > 0 &&
             row[3] <= take.durationMs + 50),
     );
-  return valid(take.hits, true) && valid(take.tones, false);
+  return (
+    valid(take.hits, true) &&
+    valid(take.tones, false) &&
+    (take.cents === undefined ||
+      (Array.isArray(take.cents) &&
+        take.cents.length === take.tones.length &&
+        take.cents.every((c) => Number.isInteger(c) && Math.abs(c) <= 50)))
+  );
 }
 
 export const subdivisions = [0, ...grids];
@@ -133,6 +144,17 @@ function spacing(events: number[][]) {
     return Math.round(ms) + "ms = " + equivalents.join(" or ");
 }
 
+// A drifting singer and a chromatic line can measure the same. Offer the second
+// reading beside the nearest keys and let the model decide by ear.
+function driftCue(take: Phrase) {
+  const tuned = tunedTones(take);
+  if (tuned === take.tones) return "";
+  const pitches = (tones: number[][]) => pitchedAnchors(tones).map((t) => t[1]);
+  const [nearest, corrected] = [pitches(take.tones), pitches(tuned)];
+  if (nearest.every((pitch, i) => pitch === corrected[i])) return "";
+  return ` If the singer drifted off pitch, the intended notes may be [${corrected}]. Choose the reading that fits one key and repeats the hook consistently.`;
+}
+
 export function sectionCue(take: Phrase, bpm?: number): Cue {
   const starts = phraseStarts(take);
   if (take.shape) {
@@ -144,6 +166,9 @@ export function sectionCue(take: Phrase, bpm?: number): Cue {
       bpm,
       starts.length === 2 ? starts[1] : undefined,
     );
+    const drift = driftCue(take);
+    if (drift && reference.text?.includes("MIDI contour"))
+      reference.text += drift;
     if (starts.length === 1) return reference;
     return {
       text: [
@@ -246,11 +271,13 @@ function closeInstructions(take: Phrase) {
 }
 
 type Outcome =
-  { score: Score; lanes: number[]; partBars?: number } | { transport: string };
+  | { score: Score; lanes: number[]; partBars?: number; shift?: number }
+  | { transport: string };
 
 // The session may have tiled a single performed bar across a longer arrangement.
 // Use only the performed part for comparison and feedback.
-export type Part = Score & { lead?: number };
+// Shift is how far the phrase was turned to match the playhead, in steps.
+export type Part = Score & { lead?: number; shift?: number };
 export function partLanes({ tracks, lead }: Part) {
   const lanes = tracks.flatMap((notes, i) =>
     notes.length && i !== lead ? [i] : [],
@@ -258,15 +285,72 @@ export function partLanes({ tracks, lead }: Part) {
   if (lead !== undefined && tracks[lead]?.length) lanes.unshift(lead);
   return lanes;
 }
-export function isolate(score: Score, lanes: number[], bars: number): Part {
+export function isolate(
+  score: Score,
+  lanes: number[],
+  bars: number,
+  shift = 0,
+): Part {
   return {
     ...score,
     lead: lanes[0],
+    ...(shift && { shift }),
     bars,
     tracks: score.tracks.map((notes, i) =>
       lanes.includes(i) ? notes.filter(([at]) => at < bars * 16) : [],
     ),
   };
+}
+
+// Turn a loop around its own length. A phrase that crosses the bar line wraps
+// to the downbeat, where it sounded against the playing loop.
+function turn(score: Score, lanes: number[], by: number): Score {
+  const end = score.bars * 16;
+  const tracks = score.tracks.slice();
+  for (const lane of lanes)
+    tracks[lane] = tracks[lane]
+      .map(([at, ...rest]): Note => {
+        const step = Math.round((((at + by) % end) + end) * 1000) / 1000;
+        return [step % end, ...rest];
+      })
+      .sort((a, b) => a[0] - b[0]);
+  return { ...score, tracks };
+}
+
+// Show the model a phrase in the order it was performed. Keep the shift so a
+// correction can return to the same entrance.
+export function phraseOrder(part: Part): Part {
+  if (!part.shift) return part;
+  return { ...part, ...turn(part, partLanes(part), -part.shift) };
+}
+
+// Compare the lead with each possible entrance to skip a spoken direction,
+// then use the attack's place in the loop. Whole steps absorb device latency
+// and keep the swing and phrasing inside the performance.
+function entranceShift(take: Phrase, part: Score, lead: number, clock: number) {
+  const notes = part.tracks[lead].map(([at]) => at).sort((a, b) => a - b);
+  const events =
+    lead !== destinations.Beatbox && take.tones.length ? take.tones : take.hits;
+  const step = 15000 / part.bpm;
+  let first: number | undefined,
+    best = Infinity;
+  for (const from of phraseStarts(take)) {
+    const times = events.filter(([ms]) => ms >= from).map(([ms]) => ms);
+    if (!times.length) continue;
+    const near = (ms: number, list: number[]) =>
+      Math.min(200, ...list.map((t) => Math.abs(t - ms)));
+    const heard = notes.map((at) => times[0] + (at - notes[0]) * step);
+    // Count notes without an attack and attacks without a note.
+    const miss =
+      heard.reduce((sum, ms) => sum + near(ms, times), 0) / heard.length +
+      times.reduce((sum, ms) => sum + near(ms, heard), 0) / times.length;
+    if (miss < best) {
+      best = miss;
+      first = times[0];
+    }
+  }
+  if (first === undefined) return 0;
+  return Math.round(clock + first / step - notes[0]);
 }
 
 // The model specifies the pulse, subdivision, feel and pitch. The renderer
@@ -351,12 +435,13 @@ export function interpretReply(
   raw: string,
   previous?: Part,
   correcting = !!previous,
+  playhead?: number,
 ): Outcome {
   const reply = parseReply(raw);
   if (previous && Object.hasOwn(reply, "adjust")) {
     const adjusted = applyPatch(previous, reply);
     const lanes = partLanes({ ...adjusted, lead: previous.lead });
-    return installPart(score, take, adjusted, lanes);
+    return installPart(score, take, adjusted, lanes, true, previous.shift);
   }
   if (
     !correcting &&
@@ -373,11 +458,27 @@ export function interpretReply(
   }
   if (!Object.keys(reply).length)
     throw Error("No clear idea detected. Try humming a short phrase.");
+  // Only another audible part gives the performer something to play along to.
+  const locked = (part: Score, lanes: number[]) =>
+    playhead !== undefined &&
+    part.bpm === score.bpm &&
+    score.tracks.some(
+      (notes, i) => notes.length && score.levels[i] && !lanes.includes(i),
+    )
+      ? entranceShift(take, part, lanes[0], playhead)
+      : 0;
   if (take.shape) {
     const target =
       take.target === "Auto" ? undefined : destinations[take.target];
     const part = shapedPart(reply, target, score, take);
-    return installPart(score, take, part.score, part.lanes);
+    return installPart(
+      score,
+      take,
+      part.score,
+      part.lanes,
+      true,
+      locked(part.score, part.lanes),
+    );
   }
   const selected = reply.startMs === undefined ? 0 : reply.startMs;
   if (
@@ -477,7 +578,14 @@ export function interpretReply(
     bars = Math.max(bars, occupiedBars(notes, !plan.bars));
   }
   result.bars = bars;
-  return installPart(score, take, result, lanes, !!plan.bars);
+  return installPart(
+    score,
+    take,
+    result,
+    lanes,
+    !!plan.bars,
+    locked(result, lanes),
+  );
 }
 
 // Both a new performance and its later corrections enter the same arrangement.
@@ -487,7 +595,10 @@ function installPart(
   part: Score,
   lanes: number[],
   repeat = true,
+  shift = 0,
 ) {
+  shift %= part.bars * 16;
+  if (shift) part = turn(part, lanes, shift);
   const result = draft(score);
   if (!hasMusic(score)) result.bpm = part.bpm;
   for (const lane of lanes) {
@@ -505,5 +616,6 @@ function installPart(
     score: arrange(score, result, repeat ? bars * 16 : undefined),
     lanes,
     partBars: bars,
+    ...(shift && { shift }),
   };
 }

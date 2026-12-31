@@ -23,11 +23,13 @@ const hooks = registerHooks({
            export let onset;
            export function update(p, play, seek, loop, onSound) { onset = play && seek === 0 ? onSound : undefined; }
            export async function init() {}
+           export function outputDelay() { return 0; }
            export function micLevel() { return 0; }`
         : id === "./art"
           ? "export function sculpture() { return () => {}; }"
           : id === "./transcribe.worker?worker&inline"
-            ? `export let readCount=0, latest;
+            ? `export let readCount=0, latest, tones=[];
+            export function hear(next) { tones=next; }
             let wait;
             export function holdNext(promise) { wait=promise; }
             export default class {
@@ -39,7 +41,7 @@ const hooks = registerHooks({
                 if (pause) await pause;
                 this.onmessage?.({data: {
                   audio: String(samples[0]),
-                  take: {target: mode, durationMs: 900, hits: [], tones: []}
+                  take: {target: mode, durationMs: 900, hits: [], tones}
                 }});
               }
               terminate() {}
@@ -77,6 +79,7 @@ function studio(t, initial = emptyScore()) {
   const undo = [],
     calls = [];
   let reply,
+    playhead,
     recording = 0;
   t.mock.method(globalThis, "fetch", async (_, { body }) => {
     calls.push(JSON.parse(body));
@@ -85,6 +88,7 @@ function studio(t, initial = emptyScore()) {
   const capture = createRoot((dispose) => {
     t.after(dispose);
     return createCapture({
+      playhead: () => playhead,
       provider: () => provider,
       score,
       focus: () => undefined,
@@ -103,6 +107,9 @@ function studio(t, initial = emptyScore()) {
     capture,
     calls,
     score,
+    playFrom(step, run = 1) {
+      playhead = { step, run };
+    },
     respond(result) {
       reply = result;
     },
@@ -288,6 +295,60 @@ function sing(blocks = 10) {
   for (let i = 0; i < blocks; i++)
     mic.push(new Float32Array(320).fill(0.2), 0.2);
 }
+
+test("a correction and a retry keep the place where an overdub came in", async (t) => {
+  worker.hear([
+    [0, 60, 0.8, 300],
+    [500, 64, 0.8, 300],
+  ]);
+  t.after(() => worker.hear([]));
+  const base = emptyScore();
+  base.bars = 1;
+  base.bpm = 120;
+  base.tracks[3] = [[0, 1, 1]];
+  const { capture, score, respond, correct, playFrom, calls } = studio(t, base);
+  const placed = () => score().tracks[0].map(([at, pitch]) => [at, pitch]);
+  playFrom(8);
+  respond(melody);
+  await capture.begin("Talk");
+  sing();
+  capture.finish();
+  await tick();
+  await tick();
+  assert.deepEqual(placed(), [
+    [8, 60],
+    [12, 64],
+  ]);
+  await correct({ adjust: { lane: 0, notes: [1], transpose: 2 } });
+  assert.equal(calls.at(-1).previous.tracks[0][0][0], 0);
+  assert.deepEqual(placed(), [
+    [8, 62],
+    [12, 64],
+  ]);
+  await correct(melody, undefined, "");
+  assert.deepEqual(placed(), [
+    [8, 60],
+    [12, 64],
+  ]);
+});
+
+test("a playback jump during a phrase drops its loop position", async (t) => {
+  worker.hear([[0, 60, 0.8, 300]]);
+  t.after(() => worker.hear([]));
+  const base = emptyScore();
+  base.bpm = 120;
+  base.tracks[3] = [[0, 1, 1]];
+  const { capture, score, respond, playFrom } = studio(t, base);
+  playFrom(8);
+  respond(melody);
+  await capture.begin("Talk");
+  sing();
+  playFrom(3, 2);
+  capture.finish();
+  await tick();
+  await tick();
+  assert.equal(score().tracks[0][0][0], 0);
+});
 
 async function overlap(t, blocks, hold) {
   const app = studio(t);

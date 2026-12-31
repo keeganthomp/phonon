@@ -14,7 +14,7 @@ import {
 } from "./score.ts";
 
 // Increment when an older tab cannot safely apply a new score or reply.
-export const protocolVersion = "7";
+export const protocolVersion = "8";
 export const periods = [16, 32, 64];
 export const transportCommands = [
   "play",

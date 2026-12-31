@@ -42,3 +42,30 @@ The detector returned 832 notes, down from 858. It produced fewer spurious notes
 ## Talk boundaries
 
 Replaying the 40 complete recordings in 20 ms blocks at 44.1 kHz through the old and new Talk gates produced the same 57 phrases, sample for sample. The simulation used a fresh gate per recording, 96 BPM, the empty project's eight-bar limit at 40 BPM, and one second of silence after the last sample. Three phrases closed 100 ms earlier. The remaining 54 closed at the same time. This check covers segmentation only. Provider delays and device buffering are excluded.
+
+## Synthetic check
+
+`npm run accuracy` generates takes with known answers and scores the local hints that Phonon sends with a recording. It needs no recordings, keys or network, and `npm test` holds the scores in place.
+
+| Check | At `8543b5f` | Now |
+| --- | ---: | ---: |
+| Quarter notes, 66–168 BPM, read at an unrelated tempo | 18 of 156 | 0 of 156 |
+| Same takes read at the exact tempo | 79 of 156 | 93 of 156 |
+| Drift reading, notes right, in tune | 100% | 100% |
+| Drift reading, notes right, 30 cents sharp | 87.5% | 94.4% |
+| Drift reading, notes right, random 25 cent wobble | 96.0% | 96.0% |
+| Drift reading, notes right, sliding a semitone flat | 50.6% | 100% |
+| Entrances over a loop placed on the right beat | 2 of 8 | 8 of 8 |
+
+The remaining tempo misses are half or double time, which keep the rhythm intact. The entrance check feeds in the playhead position directly. These are simple generated voices and say nothing about model quality or device latency.
+
+### Drift on real singing
+
+The model always gets the nearest key of each tone. When a take fits a moving tuning clearly better, it also gets a drift-corrected reading to choose from. Real singing doesn't support using that reading on its own. Over the 40 Vocadito excerpts it changed 14 takes:
+
+| Reading | Note F1, A1 | Note F1, A2 | Notes in the best-fitting major scale |
+| --- | ---: | ---: | ---: |
+| Nearest key | 70.21% | 66.05% | 80.3% |
+| Drift-corrected | 60.49% | 57.36% | 81.2% |
+
+Note F1 favors the nearest key by design, because its reference rounds the annotated frequency the same way. The scale fit rose on 7 takes and fell on 2, which is too few to settle it. Neither measure knows which notes the singer intended.

@@ -19,7 +19,7 @@ export function shapeInstructions(
   return [
     "Listen as a musician learning a hook by ear. Return one compact JSON object or {} for noise. Follow spoken directions. Exclude speech, keep sung words, hum and scat. Mouth percussion → drum groove.",
     "Infer pulse from recurring accents and key from sustained tones, phrase endings and the loop. Keep the sung octave unless directed otherwise. Preserve contour, blue notes, chromatic runs, swing, syncopation, pickups and rests. Correct isolated pitch and timing slips. Join broken sustains, recover missed syllables and keep the entire phrase. Let connected notes ring for 75–95% of their slot.",
-    "take.tones [ms,approximate MIDI,strength,durationMs] and take.hits [ms,brightness,strength] measure the SAME sound. Trust the audio over weak pitch spikes on consonants.",
+    "take.tones [ms,approximate MIDI,strength,durationMs] and take.hits [ms,brightness,strength] measure the SAME sound. take.cents is how far each tone sits from its MIDI number. A steady or slowly moving offset is the singer’s own tuning. Trust the audio over weak pitch spikes on consonants.",
     "For music write {lead,bpm,bars,tracks}. lead is the primary track number. Tracks: 0 keys, 1 pads, 2 bass, 3 drums, 4 synth. Only for track 4 set synth (0 lead, 1 pluck, 2 brass).",
     target === undefined
       ? "Honor requested sounds first. Otherwise match the gesture: low rhythmic riff → bass, lyrical melody → keys, clipped pitched syllables → pluck, soaring hook → lead, airy sustains → pads. Keep one voice across the hook."
