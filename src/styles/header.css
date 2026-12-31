@@ -1,14 +1,40 @@
 header {
   height: 76px;
   flex: none;
-  border-bottom: 1px solid var(--line);
   justify-content: space-between;
   position: relative;
+  z-index: 1;
 }
 header b {
   font-weight: 570;
   letter-spacing: -1.45px;
   font-size: 23px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.brand a {
+  display: grid;
+  place-content: center;
+  width: 36px;
+  height: 44px;
+  color: var(--dim);
+  opacity: 0.7;
+  border-radius: var(--snug);
+  transition:
+    color 0.18s,
+    opacity 0.18s;
+}
+.brand a:focus-visible {
+  outline: 1px solid var(--paper);
+}
+@media (hover: hover) {
+  .brand a:hover {
+    color: var(--paper);
+    opacity: 1;
+  }
 }
 .project {
   font-size: 14px;
@@ -36,8 +62,9 @@ header b {
   color: inherit;
   font-size: 13px;
   margin-left: 16px;
-  border: 1px solid #393937;
-  padding: 8px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 99px;
+  padding: 9px 16px;
 }
 .export svg {
   width: 15px;
@@ -54,6 +81,12 @@ nav {
   header b {
     font-size: 19px;
     letter-spacing: -1px;
+  }
+  .brand {
+    gap: 0;
+  }
+  .brand svg {
+    width: 16px;
   }
   .project {
     font-size: 12px;
@@ -81,6 +114,11 @@ nav {
   }
   nav svg {
     width: 15px;
+  }
+}
+@media (max-width: 380px) {
+  .project span {
+    max-width: 22vw;
   }
 }
 @media (max-height: 630px) {

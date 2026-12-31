@@ -21,6 +21,8 @@ const vertex = `#version 300 es
   layout(location=3) in vec3 after;
   uniform vec3 inks[${lanes}];
   uniform float aspect, width;
+  // Draw one strand in this many.
+  uniform int every;
   out float edge, light;
   flat out vec3 ink;
   void main() {
@@ -33,8 +35,9 @@ const vertex = `#version 300 es
     edge = (gl_VertexID & 1) == 0 ? -1. : 1.;
     light = point.z;
     ink = inks[gl_InstanceID / ${stride * strands}];
-    // Collapse the segment that would join one strand to the next.
-    float joined = gl_InstanceID % ${stride} == ${steps} ? 0. : 1.;
+    // Collapse skipped strands, and the segment that would join two strands.
+    bool skipped = gl_InstanceID / ${stride} % every != every / 2;
+    float joined = skipped || gl_InstanceID % ${stride} == ${steps} ? 0. : 1.;
     float radius = width * sqrt(1. + min(12., slope * slope));
     gl_Position = vec4(point.x, point.y + edge * radius, 0., 1.) * vec4(vec3(joined), 1.);
   }`;
@@ -42,10 +45,12 @@ const fragment = `#version 300 es
   precision highp float;
   in float edge, light;
   flat in vec3 ink;
+  uniform float gain;
   out vec4 color;
   void main() {
-    color = vec4(ink, (1. - smoothstep(.06, 1., abs(edge))) * light);
+    color = vec4(ink, (1. - smoothstep(.06, 1., abs(edge))) * light * gain);
   }`;
+const uniformNames = ["inks", "aspect", "width", "every", "gain"] as const;
 const pointBytes = 3 * Float32Array.BYTES_PER_ELEMENT;
 
 function compile(gl: WebGL2RenderingContext) {
@@ -70,16 +75,19 @@ function glRenderer(
   gl: WebGL2RenderingContext,
 ): Renderer {
   let aspect = 1,
-    width = 0,
-    uniforms: Record<"inks" | "aspect" | "width", WebGLUniformLocation | null>;
+    // A few strands drawn wide and faint, as the light they cast, then all of
+    // them.
+    passes: { every: number; width: number; gain: number }[] = [],
+    uniforms: Record<
+      (typeof uniformNames)[number],
+      WebGLUniformLocation | null
+    >;
   function restore() {
     const program = compile(gl);
     gl.useProgram(program);
-    uniforms = {
-      inks: gl.getUniformLocation(program, "inks"),
-      aspect: gl.getUniformLocation(program, "aspect"),
-      width: gl.getUniformLocation(program, "width"),
-    };
+    uniforms = Object.fromEntries(
+      uniformNames.map((name) => [name, gl.getUniformLocation(program, name)]),
+    ) as typeof uniforms;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(i);
@@ -97,7 +105,10 @@ function glRenderer(
       canvas.width = Math.round(w * d);
       canvas.height = Math.round(h * d);
       gl.viewport(0, 0, canvas.width, canvas.height);
-      width = (2 * Math.max(0.74, 1.01 / d)) / h;
+      passes = [
+        { every: 6, width: (2 * Math.min(26, h * 0.075)) / h, gain: 0.05 },
+        { every: 1, width: (2 * Math.max(0.74, 1.01 / d)) / h, gain: 1 },
+      ];
       aspect = h / w;
     },
     draw() {
@@ -106,12 +117,16 @@ function glRenderer(
       if (!count) return;
       gl.uniform3fv(uniforms.inks, shape.inks);
       gl.uniform1f(uniforms.aspect, aspect);
-      gl.uniform1f(uniforms.width, width);
       // Fresh storage each frame, so the upload never waits for the GPU. A
       // spare point at each end gives the outer segments their neighbors.
       gl.bufferData(gl.ARRAY_BUFFER, (count + 2) * pointBytes, gl.STREAM_DRAW);
       gl.bufferSubData(gl.ARRAY_BUFFER, pointBytes, shape.points, 0, count * 3);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count - 1);
+      for (const { every, width, gain } of passes) {
+        gl.uniform1i(uniforms.every, every);
+        gl.uniform1f(uniforms.width, width);
+        gl.uniform1f(uniforms.gain, gain);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count - 1);
+      }
     },
     restore,
     dispose() {
@@ -127,7 +142,9 @@ export function canvasRenderer(shape: Weave): Renderer {
   return {
     canvas,
     step: 2,
-    size(w, h, d) {
+    size(w, h, density) {
+      // The processor fills every pixel here, so spend fewer of them.
+      const d = density * 0.86;
       canvas.width = w * d;
       canvas.height = h * d;
       line = 0.8 * d;

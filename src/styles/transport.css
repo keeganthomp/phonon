@@ -7,7 +7,7 @@
 .transport {
   justify-content: space-between;
   position: relative;
-  height: 56px;
+  height: 60px;
   color: var(--dim);
   font: 12px var(--mono);
   letter-spacing: 0.01em;
@@ -56,8 +56,9 @@ em {
   gap: 12px;
 }
 .play {
-  width: 50px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
   background: var(--paper);
   color: #090908;
 }
@@ -65,7 +66,6 @@ em {
 .send:hover:not(:disabled) {
   background: white;
   color: #090908;
-  transform: translateY(-1px);
 }
 .play path {
   transform-origin: center;
@@ -88,7 +88,7 @@ em {
 @media (max-width: 720px) {
   .transport,
   .transport strong {
-    font-size: 10px;
+    font-size: 11px;
   }
   .tempo {
     gap: 3px;
@@ -104,8 +104,9 @@ em {
     min-width: 38px;
     padding: 6px;
   }
-  .play {
-    width: 44px;
+  .buttons .play {
+    width: 48px;
+    height: 48px;
   }
   .bpm {
     gap: 4px;

@@ -1,5 +1,6 @@
 import { sculpture, type Motion } from "../art/art.ts";
 import { colors, paper } from "../art/palette.ts";
+import { createLights } from "../art/lights.ts";
 import { createTrail } from "../art/trail.ts";
 import type { LiveTrace } from "../listen/live.ts";
 import { destinations, type Target } from "../model/take.ts";
@@ -25,7 +26,7 @@ const levelInterval = 37;
 const flash = { id: "edit", duration: 650, easing: "ease-out" };
 
 // Everything drawn outside the page's own updates: the ribbon, the voice, the
-// playhead and the meters. They share one frame.
+// playhead, sounding notes and the meters. They share one frame.
 export function createDisplay() {
   const lanes: HTMLElement[] = [],
     meters: HTMLElement[] = [],
@@ -64,6 +65,7 @@ export function createDisplay() {
         lastX = -1;
       const lastMeters = new Float32Array(names.length);
       const history = new Float32Array(levelBars);
+      const lights = createLights(music);
       const dispose = sculpture(art, {
         ...view,
         changed,
@@ -82,6 +84,8 @@ export function createDisplay() {
             history[history.length - 1] = level;
             drawLevels(refs.bars, history);
           }
+          const at = view.playing() ? view.playhead() : undefined;
+          lights.draw(now, view.score(), lanes, at);
           if (!width) return;
           const x = (width * view.playhead()) / steps(view.score());
           if (x !== lastX) {
@@ -100,6 +104,7 @@ export function createDisplay() {
       return () => {
         dispose();
         trail.dispose();
+        lights.dispose();
         resize.disconnect();
       };
     },

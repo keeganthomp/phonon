@@ -37,6 +37,8 @@ function wave(
     next = v;
   }
 }
+// Seconds for the ribbon to open when the page loads.
+const opens = 1.7;
 const halfPi = Math.PI / 2;
 
 // Each strand travels around the same twisted surface. Both renderers consume
@@ -52,6 +54,8 @@ export class Weave {
   flow = new Float64Array(lanes);
   opacity = new Float32Array(lanes);
   ready = false;
+  // The entrance: 0 is a point of light, 1 is the whole ribbon.
+  opening = 0;
   phase = 0;
   speed = 0;
   resting = 0;
@@ -67,13 +71,15 @@ export class Weave {
     this.speed = approach(this.speed, playing ? p.bpm / 96 : 0, dt, 0.32);
     this.listening = approach(this.listening, rec ? 1 : 0, dt, 0.18);
     this.input = approach(this.input, rec ? micLevel() : 0, dt, 0.055);
+    this.opening = reduced ? 1 : Math.min(1, this.opening + dt / opens);
+    const open = 1 - (1 - this.opening) ** 3;
     const empty = !p.tracks.some((track, k) => track.length && p.levels[k]);
     // Start at the actual mix, without flashing every lane before fading.
     const mixTime = this.ready ? dt : Infinity;
     this.ready = true;
     this.resting = approach(this.resting, empty ? 1 : 0, mixTime, 0.24);
     const quiet = this.resting * (1 - this.listening);
-    const warmth = quiet + this.listening * (1 - 0.22 * this.input);
+    const warmth = 0.32 * quiet + this.listening * (1 - 0.22 * this.input);
     const decay = Math.exp(-dt / 0.045);
     let change = 0;
     for (let k = 0; k < lanes; k++) {
@@ -122,7 +128,11 @@ export class Weave {
       motion;
     const t = this.phase;
     const amplitude =
-      0.82 - quiet * 0.64 - 0.35 * this.listening + 0.34 * this.input * motion;
+      (0.88 -
+        quiet * 0.48 -
+        0.41 * this.listening +
+        0.34 * this.input * motion) *
+      open;
     const twist = 0.82 + 0.24 * Math.sin(t * 0.61);
     const drive = 0.14 * Math.sin(0.84 * t);
     const micRipple = this.input > 0.0001 ? 0.14 * this.input * motion : 0;
@@ -136,7 +146,7 @@ export class Weave {
       const fade =
         this.opacity[lane] * (1 - quiet - this.listening) +
         this.listening +
-        0.25 * quiet;
+        0.5 * quiet;
       if (fade < 0.002) continue;
       for (let c = 0; c < 3; c++)
         this.inks[this.visible * 3 + c] =
@@ -176,13 +186,13 @@ export class Weave {
               detail * ripple[i] +
               micRipple * mic[i]) *
             stretch;
-          // Compress only the outer peaks to keep the contour inside the stage.
-          const outer = Math.abs(y) - 0.58;
+          // Ease tall crests toward the edge of the stage without flattening
+          // them.
+          const eased = (0.96 * y) / Math.sqrt(1 + y * y);
           const ix = ((first + j) * stride + i) * 3;
           const px = x + env * (0.105 * slope * side[i] + 0.034 * z);
           this.points[ix] = px;
-          this.points[ix + 1] =
-            outer > 0 ? y - (Math.sign(y) * outer * outer) / (0.3 + outer) : y;
+          this.points[ix + 1] = eased;
           // Canvas strokes use only one opacity per strand.
           if (step !== 1 && i !== steps / 2) continue;
           const spec =
@@ -198,7 +208,8 @@ export class Weave {
               hit * 0.43) *
             crest *
             fade *
-            Math.min(1, w * 2);
+            Math.min(1, w * 2) *
+            Math.min(1, Math.max(0, 4 * (1.25 * open - Math.abs(x))));
         }
       }
     }

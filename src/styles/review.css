@@ -36,7 +36,7 @@ aside .heard span {
   color: var(--dim);
   cursor: pointer;
   padding: 12px 10px;
-  border-block-start: 1px solid #30302e;
+  border-block-start: 1px solid var(--line);
 }
 .latency small {
   float: right;

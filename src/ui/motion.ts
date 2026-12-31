@@ -5,6 +5,15 @@ export const reducedMotion = () => !!reduce?.matches;
 
 const settle = { duration: 420, easing: "cubic-bezier(0.2, 0.72, 0.2, 1)" };
 
+// Play the page's entrance once. Later layout changes have their own motion.
+export async function arrive(root: HTMLElement) {
+  root.classList.add("arriving");
+  await Promise.allSettled(
+    root.getAnimations({ subtree: true }).map((entrance) => entrance.finished),
+  );
+  root.classList.remove("arriving");
+}
+
 // Read the page just before a change reaches it, then play once it has. Solid
 // runs computations before it touches the DOM and effects after.
 function across<T>(

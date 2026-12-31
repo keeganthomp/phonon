@@ -2,9 +2,9 @@
   width: min(960px, 96vw);
   display: flex;
   flex-direction: column;
-  background: #131312;
-  border: 1px solid #343431;
-  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--soft);
   box-shadow: 0 32px 110px #000a;
   overflow: hidden;
   user-select: none;
@@ -32,6 +32,7 @@
   scrollbar-width: none;
 }
 .sounds button {
+  border-radius: var(--snug);
   min-height: 40px;
   padding: 8px 11px;
   font-size: 13px;
@@ -123,7 +124,7 @@
   overflow: hidden;
   touch-action: none;
   cursor: pointer;
-  background: #0b0b0a;
+  background: var(--ground);
   border-top: 2px solid var(--track);
   transition: border-color var(--fade);
 }
@@ -224,7 +225,7 @@
 }
 .record {
   color: var(--paper);
-  background: #232321;
+  background: var(--raised);
   padding-inline: 14px;
   min-width: 98px;
 }
@@ -301,17 +302,8 @@
 }
 
 @media (max-width: 720px) {
-  .overlay.keyboard {
-    inset: auto 0 0;
-    margin: 0;
-    width: 100%;
-    max-width: none;
-  }
   .keyboard .panel {
     width: 100%;
-    border-radius: 14px 14px 0 0;
-    border-inline: 0;
-    border-bottom: 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
   .controls {
@@ -343,7 +335,15 @@
   .take {
     flex-wrap: wrap;
     padding: 8px;
-    gap: 4px;
+    gap: 0;
+  }
+  .record {
+    min-width: 92px;
+    padding-inline: 10px;
+  }
+  .toggle {
+    padding-inline: 6px;
+    gap: 5px;
   }
   .take button {
     min-width: 44px;
@@ -356,6 +356,8 @@
   }
   .take .bpm {
     margin-left: auto;
+    padding-inline: 4px;
+    font-size: 11px;
   }
   .pads .key {
     border-width: 2px;
@@ -365,11 +367,12 @@
   }
 }
 @media (max-width: 380px) {
-  .take {
-    gap: 0;
-  }
   .take button {
-    padding-inline: 6px;
+    min-width: 40px;
+    padding-inline: 4px;
+  }
+  .take .record {
+    min-width: 80px;
   }
 }
 /* A phone on its side: give the height to the keys. */

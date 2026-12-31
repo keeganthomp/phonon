@@ -33,7 +33,7 @@ A model can return shorthand instead of full notes, such as only the pitches whe
 
 - **Editor.** `edit.ts` holds the edits as pure score functions. `gesture.ts` previews a drag live and records it as one undo step. `editor.ts` reads the pointer and moves the notes, with `camera.ts` for the view and `painter.ts` for the drawing. `stage.ts` opens it over the ribbon. `Mix.tsx` has the mixer and tempo controls.
 - **Keyboard.** `instrument.ts` gives computer keys, touch and MIDI one path from press to sound. Notes go to a second copy of the engine in `audio/live-worklet.js`, so playing never changes playback or exports. `recorder.ts` lays them into the loop.
-- **Motion.** `ui/motion.ts` and `dialogs/Modal.tsx` handle layout and dialog transitions. The WebGL ribbon and its Canvas fallback share geometry in `art/weave.ts`.
+- **Motion.** `ui/motion.ts` and `dialogs/Modal.tsx` handle layout and dialog transitions. The WebGL ribbon and its Canvas fallback share geometry in `art/weave.ts`. `art/lights.ts` lights the notes of the overview as they sound. All three draw to canvases in one shared frame, so playback never restyles the page. `arrive` in `ui/motion.ts` plays the entrance once the fonts are ready.
 
 ## The engine
 

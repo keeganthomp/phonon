@@ -29,8 +29,8 @@ const hooks = registerHooks({
            export function micLevel() { return 0; }`
         : file === "art.ts"
           ? "export function sculpture() { return () => {}; }"
-          : file === "trail.ts"
-            ? "export function createTrail() { return { draw() {}, dispose() {} }; }"
+          : file === "trail.ts" || file === "lights.ts"
+            ? `export function ${file === "trail.ts" ? "createTrail" : "createLights"}() { return { draw() {}, dispose() {} }; }`
             : file === "transcribe.worker.ts?worker&inline"
               ? `export let readCount=0, latest, tones=[];
             export function hear(next) { tones=next; }

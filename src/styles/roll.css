@@ -28,7 +28,7 @@ main:not(.welcoming) .welcome {
 .labels {
   width: 132px;
   padding: 23px 14px 0 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 .labels .label {
   display: flex;
@@ -130,11 +130,11 @@ main:not(.welcoming) .welcome {
   touch-action: manipulation;
   background: repeating-linear-gradient(
     90deg,
-    #ffffff0d 0 1px,
+    #ffffff12 0 1px,
     transparent 1px var(--column)
   );
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  /* Keep the playhead's wake inside the loop. */
+  clip-path: inset(-20px -6px -1px);
 }
 /* Reach past the numbers, so scrubbing doesn't need a precise finger. */
 .ruler {
@@ -154,7 +154,7 @@ main:not(.welcoming) .welcome {
   padding-left: 6px;
   background: repeating-linear-gradient(
       90deg,
-      #454542 0 1px,
+      #ffffff26 0 1px,
       transparent 1px 25%
     )
     left bottom/100% 4px no-repeat;
@@ -184,7 +184,14 @@ main:not(.welcoming) .welcome {
   background: var(--track);
   opacity: 0.91;
   height: 3px;
-  min-width: 1px;
+  min-width: 3px;
+  border-radius: 1.5px;
+}
+/* Notes light up here while they sound. */
+.lights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .lane.muted i {
   opacity: 0.13 !important;
@@ -206,13 +213,6 @@ main:not(.welcoming) .welcome {
   opacity: 0.16;
   transform-origin: left;
 }
-.lane:nth-child(3) i {
-  height: 4px;
-  opacity: 0.76;
-}
-.lane:nth-child(5) i {
-  height: 5px;
-}
 .head {
   position: absolute;
   top: 12px;
@@ -231,8 +231,17 @@ main:not(.welcoming) .welcome {
   height: 8px;
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
-.labels button.muted {
-  opacity: 0.48;
+.head::after {
+  content: "";
+  position: absolute;
+  inset: 11px 100% 0 auto;
+  width: 72px;
+  background: linear-gradient(90deg, transparent, var(--red));
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.running .head::after {
+  opacity: 0.12;
 }
 @media (max-width: 720px) {
   .roll {
@@ -242,7 +251,7 @@ main:not(.welcoming) .welcome {
   .labels {
     width: 84px;
     padding-right: 6px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .labels small {
     display: none;

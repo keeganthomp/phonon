@@ -42,7 +42,10 @@ export function App() {
       <Stage studio={studio} />
       <section class="desk" ref={(el) => (refs.desk = el)}>
         <div class="welcome">
-          <h1>Hum, sing or beatbox</h1>
+          <h1>
+            <span>Hum,</span> <span>sing</span> <span>or</span>{" "}
+            <span>beatbox</span>
+          </h1>
           <p>Tap Talk and pause to hear your loop.</p>
         </div>
         <Transport studio={studio} />
