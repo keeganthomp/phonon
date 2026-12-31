@@ -1,4 +1,4 @@
-import { audioCapable, type Vendor } from "../src/model/catalog.ts";
+import { audioCapable, expired, type Vendor } from "../src/model/catalog.ts";
 import { isMap } from "../src/score/command.ts";
 import type { EditInput, Previous, TakeInput } from "../src/model/context.ts";
 import { takeInstructions } from "../src/model/instructions.ts";
@@ -31,7 +31,8 @@ const limits: Record<string, number> = {
 };
 
 // No per-user server state. Only the authenticated visitor on this site can
-// reuse the encrypted, provider-specific session handle, for up to eight hours.
+// reuse the encrypted, provider-specific session handle, until it expires.
+const sessionMs = 8 * 3600000;
 async function session(secret: string, user: string, vendor: Vendor) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -46,11 +47,9 @@ async function session(secret: string, user: string, vendor: Vendor) {
     additionalData: utf8.encode(JSON.stringify([user, vendor])),
   });
   return {
-    async seal(apiKey: string) {
+    async seal(apiKey: string, expires: number) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const plain = utf8.encode(
-        JSON.stringify([Date.now() + 8 * 3600000, apiKey]),
-      );
+      const plain = utf8.encode(JSON.stringify([expires, apiKey]));
       const sealed = await crypto.subtle.encrypt(params(iv), key, plain);
       return encode(iv) + "." + encode(new Uint8Array(sealed));
     },
@@ -171,13 +170,15 @@ async function answer(path: string, data: Body, user: string, secret: string) {
     // The provider check rejects a missing or malformed key.
     const apiKey = typeof typed === "string" ? typed : "";
     const models = await listModels(vendor, apiKey);
-    return { models, ticket: await vault.seal(apiKey) };
+    const expires = Date.now() + sessionMs;
+    return { models, expires, ticket: await vault.seal(apiKey, expires) };
   }
   const key =
     typeof ticket === "string" &&
     ticket.length < 2048 &&
     (await vault.open(ticket));
-  if (!key) fail(401, "Session expired. Reconnect your provider.");
+  if (!key)
+    fail(401, "Connection expired. Reconnect your model.", undefined, expired);
   const id = typeof model === "string" ? model : "";
   if (path === "/api/edit") {
     const input = readEdit(data);

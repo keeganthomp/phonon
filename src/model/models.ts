@@ -1,12 +1,13 @@
-import { createSignal } from "solid-js";
 import {
   audioCapable,
-  comparisonIds,
+  deviceModel,
+  expired,
   flashLite,
   modelName,
   type Limit,
   type Vendor,
 } from "./catalog.ts";
+import { hear } from "./ear.ts";
 import { modelText, type EditInput, type TakeInput } from "./context.ts";
 import {
   applyPatch,
@@ -23,9 +24,21 @@ export const services = {
   gemini: { label: "Gemini", keys: "https://aistudio.google.com/apikey" },
 } as const satisfies Record<Vendor, object>;
 export type { Vendor };
-export type Cloud = { vendor: Vendor; ticket: string; models: string[] };
+// The ticket holds the key, encrypted by the server. Consented means Talk has
+// said who receives each phrase.
+export type Cloud = {
+  vendor: Vendor;
+  ticket: string;
+  models: string[];
+  expires: number;
+  consented?: boolean;
+};
 export type Custom = { url: string; model: string; key: string };
 export type Provider = Custom | (Cloud & { model: string });
+// Hears takes when no audio model is connected. Nothing leaves the browser.
+export const device = { model: deviceModel } as const;
+export type Listener = Provider | typeof device;
+export const onDevice = (c: Listener): c is typeof device => c === device;
 
 const limits: Record<Limit, string> = {
   daily: "Daily limit",
@@ -43,6 +56,14 @@ export class ModelLimit extends Error {
   }
 }
 
+export class ConnectionExpired extends Error {
+  vendor: Vendor;
+  constructor(message: string, vendor: Vendor) {
+    super(message);
+    this.vendor = vendor;
+  }
+}
+
 // A discovery result belongs to just one connection. Remember the last
 // availability error without retaining tickets, recordings or prompt text.
 const failures = new WeakMap<string[], Map<string, Limit>>();
@@ -50,7 +71,7 @@ export function lastLimit(c: Cloud, id: string) {
   const reason = failures.get(c.models)?.get(id);
   return reason && limits[reason];
 }
-export function retryModel(p: Provider) {
+export function retryModel(p: Listener) {
   if (
     "vendor" in p &&
     p.vendor === "gemini" &&
@@ -84,7 +105,7 @@ type ModelOptions = {
 // Never replay an ambiguous failure such as a dropped connection.
 async function modelRequest(
   path: "models" | "edit" | "take",
-  body: object,
+  body: { vendor: Vendor } & Record<string, unknown>,
   signal?: AbortSignal,
   onRetry?: RetryNotice,
 ) {
@@ -115,6 +136,8 @@ async function modelRequest(
       throw Error("Incomplete response from Phonon. Try again.");
     });
     if (response.ok) return result;
+    if (result.reason === expired)
+      throw new ConnectionExpired(result.error, body.vendor);
     const delay = result.retryAfterMs;
     const failure = (message: string) =>
       Object.hasOwn(limits, result.reason)
@@ -163,7 +186,7 @@ export async function connect(
   signal: AbortSignal,
   onRetry?: RetryNotice,
 ): Promise<Cloud> {
-  const { models, ticket } = await modelRequest(
+  const { models, ticket, expires } = await modelRequest(
     "models",
     { vendor, key: key.trim() },
     signal,
@@ -174,14 +197,15 @@ export async function connect(
     !models.length ||
     !models.every((x) => typeof x === "string") ||
     typeof ticket !== "string" ||
-    !ticket
+    !ticket ||
+    !Number.isFinite(expires)
   )
     throw Error("No models found. Check your key.");
-  return { vendor, models, ticket };
+  return { vendor, models, ticket, expires };
 }
 
-export function receivesAudio(c: Provider) {
-  return "vendor" in c && audioCapable(c.vendor, c.model);
+export function receivesAudio(c: Listener) {
+  return onDevice(c) || ("vendor" in c && audioCapable(c.vendor, c.model));
 }
 export function providerName(c: Provider) {
   return "vendor" in c ? services[c.vendor].label : new URL(c.url).host;
@@ -263,7 +287,7 @@ export async function agent(
 export function perform(
   score: Score,
   take: Phrase,
-  c: Provider,
+  c: Listener,
   audio: string,
   {
     signal,
@@ -272,66 +296,14 @@ export function perform(
     onRetry,
     focus,
   }: ModelOptions & { correction?: string; previous?: Score } = {},
-) {
+): Promise<string> {
   if (!receivesAudio(c) || !audio) throw Error("Choose an audio model.");
+  if (onDevice(c))
+    return Promise.resolve(JSON.stringify(hear(score, take, audio)));
   return generate(
     c,
     { score, take, audio, correction, previous, focus },
     signal,
     onRetry,
   );
-}
-
-export function createModels() {
-  const [active, choose] = createSignal<Provider>();
-  const [links, setLinks] = createSignal<Cloud[]>([]);
-  const [custom, setCustom] = createSignal<Custom[]>([]);
-  const cloud = (vendor: Vendor | "custom") =>
-    links().find((x) => x.vendor === vendor);
-  return {
-    active,
-    choose,
-    custom,
-    cloud,
-    save(c: Cloud) {
-      setLinks((prev) => [...prev.filter((p) => p.vendor !== c.vendor), c]);
-    },
-    add(c: Custom) {
-      setCustom((prev) => [
-        c,
-        ...prev.filter((x) => x.url !== c.url || x.model !== c.model),
-      ]);
-    },
-    remove(c: Cloud | Custom) {
-      if ("vendor" in c) {
-        setLinks((prev) => prev.filter((x) => x !== c));
-        const p = active();
-        if (p && "vendor" in p && p.vendor === c.vendor) choose(undefined);
-      } else {
-        setCustom((prev) => prev.filter((x) => x !== c));
-        if (active() === c) choose(undefined);
-      }
-    },
-  };
-}
-
-// Keep the comparison short. Resolve IDs only against the user's connected
-// providers, including dated Astra snapshots when the alias is unavailable.
-export function comparisonModels(models: ReturnType<typeof createModels>) {
-  const choices: Provider[] = [];
-  const active = models.active();
-  if (active && receivesAudio(active)) choices.push(active);
-  for (const vendor of ["openai", "gemini"] as const) {
-    const cloud = models.cloud(vendor);
-    if (!cloud) continue;
-    const ids = cloud.models.filter((id) => audioCapable(vendor, id));
-    const candidates = comparisonIds[vendor].filter((id) => ids.includes(id));
-    const fallback = ids.find((id) => !candidates.includes(id));
-    if (fallback && !candidates.includes(comparisonIds[vendor][0]))
-      candidates.unshift(fallback);
-    for (const model of candidates)
-      if (!choices.some((c) => c.model === model))
-        choices.push({ ...cloud, model });
-  }
-  return choices;
 }

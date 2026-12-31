@@ -1,6 +1,8 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "../audio/audio.ts";
 import { modelName } from "../model/catalog.ts";
+import { comparisonModels } from "../model/connections.ts";
+import { onDevice } from "../model/models.ts";
 import { I } from "../ui/Icon.tsx";
 import { partLanes, type Part } from "../score/part.ts";
 import { colors } from "../art/palette.ts";
@@ -17,6 +19,7 @@ const previews = new WeakMap<Part, Blob>();
 export function Review(props: { studio: Studio }) {
   const { capture, close, open, playing, toggle, requestAudio } = props.studio;
   const clip = capture.review()!;
+  const local = onDevice(clip.provider);
   const part = clip.result;
   const lanes = part ? partLanes(part) : [];
   const [target, choose] = createSignal(
@@ -237,9 +240,11 @@ export function Review(props: { studio: Studio }) {
             )}
           </Show>
         </Show>
-        <button onclick={() => switchView("Compare models")}>
-          Compare models <I n="listen" />
-        </button>
+        <Show when={comparisonModels(props.studio.models).length}>
+          <button onclick={() => switchView("Compare models")}>
+            Compare models <I n="listen" />
+          </button>
+        </Show>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -248,20 +253,22 @@ export function Review(props: { studio: Studio }) {
             capture.retry(correction, target());
           }}
         >
-          <label for="feedback">
-            {clip.failure ? "Add a note (optional)" : "What should change?"}
-          </label>
-          <input
-            id="feedback"
-            onInput={(e) => write(e.currentTarget.value)}
-            value={feedback()}
-            maxlength="500"
-            placeholder={
-              drums()
-                ? "The second hit was a snare"
-                : "Hold the last note longer"
-            }
-          />
+          <Show when={!local}>
+            <label for="feedback">
+              {clip.failure ? "Add a note (optional)" : "What should change?"}
+            </label>
+            <input
+              id="feedback"
+              onInput={(e) => write(e.currentTarget.value)}
+              value={feedback()}
+              maxlength="500"
+              placeholder={
+                drums()
+                  ? "The second hit was a snare"
+                  : "Hold the last note longer"
+              }
+            />
+          </Show>
           <div
             class="examples targets"
             role="group"
@@ -270,8 +277,9 @@ export function Review(props: { studio: Studio }) {
             <Targets selected={target()} choose={choose} />
           </div>
           <p>
-            Retry sends audio and score to {modelName(clip.provider.model)}.
-            Feedback can include the last result. API charges may apply.
+            {local
+              ? "Try it on another track. This recording stays on this device. Connect a model to describe a change in words."
+              : `Retry sends audio and score to ${modelName(clip.provider.model)}. Feedback can include the last result. API charges may apply.`}
           </p>
           <button classList={{ begin: !props.studio.retryChoice() }}>
             {failedSwitch
@@ -296,8 +304,8 @@ export function Review(props: { studio: Studio }) {
             requestAudio("Review take", true);
           }}
         >
-          Change model
-          <Show when={clip.elapsed}>
+          {local ? "Connect a model" : "Change model"}
+          <Show when={!local && clip.elapsed}>
             {(ms) => <small>{seconds(ms())} response</small>}
           </Show>
         </button>

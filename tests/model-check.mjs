@@ -155,7 +155,7 @@ test("edit check exercises the selected provider with an isolated loop and detec
 
 test("comparison choices follow discovery, filter text models and avoid duplicate aliases", async () => {
   const { createModels, comparisonModels } =
-    await import("../src/model/models.ts");
+    await import("../src/model/connections.ts");
   const models = createModels();
   const ids = () => comparisonModels(models).map((c) => c.model);
   assert.deepEqual(ids(), []);
@@ -175,6 +175,6 @@ test("comparison choices follow discovery, filter text models and avoid duplicat
     "gpt-audio-1.5",
     "gemini-3.5-flash-lite",
   ]);
-  models.remove(models.cloud("gemini"));
+  models.disconnect("gemini");
   assert.equal(ids().length, 2);
 });

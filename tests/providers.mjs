@@ -166,8 +166,8 @@ test("errors, truncation and malformed results cannot leak upstream response dat
 });
 
 test("changing models does not discard other connections or send a new request", async (t) => {
-  const { createModels, customEndpoint } =
-    await import("../src/model/models.ts");
+  const { customEndpoint } = await import("../src/model/models.ts");
+  const { createModels } = await import("../src/model/connections.ts");
   t.mock.method(globalThis, "fetch", () =>
     assert.fail("unexpected network access"),
   );
@@ -180,9 +180,9 @@ test("changing models does not discard other connections or send a new request",
   models.choose({ ...b, model: "c" });
   assert.equal(models.cloud("openai"), a);
   assert.equal(models.active().model, "c");
-  models.remove(a);
+  models.disconnect("openai");
   assert.equal(models.active().model, "c");
-  models.remove(b);
+  models.disconnect("gemini");
   assert.equal(models.active(), undefined);
   assert.equal(
     customEndpoint("http://localhost:11434/v1/"),

@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { modelName } from "../model/catalog.ts";
+import { onDevice } from "../model/models.ts";
 import { I } from "../ui/Icon.tsx";
 import { Targets } from "../ui/Targets.tsx";
 import { levelBars } from "./display.ts";
@@ -102,12 +103,15 @@ function Field(props: { studio: Studio }) {
 }
 
 function Listening(props: { studio: Studio }) {
-  const { capture, history, locked, provider, refs, travel } = props.studio;
+  const { capture, history, listener, locked, refs, travel } = props.studio;
   const { active, queued, sendPhrase, working } = capture;
   const hint = () => {
     if (queued()) return "Queued · Mic paused";
     if (active()) return "Pause to finish";
-    return working() ? "Ready for next take" : "Hum, speak or beatbox";
+    if (working()) return "Ready for next take";
+    return onDevice(listener())
+      ? "Hum, sing or beatbox"
+      : "Hum, speak or beatbox";
   };
   return (
     <div class="listening">
@@ -116,7 +120,7 @@ function Listening(props: { studio: Studio }) {
           <i />
         ))}
       </div>
-      <span title={provider()?.model + " · Audio"}>{hint()}</span>
+      <span title={modelName(listener().model) + " · Audio"}>{hint()}</span>
       <Show
         when={active()}
         fallback={
@@ -141,15 +145,16 @@ function Listening(props: { studio: Studio }) {
 }
 
 function Suggestions(props: { studio: Studio }) {
-  const { locked, recover, retryChoice, score, send } = props.studio;
+  const { locked, provider, recover, retryChoice, score, tryIdea } =
+    props.studio;
   return (
     <Show
       when={retryChoice()}
       fallback={
-        <For each={suggest(score())}>
-          {(text) => (
-            <button disabled={locked()} onclick={() => send(text, true)}>
-              {text}
+        <For each={suggest(score(), !!provider())}>
+          {(idea) => (
+            <button disabled={locked()} onclick={() => tryIdea(idea)}>
+              {idea.text}
             </button>
           )}
         </For>

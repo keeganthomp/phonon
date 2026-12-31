@@ -27,7 +27,8 @@ const audioTabs: Vendor[] = ["gemini", "openai"];
 const label = (id: Tab) => (id === "custom" ? "Custom" : services[id].label);
 const tabOf = (p: Provider): Tab => ("vendor" in p ? p.vendor : "custom");
 export function ModelPicker(props: { studio: Studio }) {
-  const { audioIntent, close, models, popup, refs, selectModel } = props.studio;
+  const { audioIntent, close, message, models, popup, refs, selectModel } =
+    props.studio;
   const audioOnly = !!audioIntent() && audioIntent() !== "Check model";
   const initial = models.active();
   const tabs: Tab[] = !cloudBuild
@@ -54,11 +55,14 @@ export function ModelPicker(props: { studio: Studio }) {
   const [notice, report] = createSignal("");
   const [pending, checking] = createSignal(false);
   const [customForm, showForm] = createSignal(!models.custom().length);
+  const sending = !!props.studio.pendingPrompt();
   // The title stays put while the picker leaves.
-  const heading = audioOnly
-    ? "Audio model"
-    : props.studio.pendingPrompt()
+  const heading = sending
+    ? linked
       ? "Select to send prompt"
+      : "Connect to send prompt"
+    : audioOnly
+      ? "Audio model"
       : "Model";
   let tray!: HTMLDivElement;
   let controller: AbortController | undefined;
@@ -89,8 +93,16 @@ export function ModelPicker(props: { studio: Studio }) {
         AbortSignal.any([current.signal, AbortSignal.timeout(12000)]),
         report,
       );
+      if (current.signal.aborted) return;
       field.value = "";
-      if (!current.signal.aborted) models.save(link);
+      models.save(link);
+      // The list puts the best match first. Another is one tap away later.
+      const model = link.models.find(
+        (id) => !audioOnly || audioCapable(vendor, id),
+      );
+      if (!model) return;
+      if (!audioIntent() && !sending) message(modelName(model) + " connected");
+      selectModel({ ...link, model });
     } catch (e) {
       if (!current.signal.aborted) inputError(e);
     } finally {
@@ -178,7 +190,7 @@ export function ModelPicker(props: { studio: Studio }) {
                       <button
                         aria-label={"Forget " + c.model}
                         onClick={() => {
-                          models.remove(c);
+                          models.forget(c);
                           if (!models.custom().length) showForm(true);
                         }}
                       >
@@ -259,6 +271,7 @@ export function ModelPicker(props: { studio: Studio }) {
                       name="key"
                       type="password"
                       required
+                      autofocus
                       autocomplete="off"
                       spellcheck={false}
                       disabled={pending()}
@@ -266,13 +279,17 @@ export function ModelPicker(props: { studio: Studio }) {
                       placeholder="Paste API key"
                     />
                     <p>
-                      This server forwards your key and requests to {label(t)}.
-                      Reload to disconnect. API charges may apply.
+                      Ask for changes in words and have {label(t)} shape your
+                      takes. This server forwards your key and requests.{" "}
+                      {label(t)} may charge you. You stay connected in this
+                      browser for eight hours.
                     </p>
                     <button class="action" disabled={pending()}>
                       {pending()
-                        ? notice() || "Finding models…"
-                        : "Find models"}
+                        ? notice() || "Connecting…"
+                        : sending
+                          ? "Connect and send"
+                          : "Connect"}
                     </button>
                   </form>
                 }
@@ -358,7 +375,7 @@ export function ModelPicker(props: { studio: Studio }) {
                         <small>{count(results().length, "model")}</small>
                         <button
                           onClick={() => {
-                            models.remove(c);
+                            models.disconnect(t);
                             setFilter("");
                           }}
                         >
