@@ -15,6 +15,7 @@ import {
 } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
+import { glide } from "./motion.ts";
 import "./style.css";
 function App() {
   const studio = createStudio();
@@ -53,6 +54,12 @@ function App() {
   const listening = () => !!rec() || opening();
   const length = createMemo(() => steps(p()));
   const empty = createMemo(() => !hasMusic(p()));
+  const welcoming = createMemo(
+    () => empty() && !listening() && !working() && !capture.review(),
+  );
+  // The two choices that change the page's layout.
+  const layout = createMemo(() => (empty() ? "empty" : "") + welcoming());
+  glide(layout, () => [refs.art, ...Array.from(refs.desk.children)]);
   const columns = createMemo(() => (p().bars === 1 ? 4 : p().bars));
   const seconds = createMemo(() => Math.floor((pos() * 15) / p().bpm));
   const roll = names.map((_, lane) => {
@@ -95,6 +102,7 @@ function App() {
         recording: !!rec(),
         running: playing(),
         empty: empty(),
+        welcoming: welcoming(),
         voicing: active() || working(),
       }}
     >
@@ -189,13 +197,16 @@ function App() {
           </Show>
         </div>
       </section>
-      <section class="desk">
-        <Show when={empty() && !listening() && !working() && !capture.review()}>
-          <div class="welcome">
-            <h1>Hum, sing or beatbox</h1>
-            <p>Tap Talk and pause to hear your loop.</p>
-          </div>
-        </Show>
+      <section
+        class="desk"
+        ref={(el) => {
+          refs.desk = el;
+        }}
+      >
+        <div class="welcome">
+          <h1>Hum, sing or beatbox</h1>
+          <p>Tap Talk and pause to hear your loop.</p>
+        </div>
         <div class="transport">
           <div class="tempo">
             <strong>{p().bpm}</strong> BPM <em /> 4/4

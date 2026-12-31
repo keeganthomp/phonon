@@ -26,6 +26,7 @@ import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
 import { createTrail } from "./trail.ts";
+import { reducedMotion } from "./motion.ts";
 
 type Snapshot = { score: Score; project?: { name: string; draft: string } };
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
@@ -70,6 +71,7 @@ export function createStudio() {
     [loop, setLoop] = sig(true);
   const refs = {} as {
     art: HTMLDivElement;
+    desk: HTMLElement;
     bars?: HTMLDivElement;
     picker: HTMLButtonElement;
     input: HTMLInputElement;
@@ -160,7 +162,6 @@ export function createStudio() {
       before.levels[i] !== after.levels[i]
     );
   }
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   // Remember only an unambiguous part. Undo restores its previous context.
   const recent = new WeakMap<Score, number>();
   const focus = (score: Score) => recent.get(score);
@@ -216,7 +217,7 @@ export function createStudio() {
       score.tracks.forEach((_, i) => {
         if (laneChanged(before, score, i) || before.bpm !== score.bpm) {
           changed[i] = at;
-          if (reducedMotion?.matches) return;
+          if (reducedMotion() || !score.tracks[i].length) return;
           for (const animation of lanes[i].getAnimations())
             if (animation.id === "edit") animation.cancel();
           lanes[i].animate(
@@ -226,6 +227,12 @@ export function createStudio() {
             ],
             { id: "edit", duration: 650, easing: "ease-out" },
           );
+          // Draw a new part in from the left.
+          if (!before.tracks[i].length)
+            lanes[i].animate(
+              { clipPath: ["inset(0 100% 0 0)", "inset(0)"] },
+              { id: "edit", duration: 650, easing: "ease-out" },
+            );
         }
       });
     });
@@ -579,7 +586,7 @@ export function createStudio() {
           now,
           capture.live,
           lane === "Auto" ? "#f3f1ea" : colors[destinations[lane]],
-          !!reducedMotion?.matches,
+          reducedMotion(),
         );
         if (capture.automatic() && refs.bars && now - lastLevel > 37) {
           lastLevel = now;

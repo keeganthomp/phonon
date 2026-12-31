@@ -14,6 +14,8 @@
   --red: #ff532b;
   --mono: Plex, monospace;
   --ease: cubic-bezier(0.2, 0.72, 0.2, 1);
+  --fade: 0.2s;
+  --move: 0.24s;
   color-scheme: dark;
   background: #0b0b0a;
   color: var(--paper);
@@ -63,9 +65,12 @@ button {
     opacity 0.2s;
   border-radius: 3px;
 }
-button:hover {
-  color: var(--paper);
-  background: #ffffff0b;
+/* Touch keeps a tapped button hovered, so only real pointers highlight. */
+@media (hover: hover) {
+  button:hover {
+    color: var(--paper);
+    background: #ffffff0b;
+  }
 }
 button:active:not(:disabled) {
   transform: scale(0.955);
@@ -179,6 +184,8 @@ canvas {
   text-transform: uppercase;
 }
 .help {
+  top: 10px;
+  height: 44px;
   right: -6px;
   padding: 6px;
 }
@@ -227,14 +234,36 @@ canvas {
   animation: breathe 0.6s infinite alternate;
 }
 .desk {
+  position: relative;
   width: min(100%, 1060px);
   margin: 0 auto;
   padding-bottom: max(15px, env(safe-area-inset-bottom), 2.4vh);
 }
+nav {
+  transition:
+    opacity var(--fade),
+    visibility var(--fade);
+}
+.transport,
+.roll,
+.welcome {
+  transition:
+    opacity var(--move),
+    visibility var(--move);
+}
+/* Fade in place, out of the layout, while everything else glides. */
+.empty .transport,
+.empty .roll,
+main:not(.welcoming) .welcome {
+  position: absolute;
+  inset-inline: 0;
+}
 .pristine,
 .empty .transport,
-.empty .roll {
-  display: none;
+.empty .roll,
+main:not(.welcoming) .welcome {
+  opacity: 0;
+  visibility: hidden;
 }
 .empty .desk {
   padding-bottom: max(24px, env(safe-area-inset-bottom), 7dvh);
@@ -521,6 +550,11 @@ button[aria-pressed="true"] {
   justify-content: center;
   padding-top: 10px;
 }
+.examples button,
+.routing > :first-child,
+.prompt {
+  animation: appear 0.24s;
+}
 .examples button {
   font-size: 12px;
   color: #999994;
@@ -535,10 +569,46 @@ button[aria-pressed="true"] {
   color: inherit;
   background: transparent;
   overflow: visible;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
 }
-.overlay::backdrop {
+/* Panels leave the way they came, and stop taking taps as soon as they do. */
+dialog,
+dialog::backdrop {
+  transition:
+    opacity var(--fade),
+    transform var(--move) var(--ease),
+    overlay var(--move) allow-discrete,
+    display var(--move) allow-discrete;
+}
+dialog {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+}
+dialog[open] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+dialog::backdrop {
   background: #0009;
-  animation: appear 0.16s;
+  opacity: 0;
+}
+dialog[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 aside {
   width: min(398px, 92vw);
@@ -549,7 +619,6 @@ aside {
   max-height: 88dvh;
   overflow: auto;
   box-shadow: 0 28px 90px #0006;
-  animation: enter 0.24s var(--ease);
 }
 h2 {
   justify-content: space-between;
@@ -620,6 +689,7 @@ aside input {
   .project {
     font-size: 12px;
     gap: 3px;
+    height: 44px;
   }
   .project span {
     max-width: 28vw;
@@ -645,6 +715,9 @@ aside input {
   .help {
     top: 11px;
     font-size: 10px;
+  }
+  .help {
+    top: 4px;
   }
   .transport,
   .transport strong {
@@ -689,10 +762,10 @@ aside input {
   }
   .mic-group,
   .prompt {
-    height: 49px;
+    height: 50px;
   }
   .mic-group {
-    width: 106px;
+    width: 118px;
   }
   .mic {
     padding: 4px;
@@ -704,7 +777,7 @@ aside input {
     height: 8px;
   }
   .prompt {
-    padding: 5px;
+    padding: 2px;
     gap: 2px;
   }
   .prompt input {
@@ -713,16 +786,17 @@ aside input {
   }
 
   .send {
-    width: 32px;
-    height: 35px;
+    width: 44px;
+    height: 44px;
     padding: 6px;
   }
   .examples {
     gap: 4px;
-    padding-top: 6px;
+    padding-top: 2px;
   }
   .examples button {
-    padding: 10px 4px;
+    min-height: 44px;
+    padding: 0 4px;
     font-size: 11px;
   }
 }
@@ -732,7 +806,7 @@ aside input {
     padding-inline: 3px;
   }
   .mic-group {
-    width: 89px;
+    width: 96px;
   }
   .mic {
     gap: 1px;
@@ -767,9 +841,11 @@ aside input {
   .art {
     inset-block: 16% 4%;
   }
-  .help,
   .status {
     top: 3px;
+  }
+  .help {
+    top: -4px;
   }
   .welcome {
     margin-bottom: 10px;
@@ -777,7 +853,9 @@ aside input {
 }
 @media (prefers-reduced-motion: reduce) {
   *,
-  *::before {
+  *::before,
+  *::after,
+  *::backdrop {
     animation: none !important;
     transition: none !important;
   }
@@ -852,7 +930,10 @@ aside .begin:hover {
 }
 @media (max-width: 720px) {
   .options {
-    padding: 0 10px;
+    width: 44px;
+  }
+  .tool-footer button {
+    min-height: 44px;
   }
   .mic svg {
     width: 15px;
@@ -909,11 +990,9 @@ aside .begin:hover {
   border: 1px solid #353532;
   border-radius: 8px;
   box-shadow: 0 18px 64px #0008;
-  animation: enter 0.19s var(--ease);
 }
 .picker::backdrop {
   background: #0004;
-  animation: appear 0.18s;
 }
 .tray {
   padding: 16px 19px 10px;
@@ -1074,7 +1153,14 @@ aside .begin:hover {
     max-height: 90dvh;
     border-radius: 14px 14px 0 0;
     border-bottom: 0;
-    animation: lift 0.24s var(--ease);
+    transform: translateY(100%);
+    opacity: 1;
+  }
+  @starting-style {
+    .picker[open] {
+      transform: translateY(100%);
+      opacity: 1;
+    }
   }
   .picker::backdrop {
     background: #0007;
@@ -1093,12 +1179,6 @@ aside .begin:hover {
   .model-list {
     height: calc(var(--rows) * 46px);
     max-height: 35dvh;
-  }
-}
-@keyframes lift {
-  from {
-    opacity: 0.7;
-    transform: translateY(36px);
   }
 }
 aside .route {
@@ -1148,7 +1228,13 @@ aside form .begin {
     font-size: 16px;
   }
   .routing {
-    height: 38px;
+    height: 44px;
+    margin-bottom: 0;
+  }
+  h2 button {
+    width: 44px;
+    height: 44px;
+    margin-right: -8px;
   }
   .examples .target {
     flex: 1;
