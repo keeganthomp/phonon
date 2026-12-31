@@ -2,6 +2,6 @@
 <plist version="1.0">
   <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Record humming and beatboxing to create notes on this device.</string>
+    <string>Turn humming and beatboxing into music. If you connect a model, it receives each recording.</string>
   </dict>
 </plist>
