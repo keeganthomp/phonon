@@ -16,8 +16,18 @@ import {
 } from "../src/keyboard/piano.ts";
 import { createRecorder } from "../src/keyboard/recorder.ts";
 import { liveMix } from "../src/audio/schedule.ts";
-import { drumLane, emptyScore, hasMusic, validate } from "../src/score/score.ts";
-import { soundOf, sounds, withClick, withSound } from "../src/keyboard/sounds.ts";
+import {
+  drumLane,
+  emptyScore,
+  hasMusic,
+  validate,
+} from "../src/score/score.ts";
+import {
+  soundOf,
+  sounds,
+  withClick,
+  withSound,
+} from "../src/keyboard/sounds.ts";
 
 const score = { ...emptyScore(), bars: 2, bpm: 150 };
 const play = (at, length, options = {}) =>

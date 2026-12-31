@@ -5,7 +5,7 @@ import { maxMidiBytes, readMidi } from "../score/midi.ts";
 import { readScore, type Score } from "../score/score.ts";
 import { count } from "../ui/text.ts";
 
-export type ImportMode = Target | "project" | "midi";
+type ImportMode = Target | "project" | "midi";
 type Session = {
   input: () => HTMLInputElement;
   audioModel: () => Provider | undefined;

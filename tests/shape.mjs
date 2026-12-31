@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { renderLoop } from "../src/audio/render.ts";
 import { emptyScore, dry } from "../src/score/score.ts";
-import { takeInstructions, sectionCue as cueFor } from "../src/model/instructions.ts";
+import {
+  takeInstructions,
+  sectionCue as cueFor,
+} from "../src/model/instructions.ts";
 import { isolate, partLanes } from "../src/score/part.ts";
 import { interpretReply } from "../src/model/performance.ts";
 import { validTake } from "../src/model/take.ts";

@@ -3,7 +3,12 @@ import { isMap, within } from "../src/score/command.ts";
 import { harmonyCue } from "../src/listen/harmony.ts";
 import { sectionCue } from "../src/model/instructions.ts";
 import { destinations } from "../src/model/take.ts";
-import { drumLane, hasMusic, pitchedLanes, toSteps } from "../src/score/score.ts";
+import {
+  drumLane,
+  hasMusic,
+  pitchedLanes,
+  toSteps,
+} from "../src/score/score.ts";
 import type { Guide as Timeline } from "../src/listen/timing.ts";
 
 // The measured timeline, and what a model may do with it.

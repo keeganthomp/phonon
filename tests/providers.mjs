@@ -166,7 +166,8 @@ test("errors, truncation and malformed results cannot leak upstream response dat
 });
 
 test("changing models does not discard other connections or send a new request", async (t) => {
-  const { createModels, customEndpoint } = await import("../src/model/models.ts");
+  const { createModels, customEndpoint } =
+    await import("../src/model/models.ts");
   t.mock.method(globalThis, "fetch", () =>
     assert.fail("unexpected network access"),
   );

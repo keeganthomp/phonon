@@ -8,7 +8,13 @@ import { measure } from "../src/listen/listen.ts";
 import { takeInstructions } from "../src/model/instructions.ts";
 import { interpretReply } from "../src/model/performance.ts";
 import { validTake, type Phrase } from "../src/model/take.ts";
-import { byTime, drumLane, emptyScore, toMs, trackName } from "../src/score/score.ts";
+import {
+  byTime,
+  drumLane,
+  emptyScore,
+  toMs,
+  trackName,
+} from "../src/score/score.ts";
 import { audioClip, pcmWave } from "../src/listen/wave.ts";
 
 const rate = 44100;

@@ -41,7 +41,7 @@ import { createImporter } from "./importer.ts";
 import { createPlayer } from "./player.ts";
 import { createAutosave, readSaved } from "./project.ts";
 
-export type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
+type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
 export type DialogName =
   | AudioIntent
   | "Compare models"
@@ -50,7 +50,7 @@ export type DialogName =
   | "Project"
   | "Quick start"
   | "Tools";
-export type Refs = StageRefs &
+type Refs = StageRefs &
   DisplayRefs & {
     desk: HTMLElement;
     picker: HTMLButtonElement;
