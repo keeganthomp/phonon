@@ -30,26 +30,27 @@ The [guide](docs/guide.md) covers everything else.
 
 ### If something goes wrong
 
-| Message | Fix |
-| --- | --- |
-| ``can't find crate for `std` `` | Run `rustup target add wasm32-unknown-unknown`. If Rust came from Homebrew or a system package, install it with [rustup](https://rustup.rs) instead. |
-| `Port 5173 is already in use` | Stop the other process. Phonon only runs on 5173. |
-| `Mic unavailable` | Allow the microphone for `localhost` in the browser's site settings. |
-| `Open the private studio to use cloud models` | Use `localhost:5173` on the computer running Phonon. The dev server refuses model requests from any other address or device. |
+| Message                                       | Fix                                                                                                                                                  |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ``can't find crate for `std` ``               | Run `rustup target add wasm32-unknown-unknown`. If Rust came from Homebrew or a system package, install it with [rustup](https://rustup.rs) instead. |
+| `Port 5173 is already in use`                 | Stop the other process. Phonon only runs on 5173.                                                                                                    |
+| `Mic unavailable`                             | Allow the microphone for `localhost` in the browser's site settings.                                                                                 |
+| `Open the private studio to use cloud models` | Use `localhost:5173` on the computer running Phonon. The dev server refuses model requests from any other address or device.                         |
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Builds the engine and starts the app. Changes in `src/` reload. After a change in `engine/`, run `npm run engine` and reload. |
-| `npm run check` | Everything CI checks except the dependency audit: formatting, tests, types and the hosted build |
-| `npm test` | Builds the engine, then runs the Node and Rust tests. Provider calls are simulated, so no key is needed. |
-| `npm run types` | Type checks the app, the server and the scripts |
-| `npm run build` | Builds the app without a server as one file, `dist/index.html` |
-| `npm run site` | Builds the app and its server as one worker, `build/worker/index.js` |
-| `npm run accuracy` | Scores note detection on [generated takes](docs/benchmark.md#synthetic-check) |
-| `npm run benchmark -- <folder>` | Scores note detection on [real singing](docs/benchmark.md) |
-| `npm run desktop` | Opens an experimental macOS app. It also needs Xcode's command line tools. |
+| Command                         | What it does                                                                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                   | Builds the engine and starts the app. Changes in `src/` reload. After a change in `engine/`, run `npm run engine` and reload. |
+| `npm run check`                 | Everything CI checks except the dependency audit: formatting, tests, types and the hosted build                               |
+| `npm test`                      | Builds the engine, then runs the Node and Rust tests. Provider calls are simulated, so no key is needed.                      |
+| `npm run types`                 | Type checks the app, the server and the scripts                                                                               |
+| `npm run build`                 | Builds the app without a server as one file, `dist/index.html`                                                                |
+| `npm run site`                  | Builds the app and its server as one worker, `build/worker/index.js`                                                          |
+| `npm run accuracy`              | Scores note detection on [generated takes](docs/benchmark.md#synthetic-check)                                                 |
+| `npm run benchmark -- <folder>` | Scores note detection on [real singing](docs/benchmark.md)                                                                    |
+| `npm run beatbox -- <folder>`   | Scores drum names on [real beatboxing](docs/benchmark.md#beatboxing-without-a-model)                                          |
+| `npm run desktop`               | Opens an experimental macOS app. It also needs Xcode's command line tools.                                                    |
 
 To format your changes, run `npx prettier --write src server tests scripts` and `cargo fmt --manifest-path engine/Cargo.toml`.
 

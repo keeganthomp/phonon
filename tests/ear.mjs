@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { measure } from "../src/listen/listen.ts";
+import { drumSounds } from "../src/listen/drums.ts";
+import { spectrum } from "../src/listen/spectrum.ts";
 import { audioClip } from "../src/listen/wave.ts";
 import { hear } from "../src/model/ear.ts";
 import { reference, swungHum } from "../src/model/model-check.ts";
@@ -127,4 +129,46 @@ test("a mouth beat lands on Drums with its kicks in place", async () => {
     sounds.map((id) => id === 1),
   );
   assert.deepEqual(starts(heard), [0, 2, 4, 6, 8, 10, 12, 14]);
+});
+
+test("the tail of a mouth drum doesn't become a drum of its own", async () => {
+  const samples = beatbox([1, 3, 2, 3, 1, 3, 2, 3]);
+  const { hits, tones } = measure(samples, rate, 40);
+  assert.equal(hits.length, 8);
+  // A vowel fading behind the first two sounds.
+  const extra = [0, 2].map((i) => [hits[i][0] + 65, 0.05, 0.1]);
+  const take = phrase({
+    hits: [...hits, ...extra].sort((a, b) => a[0] - b[0]),
+    tones,
+    target: "Beatbox",
+    durationMs: 3000,
+  });
+  for (const shape of [true, false]) {
+    const raw = await perform(
+      emptyScore(),
+      { ...take, shape },
+      device,
+      audioClip(samples, rate),
+    );
+    const heard = interpretReply(emptyScore(), { ...take, shape }, raw);
+    assert.equal(starts(heard).length, 8);
+  }
+});
+
+test("a lone attack always gets a drum", () => {
+  const silence = new Float32Array(rate);
+  assert.notEqual(drumSounds(silence, [[500, 0.1, 1]])[0], 0);
+  assert.deepEqual(drumSounds(silence, []), []);
+});
+
+test("a tone lands in the band around its pitch", () => {
+  const bandsAt = spectrum(512, 16, rate);
+  const loudest = [100, 1000, 6000].map((hz) => {
+    const tone = Float32Array.from({ length: 512 }, (_, i) =>
+      Math.sin((2 * Math.PI * hz * i) / rate),
+    );
+    const bands = bandsAt(tone, 0);
+    return bands.indexOf(Math.max(...bands));
+  });
+  assert.deepEqual(loudest, [0, 5, 14]);
 });
