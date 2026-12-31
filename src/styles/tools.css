@@ -1,0 +1,70 @@
+aside .targets {
+  padding-top: 0;
+  justify-content: space-between;
+  gap: 1px;
+  margin-bottom: 12px;
+}
+aside .targets button {
+  padding: 10px 1px;
+  width: auto;
+  justify-content: center;
+}
+aside .targets.parts {
+  margin: 8px 0;
+  justify-content: start;
+}
+aside .parts .target {
+  flex: 1;
+  font-size: 14px;
+}
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 0 16px;
+  align-content: start;
+  min-height: 284px;
+}
+.tool-footer {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.tool-grid button {
+  background: #212120;
+  color: var(--paper);
+  text-align: left;
+  justify-content: space-between;
+  white-space: normal;
+  padding: 10px;
+  min-height: 44px;
+  animation: appear 0.16s;
+}
+@media (hover: hover) {
+  .tool-grid button:hover {
+    background: #30302e;
+  }
+}
+.tool-grid small {
+  font: 12px var(--mono);
+  color: var(--track);
+}
+@media (max-width: 720px) {
+  .tool-footer button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 380px) {
+  .tool-grid button {
+    font-size: 12px;
+    padding: 8px 6px;
+    gap: 4px;
+  }
+  .tool-grid small {
+    font-size: 10px;
+  }
+  aside .parts .target {
+    font-size: 12px;
+  }
+}

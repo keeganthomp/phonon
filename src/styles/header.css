@@ -1,0 +1,90 @@
+header {
+  height: 76px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  position: relative;
+}
+header b {
+  font-weight: 570;
+  letter-spacing: -1.45px;
+  font-size: 23px;
+}
+.project {
+  font-size: 14px;
+  color: inherit;
+  letter-spacing: -0.03em;
+  font-weight: 470;
+}
+.project span,
+.model span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30vw;
+}
+.project svg,
+.model svg {
+  width: 14px;
+  color: var(--dim);
+  transition: transform 0.2s var(--ease);
+}
+.project:hover svg,
+.model:hover svg {
+  transform: translateY(2px);
+}
+.export {
+  color: inherit;
+  font-size: 13px;
+  margin-left: 16px;
+  border: 1px solid #393937;
+  padding: 8px 14px;
+}
+.export svg {
+  width: 15px;
+}
+nav {
+  transition:
+    opacity var(--fade),
+    visibility var(--fade);
+}
+@media (max-width: 720px) {
+  header {
+    height: 60px;
+  }
+  header b {
+    font-size: 19px;
+    letter-spacing: -1px;
+  }
+  .project {
+    font-size: 12px;
+    gap: 3px;
+    height: 44px;
+  }
+  .project span {
+    max-width: 28vw;
+  }
+  .export {
+    margin: 0;
+    padding: 6px;
+    border: 0;
+  }
+  .export span {
+    display: none;
+  }
+  nav button {
+    width: 44px;
+    height: 44px;
+    padding: 6px;
+  }
+  nav {
+    margin-right: -12px;
+  }
+  nav svg {
+    width: 15px;
+  }
+}
+@media (max-height: 630px) {
+  header {
+    height: 48px;
+  }
+}

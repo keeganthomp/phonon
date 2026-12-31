@@ -1,0 +1,127 @@
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: Plex;
+  src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2");
+}
+:root {
+  --paper: #f3f1ea;
+  --dim: #a5a49f;
+  --line: #292927;
+  --red: #ff532b;
+  --mono: Plex, monospace;
+  --ease: cubic-bezier(0.2, 0.72, 0.2, 1);
+  --fade: 0.2s;
+  --move: 0.24s;
+  color-scheme: dark;
+  background: #0b0b0a;
+  color: var(--paper);
+  font:
+    14px Inter,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+* {
+  box-sizing: border-box;
+}
+button,
+input {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  outline: none;
+}
+button,
+nav,
+header,
+.status,
+.buttons,
+.transport,
+.tempo,
+.bottom,
+.prompt,
+.examples,
+.choice,
+h2 {
+  display: flex;
+  align-items: center;
+}
+button {
+  justify-content: center;
+  cursor: pointer;
+  gap: 9px;
+  white-space: nowrap;
+  padding: 9px;
+  color: var(--dim);
+  transition:
+    color 0.18s,
+    background 0.18s,
+    transform 0.18s var(--ease),
+    opacity 0.2s;
+  border-radius: 3px;
+}
+/* Touch keeps a tapped button hovered, so only real pointers highlight. */
+@media (hover: hover) {
+  button:hover {
+    color: var(--paper);
+    background: #ffffff0b;
+  }
+}
+button:active:not(:disabled) {
+  transform: scale(0.955);
+}
+button:focus-visible,
+aside input:focus {
+  outline: 1px solid var(--paper);
+  outline-offset: 2px;
+}
+button:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+main {
+  height: 100dvh;
+  min-height: 544px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 3.25%;
+  overflow: hidden;
+}
+button[aria-pressed="true"] {
+  color: var(--paper);
+}
+@media (max-width: 720px) {
+  main {
+    padding: 0 4%;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes breathe {
+  to {
+    opacity: 0.48;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
+}

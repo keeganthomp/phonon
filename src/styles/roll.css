@@ -1,0 +1,267 @@
+.transport,
+.roll,
+.welcome {
+  transition:
+    opacity var(--move),
+    visibility var(--move);
+}
+/* Fade in place, out of the layout, while everything else glides. */
+.empty .transport,
+.empty .roll,
+main:not(.welcoming) .welcome {
+  position: absolute;
+  inset-inline: 0;
+}
+.pristine,
+.empty .transport,
+.empty .roll,
+main:not(.welcoming) .welcome {
+  opacity: 0;
+  visibility: hidden;
+}
+.roll {
+  display: flex;
+  margin: clamp(12px, 2.5vh, 28px) 0 clamp(10px, 2vh, 22px);
+  --h: clamp(26px, 3.6vh, 40px);
+}
+/* The name opens the notes, and its underline is the fader. */
+.labels {
+  width: 132px;
+  padding: 23px 14px 0 0;
+  font-size: 12px;
+}
+.labels .label {
+  display: flex;
+  height: var(--h);
+  color: var(--track);
+}
+.labels button {
+  color: inherit;
+  padding: 0;
+}
+.labels .mute {
+  width: 34px;
+  flex: none;
+}
+.mute svg {
+  width: 15px;
+  opacity: 0.62;
+  transition: opacity 0.18s;
+}
+.mute:hover svg,
+.mute[aria-pressed="true"] svg {
+  opacity: 1;
+}
+.labels .name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 6px;
+  position: relative;
+  padding-left: 6px;
+  touch-action: none;
+  transition:
+    color 0.18s,
+    background 0.18s;
+}
+.labels .name:active {
+  transform: none;
+}
+.labels .open .name {
+  background: color-mix(in srgb, var(--track) 9%, transparent);
+}
+@media (hover: hover) {
+  .labels button:hover:enabled {
+    background: color-mix(in srgb, var(--track) 9%, transparent);
+  }
+}
+.labels .scrubbing {
+  cursor: ew-resize;
+  font-family: var(--mono);
+}
+.labels button:disabled {
+  opacity: 1;
+}
+.labels .vacant {
+  color: var(--dim);
+  opacity: 0.65;
+}
+.labels .muted .name {
+  opacity: 0.5;
+}
+.labels small,
+.ruler {
+  font: 10px var(--mono);
+  color: #8b8a85;
+}
+.labels small {
+  margin-left: auto;
+  padding-right: 6px;
+  color: inherit;
+  opacity: 0.6;
+}
+.fader,
+.fader i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--track);
+  transform-origin: left;
+}
+.fader {
+  left: 6px;
+  bottom: 3px;
+  background: color-mix(in srgb, var(--track) 30%, transparent);
+  transition: transform 0.2s var(--ease);
+}
+.scrubbing .fader {
+  transition: none;
+}
+.vacant .fader {
+  opacity: 0;
+}
+.fader i {
+  transform: scaleX(0);
+}
+.music {
+  flex: 1;
+  position: relative;
+  user-select: none;
+  touch-action: manipulation;
+  background: repeating-linear-gradient(
+    90deg,
+    #ffffff0d 0 1px,
+    transparent 1px var(--column)
+  );
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+/* Reach past the numbers, so scrubbing doesn't need a precise finger. */
+.ruler {
+  position: relative;
+  height: 23px;
+  display: flex;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.ruler::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 0;
+}
+.ruler span {
+  width: var(--column);
+  padding-left: 6px;
+  background: repeating-linear-gradient(
+      90deg,
+      #454542 0 1px,
+      transparent 1px 25%
+    )
+    left bottom/100% 4px no-repeat;
+}
+.lane {
+  position: relative;
+  height: var(--h);
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.lane::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--track);
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+@media (hover: hover) {
+  .lane:hover::before {
+    opacity: 0.05;
+  }
+}
+.lane i {
+  transition: opacity 0.28s;
+  position: absolute;
+  background: var(--track);
+  opacity: 0.91;
+  height: 3px;
+  min-width: 1px;
+}
+.lane.muted i {
+  opacity: 0.13 !important;
+}
+/* What the note editor is showing. */
+.window {
+  position: absolute;
+  inset: 23px 0 auto;
+  height: var(--h);
+  overflow: hidden;
+  pointer-events: none;
+  transition: transform 0.26s var(--ease);
+  animation: appear 0.24s;
+}
+.window i {
+  display: block;
+  height: 100%;
+  background: var(--track);
+  opacity: 0.16;
+  transform-origin: left;
+}
+.lane:nth-child(3) i {
+  height: 4px;
+  opacity: 0.76;
+}
+.lane:nth-child(5) i {
+  height: 5px;
+}
+.head {
+  position: absolute;
+  top: 12px;
+  bottom: -1px;
+  background: var(--red);
+  width: 1px;
+  pointer-events: none;
+  will-change: transform;
+}
+.head:before {
+  position: absolute;
+  content: "";
+  left: -4px;
+  background: var(--red);
+  width: 9px;
+  height: 8px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.labels button.muted {
+  opacity: 0.48;
+}
+@media (max-width: 720px) {
+  .roll {
+    --h: clamp(30px, 4.9dvh, 42px);
+    margin: 12px 0 8px;
+  }
+  .labels {
+    width: 84px;
+    padding-right: 6px;
+    font-size: 11px;
+  }
+  .labels small {
+    display: none;
+  }
+  .labels .mute {
+    margin-left: -8px;
+  }
+  .labels .name {
+    padding-left: 3px;
+  }
+  .fader {
+    left: 3px;
+  }
+  .ruler span {
+    padding-left: 3px;
+  }
+}
+@media (max-height: 630px) {
+  .roll {
+    margin: 4px 0;
+  }
+}
