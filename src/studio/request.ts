@@ -1,4 +1,4 @@
-import { perform, type Provider, type RetryNotice } from "../model/models.ts";
+import { perform, type Listener, type RetryNotice } from "../model/models.ts";
 import { interpretReply } from "../model/performance.ts";
 import { isolate, phraseOrder, type Part } from "../score/part.ts";
 import type { Score } from "../score/score.ts";
@@ -12,7 +12,7 @@ export async function submit(
     provider,
     audio,
     result,
-  }: Prepared & { base: Score; provider: Provider; result?: Part },
+  }: Prepared & { base: Score; provider: Listener; result?: Part },
   signal: AbortSignal,
   onRetry: RetryNotice,
   correction?: string,
@@ -35,7 +35,7 @@ export async function submit(
 export async function audition(
   { take, audio, playhead }: Prepared & { playhead?: number },
   base: Score,
-  provider: Provider,
+  provider: Listener,
   signal: AbortSignal,
   onRetry: RetryNotice,
   focus?: number,

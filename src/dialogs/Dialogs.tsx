@@ -12,7 +12,7 @@ import { Review } from "./Review.tsx";
 import { Tools } from "./Tools.tsx";
 
 export function Dialogs(props: { studio: Studio }) {
-  const { audioIntent, audioModel, capture, close, popup, provider } =
+  const { audioIntent, capture, close, listener, popup, provider } =
     props.studio;
   const picking = () => popup() === "Model";
   return (
@@ -49,15 +49,13 @@ export function Dialogs(props: { studio: Studio }) {
                 <Export studio={props.studio} />
               </Match>
               <Match
-                when={
-                  (name() === "Talk" || name() === "Capture") && audioModel()
-                }
+                when={(name() === "Talk" || name() === "Capture") && listener()}
                 keyed
               >
-                {(model) => (
+                {(listener) => (
                   <Capture
                     studio={props.studio}
-                    model={model}
+                    listener={listener}
                     talk={name() === "Talk"}
                   />
                 )}

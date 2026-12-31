@@ -3,13 +3,8 @@ import { isMap, within } from "../src/score/command.ts";
 import { harmonyCue } from "../src/listen/harmony.ts";
 import { sectionCue } from "../src/model/instructions.ts";
 import { destinations } from "../src/model/take.ts";
-import {
-  drumLane,
-  hasMusic,
-  pitchedLanes,
-  toSteps,
-} from "../src/score/score.ts";
-import type { Guide as Timeline } from "../src/listen/timing.ts";
+import { drumLane, hasMusic, pitchedLanes } from "../src/score/score.ts";
+import { connectNotes, type Guide as Timeline } from "../src/listen/timing.ts";
 
 // The measured timeline, and what a model may do with it.
 export type Guide = Timeline & {
@@ -96,16 +91,14 @@ export function expandGuide(
     tracks[backing.lane] = backing.notes;
   }
   const { grid, lengths, bpm } = guide;
-  // Only bridge short gaps between adjacent syllables. Preserve held notes,
-  // the end of the phrase and rests longer than a quarter second.
-  tracks[lead] = grid.map((at, i) => {
-    let length = lengths?.[i] ?? 1;
-    if (gate !== undefined && i + 1 < grid.length) {
-      const slot = grid[i + 1] - at;
-      if (slot - length <= toSteps(250, bpm))
-        length = Math.max(length, slot * gate);
-    }
-    return [at, labels[guide.bands?.[i] ?? i], length];
-  });
+  const held =
+    lengths && gate !== undefined
+      ? connectNotes(grid, lengths, bpm, gate)
+      : lengths;
+  tracks[lead] = grid.map((at, i) => [
+    at,
+    labels[guide.bands?.[i] ?? i],
+    held?.[i] ?? 1,
+  ]);
   return { ...rest, bpm: guide.bpm, bars: guide.bars, lead, tracks };
 }

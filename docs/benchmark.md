@@ -81,3 +81,16 @@ The model always gets the nearest key of each tone. When a take fits a moving tu
 | Drift-corrected |      60.49% |      57.36% |                                 81.2% |
 
 Note F1 favors the nearest key by design, because its reference rounds the annotated frequency the same way. The scale fit rose on 7 takes and fell on 2, which is too few to settle it. Neither measure knows which notes the singer intended.
+
+## Beatboxing without a model
+
+When no audio model is connected, `src/listen/drums.ts` names each mouth drum on the device. It was fitted to the improvised recordings in the [Amateur Vocal Percussion dataset](https://zenodo.org/records/5036529) (CC BY 4.0) from the 14 odd-numbered participants, plus their single-sound recordings at a lower weight. The 14 even-numbered participants were kept aside for scoring.
+
+| Held-out hits                | Kick, snare or hat named correctly |
+| ---------------------------- | ---------------------------------- |
+| Improvised beats             | 69%                                |
+| The same sound over and over | 60%                                |
+
+Sorting by brightness alone got 55% on the improvised beats. Kicks are the most reliable. Snares and hats are often confused, because people make them with similar sounds. A connected model hears the recording itself and can use the rhythm to decide.
+
+In Auto, the device takes 11% of six-second beatbox clips for a tune, and none of 79 clips from the 40 Vocadito singing recordings for a beat. Pin **Drums** to rule that out.

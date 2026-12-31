@@ -1,5 +1,5 @@
 import { modelName } from "../model/catalog.ts";
-import type { Provider } from "../model/models.ts";
+import { onDevice, type Listener } from "../model/models.ts";
 import type { Target } from "../model/take.ts";
 import { maxMidiBytes, readMidi } from "../score/midi.ts";
 import { readScore, type Score } from "../score/score.ts";
@@ -8,8 +8,7 @@ import { count } from "../ui/text.ts";
 type ImportMode = Target | "project" | "midi";
 type Session = {
   input: () => HTMLInputElement;
-  audioModel: () => Provider | undefined;
-  chooseModel: () => void;
+  listener: () => Listener;
   prepare: () => Promise<void>;
   open: (score: Score, name: string) => void;
   closeDialog: () => void;
@@ -42,7 +41,7 @@ function mono(buffer: AudioBuffer) {
 
 // Opens projects, MIDI files and recordings through one file input.
 export function createImporter(session: Session) {
-  const { input, audioModel, message, wait } = session;
+  const { input, listener, message, wait } = session;
   let mode: ImportMode = "project";
 
   async function openMidi(file: File) {
@@ -59,7 +58,7 @@ export function createImporter(session: Session) {
       String(name || "Untitled").slice(0, maxName),
     );
   }
-  async function openAudio(file: File, to: Target, chosen: Provider) {
+  async function openAudio(file: File, to: Target, chosen: Listener) {
     let interrupted = document.hidden;
     const interrupt = () => {
       interrupted = true;
@@ -69,7 +68,7 @@ export function createImporter(session: Session) {
       await session.prepare();
       const context = new OfflineAudioContext(1, 1, 44100);
       const buffer = await context.decodeAudioData(await file.arrayBuffer());
-      if (interrupted || document.hidden || audioModel() !== chosen)
+      if (interrupted || document.hidden || listener() !== chosen)
         throw Error("Import canceled. Open the audio again to send it.");
       const { sampleRate } = buffer;
       const samples = mono(buffer).slice(0, sampleRate * maxSeconds);
@@ -91,18 +90,16 @@ export function createImporter(session: Session) {
       const field = input();
       const file = field.files?.[0];
       if (!file) return;
-      const chosen = audioModel();
+      const chosen = listener();
       const kind = mode;
       let label = "Opening…";
       let work: () => Promise<void>;
       if (kind === "midi") work = () => openMidi(file);
       else if (kind === "project") work = () => openProject(file);
-      else if (chosen) {
-        label = modelName(chosen.model) + " · Interpreting…";
+      else {
+        if (!onDevice(chosen))
+          label = modelName(chosen.model) + " · Interpreting…";
         work = () => openAudio(file, kind, chosen);
-      } else {
-        field.value = "";
-        return session.chooseModel();
       }
       wait(label);
       session.closeDialog();

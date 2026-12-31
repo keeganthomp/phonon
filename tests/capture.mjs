@@ -5,6 +5,7 @@ import { createRoot, createSignal } from "solid-js/dist/solid.js";
 import { emptyScore } from "../src/score/score.ts";
 import { applyPatch } from "../src/score/patch.ts";
 import { flashLite } from "../src/model/catalog.ts";
+import { device } from "../src/model/models.ts";
 import { reuseLanes } from "../src/audio/schedule.ts";
 
 // Use the browser's reactive runtime with an injectable microphone.
@@ -97,6 +98,7 @@ function studio(t, initial = emptyScore()) {
       focus: () => undefined,
       async prepare() {},
       message() {},
+      error() {},
       async transport(action) {
         if (action === "undo") set(undo.pop());
       },
@@ -640,7 +642,7 @@ test("model check is accessible for a text-only connection without enabling mic 
   s.selectModel(chosen);
   s.requestAudio("Check model");
   assert.equal(s.popup(), "Check model");
-  assert.equal(s.audioModel(), undefined);
+  assert.equal(s.listener(), device);
 });
 
 test("using a comparison preserves backing, avoids repeat requests and keeps edits on the selected provider", async (t) => {
@@ -722,4 +724,50 @@ test("unmuting restores the fader", (t) => {
   assert.equal(score().levels[0], 0);
   gestures.mute(0);
   assert.equal(score().levels[0], 0.42);
+});
+
+test("the first Talk opens the mic and loops a hum with no model or request", async (t) => {
+  const s = browserStudio(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("used the network"));
+  t.after(() => worker.hear([]));
+  worker.hear([0, 500, 1000, 1500].map((ms, i) => [ms, 60 + i, 0.8, 400]));
+  s.talk();
+  assert.equal(s.popup(), "");
+  await tick();
+  assert.ok(s.capture.automatic());
+  sing();
+  s.capture.finish();
+  await tick();
+  assert.equal(s.score().tracks[0].length, 4);
+  const clip = s.capture.review();
+  assert.equal(clip.provider, device);
+  // Connecting later keeps the take, and says who listens before the next one.
+  s.selectModel({ model: flashLite, vendor: "gemini", models: [flashLite] });
+  assert.equal(s.capture.review().audio, clip.audio);
+  s.talk();
+  assert.equal(s.popup(), "Talk");
+});
+
+test("an expired connection keeps the take and asks to reconnect once", async (t) => {
+  const s = browserStudio(t);
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { error: "Connection expired.", reason: "expired" },
+      { status: 401 },
+    ),
+  );
+  const link = { vendor: "gemini", models: [flashLite], ticket: "old" };
+  const connect = () => {
+    s.models.save(link);
+    s.selectModel({ ...link, model: flashLite });
+  };
+  connect();
+  await s.capture.music(Float32Array.of(1), 16000, "Auto");
+  assert.equal(s.provider(), undefined);
+  assert.equal(s.models.cloud("gemini"), undefined);
+  assert.equal(s.capture.review().provider, device);
+  connect();
+  await s.send("Add drums");
+  assert.equal(s.popup(), "Model");
+  assert.equal(s.pendingPrompt(), "Add drums");
 });

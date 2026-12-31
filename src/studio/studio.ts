@@ -14,15 +14,19 @@ import { createGestures } from "../editor/gesture.ts";
 import { createStage, type StageRefs } from "../editor/stage.ts";
 import { createInstrument } from "../keyboard/instrument.ts";
 import { modelName } from "../model/catalog.ts";
+import { createModels } from "../model/connections.ts";
 import type { OnSound } from "../model/latency.ts";
 import {
   agent,
-  createModels,
+  ConnectionExpired,
+  device,
+  onDevice,
   receivesAudio,
   retryModel,
   type Provider,
 } from "../model/models.ts";
 import type { Take, Target } from "../model/take.ts";
+import { applyPatch } from "../score/patch.ts";
 import {
   activeLanes,
   emptyScore,
@@ -40,6 +44,7 @@ import { createHistory, type Snapshot } from "./history.ts";
 import { createImporter } from "./importer.ts";
 import { createPlayer } from "./player.ts";
 import { createAutosave, readSaved } from "./project.ts";
+import type { Idea } from "./suggestions.ts";
 
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
 export type DialogName =
@@ -108,7 +113,15 @@ export function createStudio() {
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => say(""), toastTime);
   }
-  const error = (e: unknown) => message(reason(e));
+  function error(e: unknown, fallback?: string) {
+    // An expired connection only fails again. Keep the take on this device.
+    if (e instanceof ConnectionExpired)
+      batch(() => {
+        capture.retarget(device);
+        models.disconnect(e.vendor);
+      });
+    message(reason(e, fallback));
+  }
 
   const [popup, setPopup] = createSignal<DialogName | "">("");
   const [toolLane, setToolLane] = createSignal<number>();
@@ -125,14 +138,15 @@ export function createStudio() {
 
   const models = createModels();
   const provider = models.active;
-  const audioModel = () => {
+  // Who hears a take: the chosen model if it can, otherwise this device.
+  const listener = () => {
     const chosen = provider();
-    return chosen && receivesAudio(chosen) ? chosen : undefined;
+    return chosen && receivesAudio(chosen) ? chosen : device;
   };
   function requestAudio(intent: AudioIntent, choose = false) {
     if (sessionLocked()) return;
     const check = intent === "Check model";
-    if (!choose && (check ? provider() : audioModel())) return open(intent);
+    if (!choose && (!check || provider())) return open(intent);
     if (!check && !import.meta.env.DEV && import.meta.env.VITE_CLOUD !== "1")
       return message("Use the hosted studio or dev server for audio models.");
     setAudioIntent(intent);
@@ -147,7 +161,9 @@ export function createStudio() {
         : undefined);
     if (intent && intent !== "Check model" && !receivesAudio(chosen)) return;
     batch(() => {
-      if (intent === "Review take") capture.retarget(chosen);
+      // A take heard on this device stays open to a second opinion.
+      if (intent === "Review take" || onDevice(listener()))
+        capture.retarget(chosen);
       models.choose(chosen);
       open(intent ?? "");
     });
@@ -304,6 +320,24 @@ export function createStudio() {
     message(shouldPlay ? "Playing" : command === "stop" ? "Stopped" : "Paused");
   }
 
+  // A suggestion this device can carry out itself needs no model.
+  async function tryIdea({ text, edit }: Idea) {
+    if (provider() || !edit) return send(text, true);
+    if (sessionLocked()) return;
+    const before = score();
+    const audio = prepare();
+    try {
+      const next = applyPatch(before, edit);
+      const audible = auditionEdit(before, next, playing(), position());
+      await audio;
+      if (before !== score()) return;
+      capture.edit(() => apply(next, audible ? "audition" : "edit"));
+      message(describeEdit(before, score()));
+    } catch (e) {
+      error(e);
+    }
+  }
+
   // A preset keeps whatever is already in the prompt field.
   async function send(request = prompt(), preset = false) {
     if (!request.trim() || sessionLocked()) return;
@@ -317,6 +351,7 @@ export function createStudio() {
     const before = score();
     const controller = new AbortController();
     const { signal } = controller;
+    let expired = false;
     setPendingEdit(controller);
     try {
       wait(modelName(chosen.model) + " · Editing…");
@@ -350,10 +385,12 @@ export function createStudio() {
       if (!prompt() && (!preset || !signal.aborted)) write(request);
       if (signal.aborted) message("Edit canceled");
       else error(e);
+      expired = e instanceof ConnectionExpired;
     } finally {
       setPendingEdit(undefined);
       wait("");
     }
+    if (expired) open("Model", request);
   }
 
   const capture = createCapture({
@@ -362,8 +399,9 @@ export function createStudio() {
     score,
     focus,
     message,
+    error,
     pause: player.stop,
-    provider,
+    provider: listener,
     commit(next, lanes, model, part = next, onSound) {
       const audible =
         lanes.length > 0 || auditionEdit(score(), next, playing(), position());
@@ -372,7 +410,7 @@ export function createStudio() {
       message(
         summary
           ? summary + " · " + count(part.bars, "bar")
-          : model + " · Updated",
+          : modelName(model) + " · Updated",
         colors[lanes[0]],
       );
     },
@@ -403,18 +441,17 @@ export function createStudio() {
     );
   }
 
-  // Say once per connection what Talk sends. After that it opens in one tap.
-  const talkConsent = new WeakSet<Provider>();
+  // Nothing leaves the browser until a model is connected, so the first tap
+  // opens the mic. After that, say who listens before the next one does.
   function talk() {
-    const chosen = audioModel();
-    if (chosen && talkConsent.has(chosen)) start("Talk");
+    const chosen = listener();
+    if (!("vendor" in chosen) || models.consented(chosen.vendor)) start("Talk");
     else requestAudio("Talk");
   }
   function start(mode: Take | "Talk") {
     if (sessionLocked()) return;
-    const chosen = audioModel();
-    if (!chosen) return requestAudio(mode === "Talk" ? "Talk" : "Capture");
-    if (mode === "Talk") talkConsent.add(chosen);
+    const chosen = listener();
+    if (mode === "Talk" && "vendor" in chosen) models.consent(chosen.vendor);
     close();
     say("");
     void capture.begin(mode);
@@ -488,8 +525,7 @@ export function createStudio() {
   }
   const importer = createImporter({
     input: () => refs.file,
-    audioModel,
-    chooseModel: () => requestAudio("Capture"),
+    listener,
     prepare,
     open: loadSession,
     closeDialog: close,
@@ -540,6 +576,7 @@ export function createStudio() {
     prompt,
     write,
     send,
+    tryIdea,
     busy,
     wait,
     pendingEdit,
@@ -555,7 +592,7 @@ export function createStudio() {
     audioIntent,
     models,
     provider,
-    audioModel,
+    listener,
     selectModel,
     requestAudio,
     locked,

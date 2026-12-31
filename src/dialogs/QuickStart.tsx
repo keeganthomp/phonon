@@ -9,26 +9,36 @@ const examples = [
 ];
 
 export function QuickStart(props: { studio: Studio }) {
-  const { open, requestAudio, score, send } = props.studio;
+  const { open, provider, requestAudio, score, send } = props.studio;
   return (
     <>
       <p>
-        Tap Talk, connect an audio model and hum a hook. Pause to hear it play.
-        No need to get the pitch or timing perfect. Headphones keep the music
-        out of your mic.
+        Tap Talk and hum a hook, or beatbox a beat. Pause to hear it play. No
+        need to get the pitch or timing perfect. Headphones keep the music out
+        of your mic.
       </p>
       <p>
-        Say “make that a synth lead” or “add a beat”. To hear a more literal
-        version of your last recording, choose Review take.
+        {provider()
+          ? "Say or type “make that a synth lead” or “add a beat”."
+          : "Phonon hears your takes on this device. Connect a model to ask for changes in words, like “make that a synth lead”."}{" "}
+        To hear a more literal version of your last recording, choose Review
+        take.
       </p>
       <p>Takes start dry. Add effects later by naming the track.</p>
       <Show when={hasMusic(score())}>
         <button onclick={() => open("Tools")}>Browse editing tools</button>
       </Show>
-      <button onclick={() => requestAudio("Check model")}>Check model</button>
-      <For each={examples}>
-        {(text) => <button onclick={() => send(text, true)}>{text}</button>}
-      </For>
+      <Show
+        when={provider()}
+        fallback={
+          <button onclick={() => open("Model")}>Connect a model</button>
+        }
+      >
+        <button onclick={() => requestAudio("Check model")}>Check model</button>
+        <For each={examples}>
+          {(text) => <button onclick={() => send(text, true)}>{text}</button>}
+        </For>
+      </Show>
     </>
   );
 }

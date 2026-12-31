@@ -78,12 +78,8 @@ function timbreBands(brightness: number[]) {
   if (band === 2) return bands;
 }
 
-export function timingReference(
-  tones: Tone[],
-  hits: Hit[],
-  tempo?: number,
-  possibleEntrance?: number,
-): Cue {
+// Decide whether a phrase was sung or beaten, and which events carry its clock.
+export function performed(tones: Tone[], hits: Hit[]) {
   const anchors = pitchedAnchors(tones);
   const sustained = anchors.reduce((sum, t) => sum + t[3], 0);
   const tails =
@@ -93,7 +89,35 @@ export function timingReference(
     (!tails &&
       anchors.length >= 2 &&
       (anchors.length >= hits.length || sustained >= 100 * hits.length));
-  const events = pitched ? anchors : hits;
+  const events: (Hit | Tone)[] = pitched ? anchors : hits;
+  return { anchors, events, pitched, tails };
+}
+
+// If consonants cut a connected melody short, hold each note for a share of its
+// slot. Only bridge short gaps between adjacent syllables. Preserve held notes,
+// the end of the phrase and rests longer than a quarter second.
+export function connectNotes(
+  grid: number[],
+  lengths: number[],
+  bpm: number,
+  gate: number,
+) {
+  return lengths.map((length, i) => {
+    if (i + 1 >= grid.length) return length;
+    const slot = grid[i + 1] - grid[i];
+    return slot - length <= toSteps(250, bpm)
+      ? Math.max(length, slot * gate)
+      : length;
+  });
+}
+
+export function timingReference(
+  tones: Tone[],
+  hits: Hit[],
+  tempo?: number,
+  possibleEntrance?: number,
+): Cue {
+  const { anchors, events, pitched, tails } = performed(tones, hits);
   if (!events.length || (events.length < 2 && !tempo)) return {};
   const times = events.map(([t]) => t - events[0][0]);
   const tail = pitched ? anchors.at(-1)![3] : 0;

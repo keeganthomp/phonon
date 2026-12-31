@@ -10,7 +10,7 @@ import {
 import {
   ModelLimit,
   receivesAudio,
-  type Provider,
+  type Listener,
   type RetryNotice,
 } from "../model/models.ts";
 import { interpretReply } from "../model/performance.ts";
@@ -26,7 +26,6 @@ import {
   toSeconds,
   type Score,
 } from "../score/score.ts";
-import { reason } from "../ui/text.ts";
 import { createAnalyzer, readError } from "./analyzer.ts";
 import type { Playhead } from "./player.ts";
 import { audition, submit } from "./request.ts";
@@ -53,7 +52,7 @@ type Actions = {
   score: () => Score;
   focus: (score: Score) => number | undefined;
   transport: (text: string) => Promise<void>;
-  provider: () => Provider | undefined;
+  provider: () => Listener;
   commit: (
     score: Score,
     lanes: number[],
@@ -62,6 +61,7 @@ type Actions = {
     onSound?: OnSound,
   ) => void;
   message: (s: string) => void;
+  error: (error: unknown, fallback: string) => void;
   pause: () => void;
 };
 
@@ -98,7 +98,7 @@ export function createCapture(actions: Actions) {
   }
 
   let pending: AbortController | undefined;
-  const [queue, enqueue] = createSignal<Packet & { provider: Provider }>();
+  const [queue, enqueue] = createSignal<Packet & { provider: Listener }>();
   const [mode, setMode] = createSignal<Take | "Talk" | "">("");
   const [target, setTarget] = createSignal<Target>("Auto");
   const live = new LiveTrace();
@@ -112,7 +112,7 @@ export function createCapture(actions: Actions) {
   const manual = () => !!mode() && !automatic();
   let session = 0,
     input:
-      | (Awaited<ReturnType<typeof openMic>> & { provider: Provider })
+      | (Awaited<ReturnType<typeof openMic>> & { provider: Listener })
       | undefined,
     gate: PhraseGate | undefined,
     entrance: Playhead | undefined;
@@ -140,7 +140,7 @@ export function createCapture(actions: Actions) {
     cancel();
     actions.message("Microphone disconnected. Tap Talk to retry.");
   }
-  function sameProvider(chosen: Provider) {
+  function sameProvider(chosen: Listener) {
     if (chosen === actions.provider()) return true;
     cancel();
     actions.message(modelChanged);
@@ -152,7 +152,7 @@ export function createCapture(actions: Actions) {
     correction?: string,
   ) {
     const chosen = actions.provider();
-    if (!chosen || !receivesAudio(chosen)) throw Error(needAudio);
+    if (!receivesAudio(chosen)) throw Error(needAudio);
     if (input && chosen !== input.provider) throw Error(modelChanged);
     const prior = review();
     const retry = "base" in source;
@@ -300,7 +300,7 @@ export function createCapture(actions: Actions) {
         // A queued "change that" must never target an unrelated earlier part.
         // Close the mic and keep the failed take available for explicit retry.
         cancel();
-        actions.message(reason(error, "Try another take."));
+        actions.error(error, "Try another take.");
       }
     } finally {
       if (current === session) {
@@ -377,7 +377,7 @@ export function createCapture(actions: Actions) {
   async function begin(m: Take | "Talk") {
     if (input || opening() || working()) return;
     const chosen = actions.provider();
-    if (!chosen || !receivesAudio(chosen)) {
+    if (!receivesAudio(chosen)) {
       actions.message(needAudio);
       return;
     }
@@ -472,7 +472,7 @@ export function createCapture(actions: Actions) {
       if (clip)
         remember({ ...clip, correction, attempt: { ...clip.attempt, target } });
     },
-    retarget(provider: Provider) {
+    retarget(provider: Listener) {
       const r = review();
       if (r && receivesAudio(provider))
         remember({
@@ -503,7 +503,7 @@ export function createCapture(actions: Actions) {
     async check(
       samples: Float32Array,
       sr: number,
-      provider: Provider,
+      provider: Listener,
       signal: AbortSignal,
       onRetry: RetryNotice,
     ) {
@@ -521,7 +521,7 @@ export function createCapture(actions: Actions) {
       return audition(clip, base, provider, signal, onRetry);
     },
     async compare(
-      provider: Provider,
+      provider: Listener,
       signal: AbortSignal,
       onRetry: RetryNotice,
     ) {

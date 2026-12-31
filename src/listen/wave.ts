@@ -1,4 +1,4 @@
-const rate = 16000;
+export const waveRate = 16000;
 const maxSeconds = 52;
 
 function header(length: number, sampleRate: number, channels = 1) {
@@ -69,11 +69,11 @@ export function audioClip(samples: Float32Array, sr: number): string {
     samples.length > maxSeconds * sr
   )
     throw Error("Invalid audio clip.");
-  const stride = sr / rate;
+  const stride = sr / waveRate;
   const length = Math.max(1, Math.round(samples.length / stride));
-  const d = pcmWave(length, rate);
+  const d = pcmWave(length, waveRate);
   const sample =
-    sr === rate ? (i: number) => samples[i] : resampler(samples, stride);
+    sr === waveRate ? (i: number) => samples[i] : resampler(samples, stride);
   for (let i = 0; i < length; i++)
     d.setInt16(
       44 + i * 2,
@@ -90,6 +90,16 @@ export function audioClip(samples: Float32Array, sr: number): string {
   return btoa(raw);
 }
 
+// Read back the samples of a clip made above.
+export function readClip(audio: string) {
+  const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+  const d = new DataView(bytes.buffer);
+  return Float32Array.from(
+    { length: Math.max(0, (bytes.length - 44) >> 1) },
+    (_, i) => d.getInt16(44 + 2 * i, true) / 32768,
+  );
+}
+
 // Validate the payload without allocating its decoded audio on the server.
 export function validAudio(audio: unknown, durationMs: number): boolean {
   if (
@@ -104,13 +114,13 @@ export function validAudio(audio: unknown, durationMs: number): boolean {
   const length = ((audio.length / 4) * 3 - pad - 44) / 2;
   if (
     !Number.isInteger(length) ||
-    length > rate * maxSeconds ||
-    Math.abs((length * 1000) / rate - durationMs) > 1 ||
+    length > waveRate * maxSeconds ||
+    Math.abs((length * 1000) / waveRate - durationMs) > 1 ||
     /[^a-zA-Z0-9+/]/.test(audio.slice(0, audio.length - pad))
   )
     return false;
   const tail = audio.slice(-4);
   if (btoa(atob(tail)) !== tail) return false;
   const prefix = atob(audio.slice(0, 60));
-  return header(length, rate).every((v, i) => v === prefix.charCodeAt(i));
+  return header(length, waveRate).every((v, i) => v === prefix.charCodeAt(i));
 }
