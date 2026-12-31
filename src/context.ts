@@ -1,6 +1,24 @@
-import type { Note, Score } from "./score.ts";
+import type { Part } from "./part.ts";
+import { barSteps, type Note, type Score } from "./score.ts";
+import type { Phrase } from "./take.ts";
 
-type Context = { score?: Score; correction?: string; previous?: Score };
+// What a request carries, for a typed edit or for a recording.
+export type EditInput = { score: Score; request: string; focus?: number };
+export type Previous = Omit<Part, "levels" | "effects" | "shift">;
+export type TakeInput = {
+  score: Score;
+  take: Phrase;
+  correction?: string;
+  previous?: Previous;
+  focus?: number;
+};
+export type ModelInput = EditInput | TakeInput;
+
+type Context = {
+  score: Partial<Score> & Pick<Score, "tracks">;
+  correction?: string;
+  previous?: Previous;
+};
 
 // Compare in stored order. Sorting here could change which chord voice an
 // indexed edit addresses. Even one different accent breaks the pattern.
@@ -19,11 +37,11 @@ function repeats(notes: Note[], count: number, period: number) {
 
 // Only shorten the model's view. The editor and its tools always operate on
 // the full score, and feedback compares both takes in the same format.
-export function modelText(input: Context | string) {
-  if (typeof input === "string") return input;
+export function modelText(input: Context) {
   const original = JSON.stringify(input);
   const { score } = input;
-  if (!score?.bars || score.bars === 1 || input.correction || input.previous)
+  const { bars } = score;
+  if (!bars || bars === 1 || input.correction || input.previous)
     return original;
 
   const loops: Record<
@@ -31,12 +49,12 @@ export function modelText(input: Context | string) {
     { repeatEverySteps: number; totalNotes: number }
   > = {};
   const tracks = score.tracks.map((notes, lane) => {
-    for (let copies = score.bars; copies >= 2; copies--) {
-      if (score.bars % copies || notes.length % copies) continue;
+    for (let copies = bars; copies >= 2; copies--) {
+      if (bars % copies || notes.length % copies) continue;
       const count = notes.length / copies;
       // A lane's repeat metadata itself costs about five short notes.
       if (notes.length - count < 6) break;
-      const repeatEverySteps = (score.bars / copies) * 16;
+      const repeatEverySteps = (bars / copies) * barSteps;
       if (!repeats(notes, count, repeatEverySteps)) continue;
       loops[lane] = { repeatEverySteps, totalNotes: notes.length };
       return notes.slice(0, count);

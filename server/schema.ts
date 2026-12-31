@@ -1,3 +1,5 @@
+import { anyPitch, drum, midi } from "../src/adjust.ts";
+import type { ModelInput } from "../src/context.ts";
 import { rackSchema } from "../src/effects.ts";
 import { object, range, choice } from "../src/schema.ts";
 import { editTools, editLimit } from "../src/tools.ts";
@@ -8,25 +10,42 @@ import {
   destinations,
   instruments,
   phraseStarts,
-} from "../src/performance.ts";
-import { names, kit, pitchedLanes, synthNames } from "../src/score.ts";
+  type Phrase,
+  type Target,
+} from "../src/take.ts";
+import {
+  activeLanes,
+  drumLane,
+  maxBars,
+  maxBpm,
+  maxSteps,
+  minBpm,
+  minLength,
+  names,
+  pitchedLanes,
+  synthLane,
+  synthNames,
+  type Score,
+} from "../src/score.ts";
+import type { Guide } from "./guide.ts";
 
-const bars = range(1, 8, "integer");
-const drumIds = kit.map((_, i) => i + 1);
-const tempo = range(40, 220);
+const bars = range(1, maxBars, "integer");
+const tempo = range(minBpm, maxBpm);
 const amount = range(0, 1);
-const midi = range(21, 108, "integer");
-const drum = choice(drumIds);
-const anyPitch = { anyOf: [drum, midi] };
 
 // Bound each note, not the outer array. Enumerating 128 copies of a nested
 // tuple in the decoding grammar can exceed the provider's complexity limit.
-function lane(pitch) {
+function lane(pitch: object) {
   return {
     type: "array",
     items: {
       type: "array",
-      prefixItems: [range(0, 127.999), pitch, range(0.1, 128), range(0.001, 1)],
+      prefixItems: [
+        range(0, maxSteps - 0.001),
+        pitch,
+        range(minLength, maxSteps),
+        range(0.001, 1),
+      ],
       minItems: 3,
       maxItems: 4,
     },
@@ -46,7 +65,7 @@ const edit = object(
     synth,
     tracks: object({
       ...Object.fromEntries(pitchedLanes.map((i) => [i, lane(midi)])),
-      3: lane(drum),
+      [drumLane]: lane(drum),
     }),
     repeat: choice(periods),
   },
@@ -65,15 +84,14 @@ const timing = object(
   "grid",
   "bars",
 );
-function changes(score) {
-  const active =
-    score?.tracks.flatMap((track, i) => (track.length ? [i] : [])) ?? [];
-  const options = [
+function changes(score: Score) {
+  const active = activeLanes(score);
+  const options: object[] = [
     edit,
     object({
       ...controls,
       ...(active.includes(0) && { style }),
-      ...(active.includes(4) && { synth }),
+      ...(active.includes(synthLane) && { synth }),
     }),
   ];
   const from = pitchedLanes.filter((i) => active.includes(i));
@@ -81,7 +99,7 @@ function changes(score) {
     // Declare the rack once instead of expanding twelve knobs on each
     // track for both single and multi-step replies. Earlier steps in a
     // batch can grow the loop and change the valid note indices.
-    const actions = (batch) =>
+    const actions = (batch: boolean) =>
       Object.entries(editTools).map(([id, tool]) =>
         object({ [id]: tool.schema(score, active, batch) }, id),
       );
@@ -112,7 +130,7 @@ function changes(score) {
             minItems: 2,
             maxItems: 2,
           },
-          ...(to.includes(4) && { synth }),
+          ...(to.includes(synthLane) && { synth }),
           ...(to.includes(0) && { style }),
         },
         "move",
@@ -121,23 +139,25 @@ function changes(score) {
   return options;
 }
 
-function transport(commands) {
+function transport(commands: string[]) {
   return object({ transport: { type: "string", enum: commands } }, "transport");
 }
 
+const lanesFor = (target: Target): number[] =>
+  target === "Auto" ? Object.values(destinations) : [destinations[target]];
+
 // A musical sketch can have a different note count from the measured events.
-function loopSchema(target) {
-  const choices =
-    target === "Auto" ? Object.values(destinations) : [destinations[target]];
+function loopSchema(target: Target) {
+  const choices = lanesFor(target);
   return object(
     {
       bpm: tempo,
       bars,
       lead: choice(choices),
-      ...(choices.includes(4) && { synth }),
+      ...(choices.includes(synthLane) && { synth }),
       tracks: object(
         Object.fromEntries(
-          choices.map((i) => [i, lane(i === 3 ? drum : midi)]),
+          choices.map((i) => [i, lane(i === drumLane ? drum : midi)]),
         ),
       ),
     },
@@ -150,7 +170,7 @@ function loopSchema(target) {
 
 // Gemini expands bounded arrays into one grammar per position. For long
 // takes, describe the count and check it when applying the reply.
-function labels(count, items) {
+function labels(count: number, items: object) {
   return {
     type: "array",
     items,
@@ -160,11 +180,11 @@ function labels(count, items) {
   };
 }
 
-function guideSchema({ leads, lengths, backing, count }) {
+function guideSchema({ leads, lengths, backing, count }: Guide) {
   return object(
     {
       lead: choice(leads),
-      ...(leads.includes(4) && { synth }),
+      ...(leads.includes(synthLane) && { synth }),
       guide: labels(count, lengths ? midi : drum),
       ...(lengths && { gate: range(0.25, 1) }),
       ...(backing && {
@@ -183,11 +203,11 @@ function guideSchema({ leads, lengths, backing, count }) {
   );
 }
 
-function closeSchema(take) {
+function closeSchema(take: Phrase) {
   const { target, hits, tones } = take;
   const auto = target === "Auto";
   const starts = phraseStarts(take);
-  const music =
+  const music: Record<string, object> =
     starts.length > 1
       ? {
           startMs: {
@@ -205,7 +225,7 @@ function closeSchema(take) {
     if (count)
       music[name] = labels(
         count,
-        drums ? choice([0, ...drumIds]) : { anyOf: [choice([0]), midi] },
+        drums ? choice([0, ...drum.enum]) : { anyOf: [choice([0]), midi] },
       );
   }
   if (auto || target === "Synth") music.voice = synth;
@@ -215,7 +235,7 @@ function closeSchema(take) {
     items: {
       type: "array",
       prefixItems: [
-        choice(auto ? Object.values(destinations) : [destinations[target]]),
+        choice(lanesFor(target)),
         range(0, take.durationMs - 1, "integer"),
         auto ? anyPitch : target === "Beatbox" ? drum : midi,
         range(1, take.durationMs, "integer"),
@@ -228,27 +248,25 @@ function closeSchema(take) {
   return object(music, "timing", ...(starts.length > 1 ? ["startMs"] : []));
 }
 
-export function responseSchema(input, guide) {
-  const { score, take, previous, correction } = input;
-  const canEdit = !take || (take.target === "Auto" && !previous && !correction);
-  const root =
-    canEdit && score?.tracks.some((t) => t.length)
-      ? { $defs: { rack: rackSchema } }
-      : {};
-  if (!take)
+export function responseSchema(input: ModelInput, guide?: Guide) {
+  const { score } = input;
+  const rack = activeLanes(score).length ? { $defs: { rack: rackSchema } } : {};
+  if (!("take" in input))
     return {
-      ...root,
+      ...rack,
       anyOf: [...changes(score), transport(transportCommands)],
     };
+  const { take, previous, correction } = input;
   const { target } = take;
   const auto = target === "Auto";
-  const anyOf = [
+  const canEdit = auto && !previous && !correction;
+  const anyOf: object[] = [
     take.shape ? loopSchema(target) : closeSchema(take),
     object({}),
   ];
   if (guide) anyOf.unshift(guideSchema(guide));
   if (previous) {
-    const lanes = previous.tracks.flatMap((t, i) => (t.length ? [i] : []));
+    const lanes = activeLanes(previous);
     if (
       lanes.length &&
       (auto || (lanes.length === 1 && lanes[0] === destinations[target]))
@@ -261,5 +279,5 @@ export function responseSchema(input, guide) {
       object({ edit: { anyOf: changes(score) } }, "edit"),
       transport(spokenCommands),
     );
-  return { ...root, anyOf };
+  return { ...(canEdit && rack), anyOf };
 }

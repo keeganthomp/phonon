@@ -1,9 +1,15 @@
 import { invalid, isMap } from "./command.ts";
 import { choice, object, range } from "./schema.ts";
 import {
+  activeLanes,
+  byTime,
   clamp,
+  drumLane,
+  maxSteps,
+  minLength,
   names,
   steps,
+  toSteps,
   validate,
   type Note,
   type Score,
@@ -106,7 +112,7 @@ function retime(
     if (gap < -connected || interval === span) continue;
     if (gap > connected) {
       if (span <= prev[2]) prev[2] = Math.max(0.1, (prev[2] * span) / interval);
-    } else prev[2] = clamp(span - gap, 0.1, 128);
+    } else prev[2] = clamp(span - gap, minLength, maxSteps);
   }
   return notes;
 }
@@ -127,7 +133,7 @@ export function quantizeNotes(
       t,
     );
     // A late hit must not round into a new, otherwise empty bar.
-    return slot >= 128 || (t < end && slot >= end) ? t : slot;
+    return slot >= maxSteps || (t < end && slot >= end) ? t : slot;
   });
 }
 
@@ -160,7 +166,7 @@ const humanize: Tool["run"] = (
 ) => {
   const random = () =>
     (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2147483648 - 1;
-  const width = (ms * score.bpm) / 15000;
+  const width = toSteps(ms, score.bpm);
   return retime(notes, 1, connected, (at, voices, before, after) => {
     const drift = width * random();
     if (velocity) {
@@ -222,7 +228,6 @@ const arpeggiate: Tool["run"] = (notes, { grid, direction, gate }, score) => {
   return result;
 };
 
-const byTime = (a: Note, b: Note) => a[0] - b[0];
 const tools: Record<string, Tool> = {
   quantize: {
     args: ["grid", "strength", "swing"],
@@ -252,7 +257,7 @@ const tools: Record<string, Tool> = {
     pitched: true,
     args: ["ratio"],
     run: (notes, { ratio }) => {
-      for (const n of notes) n[2] = clamp(n[2] * ratio, 0.1, 128);
+      for (const n of notes) n[2] = clamp(n[2] * ratio, minLength, maxSteps);
       return notes;
     },
   },
@@ -325,11 +330,8 @@ const menu = (pitched: boolean) =>
 export const transformRules = `Whole-track MIDI: {"transform":{"lane":0,"op":"quantize","grid":8,"strength":0.7}}. Only use listed fields (? optional): ${menu(false)}. Pitched only: ${menu(true)}.
 grid per bar ${grids.join("/")} (default 16), swing .5–.75, strength 0–1, source another lane, ms 0–50, velocity variation 0–.5, ratio and gain multipliers, interval signed semitones, root C=0, scale ${fields.scale.enum.join("/")}, direction ${fields.direction.enum.join("/")}, gate .05–1.`;
 
-export function transformSchema(
-  score: Score,
-  active = score.tracks.flatMap((notes, i) => (notes.length ? [i] : [])),
-) {
-  const pitched = active.some((i) => i !== 3);
+export function transformSchema(score: Score, active = activeLanes(score)) {
+  const pitched = active.some((i) => i !== drumLane);
   const allowed = Object.entries(tools).filter(
     ([op, t]) =>
       (!t.pitched || pitched) && (op !== "groove" || active.length > 1),
@@ -364,7 +366,7 @@ export function applyTransform(score: Score, command: unknown): Score {
     invalid();
   const tool = tools[op];
   if (
-    (tool.pitched && lane === 3) ||
+    (tool.pitched && lane === drumLane) ||
     Object.keys(args).some((k) => !tool.args.includes(k as Key))
   )
     invalid();
@@ -395,7 +397,7 @@ export function applyTransform(score: Score, command: unknown): Score {
     notes,
     params,
     score,
-    lane === 3 ? 0 : (20 * score.bpm) / 15000,
+    lane === drumLane ? 0 : toSteps(20, score.bpm),
   );
   return validate({ ...score, tracks }, score);
 }

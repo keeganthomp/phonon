@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { expandGuide } from "../server/guide.mjs";
-import { api } from "../server/api.mjs";
-import { responseSchema } from "../server/schema.mjs";
+import { expandGuide } from "../server/guide.ts";
+import { api } from "../server/api.ts";
+import { responseSchema } from "../server/schema.ts";
 import { flashLite } from "../src/catalog.ts";
 import { modelText } from "../src/context.ts";
 import {
@@ -14,7 +14,8 @@ import {
   retryModel,
 } from "../src/models.ts";
 import { audioClip } from "../src/wave.ts";
-import { interpretReply, takeInstructions } from "../src/performance.ts";
+import { takeInstructions } from "../src/instructions.ts";
+import { interpretReply } from "../src/performance.ts";
 import { protocolVersion } from "../src/patch.ts";
 import { demo } from "./fixture.js";
 import { emptyScore } from "../src/score.ts";

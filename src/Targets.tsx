@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 import { colors } from "./palette";
-import { destinations, takes, type Target } from "./performance.ts";
+import { destinations, takes, type Target } from "./take.ts";
 import { names } from "./score.ts";
 
 export function Targets(props: {

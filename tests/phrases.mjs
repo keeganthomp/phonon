@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measure } from "../src/listen.ts";
-import { interpretReply, sectionCue, validTake } from "../src/performance.ts";
+import { sectionCue } from "../src/instructions.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake } from "../src/take.ts";
 import { emptyScore } from "../src/score.ts";
 
 function wave(sr, seconds, sample) {

@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { complete, listModels } from "../server/providers.mjs";
-import {
-  audioCapable,
-  interpretReply,
-  takeInstructions,
-} from "../src/performance.ts";
+import { complete, listModels } from "../server/providers.ts";
+import { audioCapable } from "../src/catalog.ts";
+import { takeInstructions } from "../src/instructions.ts";
+import { interpretReply } from "../src/performance.ts";
 import { emptyScore } from "../src/score.ts";
 import { audioClip } from "../src/wave.ts";
 
@@ -63,7 +61,7 @@ test("GPT Audio sends a WAV and its timing cue, then keeps the same model for ed
     interpretReply(score, take, raw).score.tracks[0],
     loop.tracks[0],
   );
-  const edit = { request: "Change to 100 BPM" };
+  const edit = { score, request: "Change to 100 BPM" };
   assert.deepEqual(JSON.parse(await run(edit)), { bpm: 100 });
   assert.equal(calls.length, 2);
   for (const { url, body } of calls) {
@@ -99,7 +97,7 @@ test("GPT Audio cannot apply truncated, refused or malformed output", async (t) 
     ["stop", "nonsense"],
   ]) {
     choice = { finish_reason, message: { content, refusal } };
-    await assert.rejects(run("slower"), {
+    await assert.rejects(run({ score: emptyScore(), request: "slower" }), {
       status: 502,
       message: /No complete score/,
     });

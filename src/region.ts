@@ -1,4 +1,15 @@
-import { dry, steps, validate, type Note, type Score } from "./score.ts";
+import {
+  barSteps,
+  byTime,
+  drumLane,
+  dry,
+  maxSteps,
+  minLength,
+  steps,
+  validate,
+  type Note,
+  type Score,
+} from "./score.ts";
 import { choice, object, range } from "./schema.ts";
 import { isMap } from "./command.ts";
 
@@ -17,8 +28,8 @@ export function regionSchema(score: Score, active: number[], batch = false) {
     {
       op: { type: "string", enum: regionOps },
       lane: choice(active),
-      from: range(0, batch ? 128 : steps(score)),
-      to: range(0.1, 128),
+      from: range(0, batch ? maxSteps : steps(score)),
+      to: range(minLength, maxSteps),
       at: range(0, 127.9),
     },
     "op",
@@ -49,8 +60,8 @@ function checkedRegion(score: Score, command: unknown) {
     !Number.isFinite(to) ||
     from < 0 ||
     from > steps(score) ||
-    to - from < 0.1 - epsilon ||
-    to > (op === "insert" ? 128 : steps(score)) ||
+    to - from < minLength - epsilon ||
+    to > (op === "insert" ? maxSteps : steps(score)) ||
     (Object.hasOwn(command, "lane") &&
       (lane === undefined ||
         !Number.isInteger(lane) ||
@@ -87,9 +98,9 @@ function fragment(note: Note, drum: boolean, [from, to, offset]: Segment) {
 }
 
 function noteLength(duration: number) {
-  if (duration < 0.1 - epsilon)
+  if (duration < minLength - epsilon)
     fail("Move the cut slightly to avoid a note shorter than 0.1 steps");
-  return Math.max(0.1, duration);
+  return Math.max(minLength, duration);
 }
 
 export function applyRegion(score: Score, command: unknown): Score {
@@ -116,7 +127,7 @@ export function applyRegion(score: Score, command: unknown): Score {
   let selected = false;
   for (const [i, original] of score.tracks.entries()) {
     if ((lane !== undefined && lane !== i) || !original.length) continue;
-    const drum = i === 3;
+    const drum = i === drumLane;
     const notes: Note[] = [];
     for (const note of original) {
       // Ripple deletion joins the surviving halves of one held note.
@@ -142,7 +153,7 @@ export function applyRegion(score: Score, command: unknown): Score {
           extent = Math.max(
             extent,
             drum
-              ? 16 * (1 + Math.floor(Math.fround(part[0]) / 16))
+              ? barSteps * (1 + Math.floor(Math.fround(part[0]) / barSteps))
               : Math.min(end + width, part[0] + part[2]),
           );
         notes.push(part);
@@ -153,14 +164,14 @@ export function applyRegion(score: Score, command: unknown): Score {
       notes.every((n, j) => n === original[j])
     )
       continue;
-    next.tracks[i] = notes.sort((a, b) => a[0] - b[0]);
+    next.tracks[i] = notes.sort(byTime);
     if (!notes.length) {
       if (next.effects === score.effects) next.effects = score.effects.slice();
       next.effects[i] = dry();
     }
   }
   if ((paste || op === "trim") && !selected) fail("Select a region with notes");
-  if (extent > 128 + epsilon) fail("That edit would exceed eight bars");
-  next.bars = Math.max(1, Math.ceil((extent - epsilon) / 16));
+  if (extent > maxSteps + epsilon) fail("That edit would exceed eight bars");
+  next.bars = Math.max(1, Math.ceil((extent - epsilon) / barSteps));
   return validate(next, score);
 }

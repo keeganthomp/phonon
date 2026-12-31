@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { reference, compare, swungHum } from "../src/model-check.ts";
 import { emptyScore } from "../src/score.ts";
 import { renderLoop, frameCount } from "../src/render.ts";
-import { sectionCue, interpretReply, validTake } from "../src/performance.ts";
+import { sectionCue } from "../src/instructions.ts";
+import { interpretReply } from "../src/performance.ts";
+import { validTake } from "../src/take.ts";
 import { validAudio } from "../src/wave.ts";
 
 const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));

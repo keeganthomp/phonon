@@ -1,6 +1,13 @@
 import { createSignal } from "solid-js";
-import { flashLite, modelName, comparisonIds } from "./catalog.ts";
-import { modelText } from "./context.ts";
+import {
+  audioCapable,
+  comparisonIds,
+  flashLite,
+  modelName,
+  type Limit,
+  type Vendor,
+} from "./catalog.ts";
+import { modelText, type EditInput, type TakeInput } from "./context.ts";
 import {
   applyPatch,
   instructions,
@@ -8,19 +15,19 @@ import {
   transportCommands,
   protocolVersion,
 } from "./patch.ts";
-import { audioCapable, type Phrase } from "./performance.ts";
 import type { Score } from "./score.ts";
+import type { Phrase } from "./take.ts";
 
 export const services = {
   openai: { label: "OpenAI", keys: "https://platform.openai.com/api-keys" },
   gemini: { label: "Gemini", keys: "https://aistudio.google.com/apikey" },
-} as const;
-export type Vendor = keyof typeof services;
+} as const satisfies Record<Vendor, object>;
+export type { Vendor };
 export type Cloud = { vendor: Vendor; ticket: string; models: string[] };
 export type Custom = { url: string; model: string; key: string };
 export type Provider = Custom | (Cloud & { model: string });
 
-const limits = {
+const limits: Record<Limit, string> = {
   daily: "Daily limit",
   allocation: "No quota",
   quota: "Quota limit",
@@ -28,7 +35,6 @@ const limits = {
   busy: "Busy",
   unavailable: "Unavailable",
 };
-type Limit = keyof typeof limits;
 export class ModelLimit extends Error {
   reason: Limit;
   constructor(message: string, reason: Limit) {
@@ -186,16 +192,7 @@ function deadline(signal?: AbortSignal) {
 }
 async function generate(
   c: Provider,
-  input:
-    | { score: Score; request: string; focus?: number }
-    | {
-        score: Score;
-        take: Phrase;
-        audio: string;
-        correction?: string;
-        previous?: Score;
-        focus?: number;
-      },
+  input: EditInput | (TakeInput & { audio: string }),
   signal?: AbortSignal,
   onRetry?: RetryNotice,
 ): Promise<string> {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { benchmark, matches } from "../scripts/benchmark.mjs";
+import { benchmark, matches } from "../scripts/benchmark.ts";
 import { pcmWave, validAudio } from "../src/wave.ts";
 
 const models = [

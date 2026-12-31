@@ -3,7 +3,11 @@ export const flashLite = "gemini-3.5-flash-lite";
 export const helium = "gemini-helium";
 export const chatAudioModel = "gpt-audio-1.5";
 export const astra = "gpt-6.3-astra";
-export const comparisonIds = {
+export type Vendor = "openai" | "gemini";
+// Why a provider turned down a request that could work later.
+export type Limit =
+  "daily" | "allocation" | "quota" | "rate" | "busy" | "unavailable";
+export const comparisonIds: Record<Vendor, string[]> = {
   openai: [astra, chatAudioModel],
   gemini: [flashLite, helium],
 };
@@ -20,4 +24,12 @@ export function modelName(id: string) {
     default:
       return id;
   }
+}
+
+// Models that accept a recording. Dated Astra snapshots count as Astra.
+export function audioCapable(vendor: Vendor, model: string) {
+  return vendor === "gemini"
+    ? model.startsWith("gemini-")
+    : model === chatAudioModel ||
+        model.replace(/-\d{4}-\d\d-\d\d$/, "") === astra;
 }

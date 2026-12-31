@@ -1,16 +1,32 @@
-import { kit, names, validate, type Note, type Score } from "./score.ts";
+import {
+  byTime,
+  drumLane,
+  kit,
+  maxEvents,
+  names,
+  validate,
+  type Note,
+  type Score,
+} from "./score.ts";
 import { object, choice, range } from "./schema.ts";
 import { invalid, isMap } from "./command.ts";
 
 export const adjustRules = `For precise edits use only {"adjust":{"lane":0,"notes":[3],"transpose":-1}} (third note down a semitone). Select notes by 1-based time order (ties in listed order) OR match every occurrence of a pitch/drum ID. Set pitch to a new ID, shift by signed steps, multiply velocity by gain. Pitched only: transpose by semitones instead of pitch, stretch multiplies length. Example {"adjust":{"lane":3,"match":2,"shift":0.1,"gain":0.8}}.`;
-const midi = range(21, 108, "integer");
-const drum = choice(kit.map((_, i) => i + 1));
-const anyPitch = { anyOf: [drum, midi] };
+// The pitches a note may use, shared with the schemas for whole parts.
+export const midi = range(21, 108, "integer");
+export const drum = choice(kit.map((_, i) => i + 1));
+export const anyPitch = { anyOf: [drum, midi] };
 
-export function adjustSchema(score: Score, active: number[], batch = false) {
-  const pitched = active.some((i) => i !== 3);
-  const pitch = !active.includes(3) ? midi : pitched ? anyPitch : drum;
-  const last = batch ? 128 : Math.max(...score.tracks.map((t) => t.length));
+export function adjustSchema(
+  score: Pick<Score, "tracks">,
+  active: number[],
+  batch = false,
+) {
+  const pitched = active.some((i) => i !== drumLane);
+  const pitch = !active.includes(drumLane) ? midi : pitched ? anyPitch : drum;
+  const last = batch
+    ? maxEvents
+    : Math.max(...score.tracks.map((t) => t.length));
   return object(
     {
       lane: choice(active),
@@ -32,7 +48,6 @@ export function adjustSchema(score: Score, active: number[], batch = false) {
   );
 }
 
-const byTime = (a: Note, b: Note) => a[0] - b[0];
 export function applyAdjust(score: Score, change: unknown) {
   if (!isMap(change)) invalid();
   const { lane, notes, match, ...changes } = change;
@@ -52,7 +67,7 @@ export function applyAdjust(score: Score, change: unknown) {
   if (
     (transpose !== undefined &&
       (!Number.isInteger(transpose) || pitch !== undefined)) ||
-    (lane === 3 && (transpose !== undefined || stretch !== undefined)) ||
+    (lane === drumLane && (transpose !== undefined || stretch !== undefined)) ||
     (gain !== undefined && (gain < 0.01 || gain > 4)) ||
     (stretch !== undefined && (stretch < 0.01 || stretch > 128))
   )

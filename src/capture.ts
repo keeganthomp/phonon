@@ -10,17 +10,9 @@ import {
 import { PhraseGate } from "./phrase.ts";
 import { LiveTrace } from "./live.ts";
 import { draft, emptyScore, type Score } from "./score.ts";
-import {
-  isolate,
-  phraseOrder,
-  partLanes,
-  interpretReply,
-  takes,
-  type Part,
-  type Take,
-  type Target,
-  type Phrase,
-} from "./performance.ts";
+import { interpretReply } from "./performance.ts";
+import { isolate, partLanes, phraseOrder, type Part } from "./part.ts";
+import { takes, type Phrase, type Take, type Target } from "./take.ts";
 import {
   ModelLimit,
   perform,
