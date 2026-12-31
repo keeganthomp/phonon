@@ -2,83 +2,86 @@ import { renderLoop, frameCount } from "./render.ts";
 import RenderWorker from "./render.worker?worker&inline";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
-import { outputTime, schedule } from "./schedule.ts";
+import liveJs from "./live-worklet.js?raw";
+import { liveMix, outputTime, schedule } from "./schedule.ts";
 import type { OnSound } from "./latency.ts";
-import { dry, type Score } from "./score.ts";
+import type { Score } from "./score.ts";
 const mod = fetch(file)
   .then((r) => r.arrayBuffer())
   .then((b) => WebAssembly.compile(b));
 let ctx: AudioContext,
   ready: Promise<void>,
-  output: ReturnType<typeof schedule> | undefined;
+  output: ReturnType<typeof schedule> | undefined,
+  hands: AudioWorkletNode | undefined;
+const script = (source: string) =>
+  "data:text/javascript;base64," + btoa(source);
 export async function init(cb: (meter: Float64Array | null) => void) {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: "interactive" });
-    const url = "data:text/javascript;base64," + btoa(js);
-    ready = Promise.all([ctx.audioWorklet.addModule(url), mod]).then(
-      ([, m]) => {
-        const node = new AudioWorkletNode(ctx, "music", {
-          outputChannelCount: [1],
-          processorOptions: { mod: m },
-        });
-        output = schedule((message) => node.port.postMessage(message));
-        node.port.onmessage = ({ data }) => {
-          if (data === true) {
-            output?.acknowledge();
-            return;
-          }
-          if (typeof data === "number") {
-            output?.sounded(outputTime(ctx, data));
-            return;
-          }
-          if (data) node.port.postMessage(false);
-          if (output?.current()) cb(data);
-        };
-        node.connect(ctx.destination);
-      },
-    );
+    ready = Promise.all([
+      mod,
+      ctx.audioWorklet.addModule(script(js)),
+      ctx.audioWorklet.addModule(script(liveJs)),
+    ]).then(([mod]) => {
+      const options = { outputChannelCount: [1], processorOptions: { mod } };
+      const node = new AudioWorkletNode(ctx, "music", options);
+      hands = new AudioWorkletNode(ctx, "live", options);
+      output = schedule((message) => node.port.postMessage(message));
+      node.port.onmessage = ({ data }) => {
+        if (data === true) {
+          output?.acknowledge();
+          return;
+        }
+        if (typeof data === "number") {
+          output?.sounded(outputTime(ctx, data));
+          return;
+        }
+        if (data) node.port.postMessage(false);
+        if (output?.current()) cb(data);
+      };
+      node.connect(hands).connect(ctx.destination);
+    });
   }
   await ctx.resume();
   await ready;
 }
-// Play one note outside the loop, so an edit can be heard while paused.
-// Rendered through the same engine, then kept for the next pass over the key.
-const heard = new Map<string, AudioBuffer>();
-let ringing: GainNode | undefined;
-export async function audition(p: Score, lane: number, pitch: number) {
-  if (!ctx || ctx.state !== "running") return;
-  const key = [lane, pitch, p.style, p.synth].join();
-  const core = await mod;
-  let buffer = heard.get(key);
-  if (!buffer) {
-    const note: Score = {
-      ...p,
-      bars: 1,
-      bpm: 220,
-      effects: p.effects.map(dry),
-      levels: p.levels.map(() => 1),
-      tracks: p.tracks.map((_, i) => (i === lane ? [[0, pitch, 4, 0.8]] : [])),
-    };
-    buffer = ctx.createBuffer(
-      1,
-      frameCount(note, ctx.sampleRate),
-      ctx.sampleRate,
-    );
-    const samples = buffer.getChannelData(0);
-    renderLoop(core, note, ctx.sampleRate, (block, i) => samples.set(block, i));
-    if (heard.size > 63) heard.delete(heard.keys().next().value!);
-    heard.set(key, buffer);
-  }
-  const now = ctx.currentTime;
-  // Hand over between keys without a click.
-  ringing?.gain.setTargetAtTime(0, now, 0.012);
-  const gain = (ringing = ctx.createGain());
-  gain.gain.value = 0.8 * (p.levels[lane] || 0.7);
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  source.connect(gain).connect(ctx.destination);
-  source.onended = () => gain.disconnect();
-  source.start();
+type LiveMessage =
+  | {
+      type: "strike";
+      lane: number;
+      pitch: number;
+      velocity: number;
+      steps: number;
+    }
+  | { type: "lift"; lane: number; pitch: number }
+  | ({ type: "sound"; mix: number[][] } & Pick<
+      Score,
+      "bpm" | "style" | "synth"
+    >);
+const tell = (message: LiveMessage) => hands?.port.postMessage(message);
+// Notes outside the loop, through each track's own sound, level and effects.
+export const live = {
+  sound(p: Score) {
+    const { bpm, style, synth } = p;
+    tell({ type: "sound", bpm, style, synth, mix: liveMix(p) });
+  },
+  // Without a length, a note sustains until its key lifts.
+  strike(lane: number, pitch: number, velocity: number, steps = Infinity) {
+    // Phones suspend audio behind a call or a locked screen.
+    if (hands && ctx.state !== "running") void ctx.resume();
+    tell({ type: "strike", lane, pitch, velocity, steps });
+  },
+  lift(lane: number, pitch: number) {
+    tell({ type: "lift", lane, pitch });
+  },
+};
+// Let an edit be heard while paused, one short note at a time.
+let auditioned: [lane: number, pitch: number] | undefined;
+export function audition(p: Score, lane: number, pitch: number) {
+  if (auditioned) live.lift(...auditioned);
+  auditioned = [lane, pitch];
+  live.sound(p);
+  live.strike(lane, pitch, 0.8, (0.27 * p.bpm) / 15);
 }
 // How long a sound takes to leave the speakers after the engine renders it.
 export function outputDelay() {

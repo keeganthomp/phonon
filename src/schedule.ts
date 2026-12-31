@@ -1,6 +1,6 @@
 import { effectIds } from "./effects.ts";
 import type { OnSound } from "./latency.ts";
-import { hasMusic, type Note, type Score } from "./score.ts";
+import { emptyScore, hasMusic, type Note, type Score } from "./score.ts";
 
 // Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
 // Only changed lanes cross the real-time boundary. The worklet owns its grid.
@@ -29,16 +29,32 @@ export function grid(score: Score) {
   return values;
 }
 const inserts = effectIds.slice(3);
-export function mix(score: Score, previous?: Score) {
-  return score.effects.map(({ delay, reverb, filter }, i) => [
-    score.tracks[i].length ? score.levels[i] : 0,
+// One lane's level and effects, in the order of the engine's arguments.
+function channel(score: Score, lane: number, level: number, replaced = false) {
+  const effects = score.effects[lane];
+  const { delay, reverb, filter } = effects;
+  return [
+    level,
     delay,
     reverb,
     filter,
-    previous && previous.tracks[i] !== score.tracks[i] ? 1 : 0,
-    ...inserts.map((id) => score.effects[i][id] ?? 0),
-  ]);
+    +replaced,
+    ...inserts.map((id) => effects[id] ?? 0),
+  ];
 }
+export const mix = (score: Score, previous?: Score) =>
+  score.tracks.map((notes, i) =>
+    channel(
+      score,
+      i,
+      notes.length ? score.levels[i] : 0,
+      !!previous && previous.tracks[i] !== notes,
+    ),
+  );
+// A player hears every sound, even on an empty or muted track.
+const { levels: openLevels } = emptyScore();
+export const liveMix = (score: Score) =>
+  openLevels.map((level, i) => channel(score, i, score.levels[i] || level));
 function timbreChanged(before: Score, after: Score, lane: number) {
   return (
     (lane === 0 && before.style !== after.style) ||

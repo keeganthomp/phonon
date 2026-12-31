@@ -1,0 +1,394 @@
+.keyboard .panel {
+  width: min(960px, 96vw);
+  display: flex;
+  flex-direction: column;
+  background: #131312;
+  border: 1px solid #343431;
+  border-radius: 10px;
+  box-shadow: 0 32px 110px #000a;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.panel:focus {
+  outline: none;
+}
+.controls,
+.take,
+.octave,
+.sounds {
+  display: flex;
+  align-items: center;
+}
+.controls {
+  gap: 6px;
+  padding: 10px 12px 10px 14px;
+}
+.sounds {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sounds button {
+  min-height: 40px;
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.panel .target[aria-pressed="true"] {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--track) 13%, transparent);
+}
+.octave {
+  font: 12px var(--mono);
+  color: var(--dim);
+  transition: opacity var(--fade);
+}
+.octave.away {
+  opacity: 0;
+  pointer-events: none;
+}
+.octave span {
+  width: 24px;
+  text-align: center;
+}
+.octave button {
+  width: 36px;
+  height: 40px;
+  font-size: 17px;
+}
+.midi {
+  font-size: 12px;
+  height: 40px;
+}
+.midi span {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.midi.connected {
+  opacity: 1;
+  color: var(--paper);
+}
+.midi.connected::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--track);
+}
+
+.light {
+  position: relative;
+  height: clamp(72px, 24dvh, 200px);
+}
+.light canvas {
+  mask-image: linear-gradient(transparent, #000 85%);
+}
+.light p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  color: var(--dim);
+  font-size: 14px;
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
+.light p.away {
+  opacity: 0;
+}
+.tapped,
+.keyboard kbd {
+  display: none;
+}
+@media (hover: none) {
+  .typed {
+    display: none;
+  }
+  .tapped {
+    display: block;
+  }
+}
+@media (hover: hover) {
+  .keyboard kbd {
+    display: block;
+  }
+}
+
+.bed {
+  height: clamp(132px, 30dvh, 236px);
+  overflow: hidden;
+  touch-action: none;
+  cursor: pointer;
+  background: #0b0b0a;
+  border-top: 2px solid var(--track);
+  transition: border-color var(--fade);
+}
+.strip {
+  position: relative;
+  height: 100%;
+  will-change: transform;
+}
+.key {
+  position: absolute;
+  /* Deep enough to press without leaving the back edge. */
+  inset-block: -4px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-bottom: 11px;
+  color: #8a8982;
+  background: linear-gradient(#d9d7cf, var(--paper) 30%);
+  border-radius: 0 0 6px 6px;
+  box-shadow:
+    inset 0 0 0 0.5px #0b0b0a,
+    inset 0 -4px 0 #cfcdc4;
+  transition: transform 0.16s var(--ease);
+}
+.key.sharp {
+  z-index: 1;
+  bottom: 38%;
+  color: #8f8e88;
+  background: linear-gradient(#0d0d0c, #252523);
+  border-radius: 0 0 5px 5px;
+  box-shadow:
+    0 0 0 1px #0b0b0a,
+    0 4px 7px #0005,
+    inset 0 -5px 0 #323230;
+}
+/* Color lands with the note, then lets go slowly. Only opacity and
+   transforms move, so a chord costs no layout or paint. */
+.key::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    var(--track),
+    color-mix(in srgb, var(--track) 78%, white)
+  );
+  opacity: 0;
+  transition: opacity 0.34s ease-out;
+}
+.key.echo::before {
+  opacity: 0.42;
+  transition-duration: 0s;
+}
+.key.down {
+  color: #131312;
+  transform: translateY(3px);
+  transition-duration: 0s;
+}
+.key.down::before {
+  opacity: 1;
+  transition-duration: 0s;
+}
+.key kbd,
+.key small {
+  position: relative;
+  font: 11px var(--mono);
+  pointer-events: none;
+}
+.key small {
+  font-size: 10px;
+}
+.pads .key {
+  inset-block: 4px;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: 11px;
+  color: var(--dim);
+  background-color: #1f1f1d;
+  background-image: none;
+  box-shadow: inset 0 0 0 1px #343431;
+  text-align: center;
+}
+.pads .key.down {
+  color: #131312;
+}
+.pads .key small {
+  font: 12px Inter;
+}
+
+.take {
+  gap: 6px;
+  padding: 10px 14px;
+}
+.take button {
+  min-height: 40px;
+}
+.record {
+  color: var(--paper);
+  background: #232321;
+  padding-inline: 14px;
+  min-width: 98px;
+}
+.record i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+  transition: border-radius var(--fade);
+}
+.capturing .record,
+.capturing .record:hover {
+  background: var(--red);
+  color: #111;
+}
+.capturing .record i {
+  background: #111;
+  border-radius: 1px;
+}
+.loop {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 40px;
+  margin-inline: 6px;
+  overflow: hidden;
+  background: repeating-linear-gradient(
+    90deg,
+    #ffffff12 0 1px,
+    transparent 1px var(--bar)
+  );
+  border-block: 1px solid var(--line);
+}
+.loop i {
+  position: absolute;
+  height: 3px;
+  min-width: 2px;
+  border-radius: 1px;
+  background: var(--track);
+}
+.now {
+  position: absolute;
+  inset: 0;
+  border-left: 1px solid var(--red);
+  opacity: 0;
+  transition: opacity var(--fade);
+}
+.playing .now {
+  opacity: 1;
+}
+.toggle {
+  font-size: 12px;
+  gap: 7px;
+}
+.toggle::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--track);
+  transition:
+    background var(--fade),
+    transform var(--move) var(--ease);
+}
+.toggle[aria-pressed="false"]::before {
+  background: #4a4a47;
+  transform: scale(0.7);
+}
+.take .toggle[aria-pressed="false"] {
+  color: #71716e;
+}
+.take .bpm {
+  font: 12px var(--mono);
+}
+
+@media (max-width: 720px) {
+  .overlay.keyboard {
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+  }
+  .keyboard .panel {
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+    border-inline: 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .controls {
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .sounds {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .sounds button {
+    flex: 1;
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+  .midi {
+    margin-right: auto;
+  }
+  .octave {
+    margin-right: auto;
+  }
+  .controls button {
+    height: 44px;
+  }
+  .octave button,
+  .controls > button {
+    min-width: 44px;
+  }
+  .take {
+    flex-wrap: wrap;
+    padding: 8px;
+    gap: 4px;
+  }
+  .take button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .loop {
+    order: -1;
+    flex-basis: 100%;
+    margin: 0 0 4px;
+  }
+  .take .bpm {
+    margin-left: auto;
+  }
+  .pads .key {
+    border-width: 2px;
+  }
+  .pads .key small {
+    font-size: 10px;
+  }
+}
+@media (max-width: 380px) {
+  .take {
+    gap: 0;
+  }
+  .take button {
+    padding-inline: 6px;
+  }
+}
+/* A phone on its side: give the height to the keys. */
+@media (max-height: 480px) {
+  .light {
+    height: 15dvh;
+  }
+  .bed {
+    height: 42dvh;
+  }
+  .controls,
+  .take {
+    flex-wrap: nowrap;
+    padding-block: 4px;
+  }
+  .sounds,
+  .loop {
+    order: 0;
+    flex-basis: 0;
+    margin: 0;
+  }
+}

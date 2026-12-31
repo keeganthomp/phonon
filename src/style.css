@@ -743,6 +743,7 @@ button[aria-pressed="true"] {
   gap: 10px;
 }
 .mic-group,
+.hands,
 .prompt {
   border: 1px solid #383835;
   background: #131312;
@@ -756,6 +757,15 @@ button[aria-pressed="true"] {
   display: flex;
   align-items: stretch;
   width: 123px;
+}
+.hands {
+  width: 58px;
+  flex: none;
+  color: var(--paper);
+}
+.hands svg {
+  width: 21px;
+  height: 21px;
 }
 .mic {
   flex: 1;
@@ -1064,8 +1074,12 @@ aside input {
     gap: 6px;
   }
   .mic-group,
+  .hands,
   .prompt {
     height: 50px;
+  }
+  .hands {
+    width: 46px;
   }
   .mic-group {
     width: 118px;
