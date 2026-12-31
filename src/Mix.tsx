@@ -148,7 +148,7 @@ export function Volume(props: { studio: Studio; lane: number }) {
   );
 }
 
-export function Tempo(props: { studio: Studio }) {
+export function Tempo(props: { studio: Studio; disabled?: boolean }) {
   const { p, gestures, sessionLocked } = props.studio;
   const [active, activate] = createSignal(false);
   const [typing, type] = createSignal(false);
@@ -176,7 +176,7 @@ export function Tempo(props: { studio: Studio }) {
           classList={{ scrubbing: active() }}
           title="Drag to change tempo. Tap to type."
           aria-label={`Tempo, ${p().bpm} BPM`}
-          disabled={sessionLocked()}
+          disabled={props.disabled || sessionLocked()}
           {...events}
           onkeydown={(e) => {
             const by = +(e.key === "ArrowUp") - +(e.key === "ArrowDown");

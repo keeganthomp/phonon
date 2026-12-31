@@ -87,7 +87,7 @@ export function createStage(session: Session) {
         preview: (notes) => gestures.preview(withLane(score(), lane(), notes)),
         commit: (nudge) => gestures.commit({ lane: lane(), nudge }),
         revert: gestures.revert,
-        audition: (pitch) => void audition(score(), lane(), pitch),
+        audition: (pitch) => audition(score(), lane(), pitch),
         seek: transport.seek,
         message,
         select: choose,

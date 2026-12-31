@@ -23,7 +23,8 @@ const hooks = registerHooks({
            export let onset;
            export function update(p, play, seek, loop, onSound) { onset = play && seek === 0 ? onSound : undefined; }
            export async function init() {}
-           export async function audition() {}
+           export function audition() {}
+           export const live = { sound() {}, strike() {}, lift() {} };
            export function outputDelay() { return 0; }
            export function micLevel() { return 0; }`
         : id === "./art"

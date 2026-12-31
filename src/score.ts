@@ -45,12 +45,12 @@ export const kit = [
   "low tom",
   "rimshot",
 ];
-const keys = ["Keys", "Pulse", "Bells"];
+export const keyNames = ["Keys", "Pulse", "Bells"];
 export const pitches = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ");
 const drumRows = [74, 45, 14, 35, 4, 61, 26];
 
 export function trackName(score: Score, lane: number) {
-  if (lane === 0) return keys[score.style];
+  if (lane === 0) return keyNames[score.style];
   if (lane === synthLane && score.tracks[lane].length)
     return synthNames[score.synth];
   return names[lane];
@@ -204,7 +204,7 @@ export function validate(value: unknown, previous?: Score): Score {
     !within(bpm, minBpm, maxBpm) ||
     !isMixer(effects) ||
     !effects.every(validRack) ||
-    !isIndex(style, keys.length) ||
+    !isIndex(style, keyNames.length) ||
     !isIndex(synth, synthNames.length) ||
     !isMixer(levels) ||
     !levels.every((level) => within(level, 0, 1.5)) ||

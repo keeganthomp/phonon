@@ -26,6 +26,8 @@ for (const [key, id] of [
   [43, 6],
 ])
   kit.set(key, id);
+// The kit sound for a General MIDI drum key.
+export const kitSound = (key: number) => kit.get(key);
 
 function delta(out: number[], value: number, more = false) {
   if (value >= 128) delta(out, value >> 7, true);
@@ -221,7 +223,7 @@ class Part {
       note[0] = (note[0] * 4) / division;
       note[2] = Math.max(0.1, (note[2] * 4) / division);
       if (lane === drums) {
-        const id = kit.get(note[1]);
+        const id = kitSound(note[1]);
         if (!id) throw Error(`Drum key ${note[1]} isn't in Phonon's kit.`);
         note[1] = id;
       }

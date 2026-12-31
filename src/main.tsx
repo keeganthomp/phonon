@@ -15,6 +15,7 @@ import {
 } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
+import { Keyboard } from "./Keyboard";
 import { glide } from "./motion.ts";
 import { Mute, Tempo, TrackName, Volume } from "./Mix";
 import "./style.css";
@@ -534,6 +535,17 @@ function App() {
               </button>
             </Show>
           </div>
+          <Show when={!listening()}>
+            <button
+              class="hands"
+              title="Play the keyboard (K)"
+              aria-haspopup="dialog"
+              disabled={sessionLocked()}
+              onclick={studio.instrument.open}
+            >
+              <I n="piano" />
+            </button>
+          </Show>
           <Show
             when={automatic()}
             fallback={
@@ -654,6 +666,7 @@ function App() {
         onchange={load}
       />
       <Dialogs studio={studio} />
+      <Keyboard studio={studio} />
     </main>
   );
 }

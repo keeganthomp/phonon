@@ -11,6 +11,7 @@ import {
 import {
   batch,
   createEffect,
+  createMemo,
   createSignal as sig,
   onCleanup,
   onMount,
@@ -22,10 +23,13 @@ import {
   trackName,
   hasMusic,
   steps,
+  toSteps,
   type Score,
 } from "./score.ts";
 import { init, update, micLevel, outputDelay } from "./audio";
 import { createGestures } from "./gesture.ts";
+import { createInstrument } from "./instrument.ts";
+import { withClick } from "./sounds.ts";
 import { createStage, type StageRefs } from "./stage.ts";
 import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
@@ -306,8 +310,13 @@ export function createStudio() {
       : 0;
     return Math.min(steps(p()), pos() + (elapsed * p().bpm) / 15000);
   }
+  // The step leaving the speakers at a moment in performance time.
+  const heard = (at: number) =>
+    pos() + toSteps(at - sampled - outputDelay(), p().bpm);
+  const [clicking, setClicking] = sig(false);
+  const audible = createMemo(() => (clicking() ? withClick(p()) : p()));
   function syncAudio(at?: number, onSound?: OnSound) {
-    update(p(), playing(), at, loop(), onSound);
+    update(audible(), playing(), at, loop(), onSound);
   }
   function repeat(value: boolean) {
     setLoop(value);
@@ -319,6 +328,11 @@ export function createStudio() {
     peaks.fill(0);
     seek(n);
     syncAudio(n, onSound);
+  }
+  function restart() {
+    started = true;
+    play(true);
+    jump();
   }
   const prepare = () =>
     init((meter) => {
@@ -425,9 +439,7 @@ export function createStudio() {
   }
   const capture = createCapture({
     playhead(at) {
-      if (!playing()) return;
-      const elapsed = at - sampled - outputDelay();
-      return { step: pos() + (elapsed * p().bpm) / 15000, run };
+      if (playing()) return { step: heard(at), run };
     },
     prepare,
     score: p,
@@ -509,6 +521,35 @@ export function createStudio() {
       prepare,
       seek(step) {
         if (playing() || step !== Math.floor(pos())) jump(step);
+      },
+    },
+  });
+  const instrument = createInstrument({
+    score: p,
+    locked: sessionLocked,
+    message,
+    gestures,
+    undo: () => travel(true),
+    focus: () => stage.editing() ?? focus(p()),
+    transport: {
+      prepare,
+      playing,
+      heard,
+      toggle,
+      roll() {
+        setLoop(true);
+        if (playing()) return syncAudio();
+        restart();
+      },
+      restart,
+      stop() {
+        play(false);
+        jump();
+      },
+      click(on) {
+        if (on === clicking()) return;
+        setClicking(on);
+        syncAudio();
       },
     },
   });
@@ -647,7 +688,7 @@ export function createStudio() {
       playing,
       recording: capture.recording,
       busy: () => busy() || (capture.working() ? "Interpreting" : ""),
-      resting: () => stage.editing() !== undefined,
+      resting: () => stage.editing() !== undefined || instrument.shown(),
       peaks,
       changed,
       frame(now, levels) {
@@ -694,6 +735,7 @@ export function createStudio() {
       clearTimeout(timer);
     });
     window.onkeydown = (e) => {
+      if (instrument.shown()) return instrument.keydown(e);
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === "k" &&
@@ -737,6 +779,10 @@ export function createStudio() {
       if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
         travel(!e.shiftKey);
+      }
+      if (e.key === "k" && !e.metaKey && !e.ctrlKey && !rec()) {
+        e.preventDefault();
+        instrument.open();
       }
       if (e.key === "/" && !rec()) {
         e.preventDefault();
@@ -820,6 +866,8 @@ export function createStudio() {
     redoExample: () => !!example() && redo().at(-1)?.score === example(),
     toolLane,
     stage,
+    instrument,
+    playhead,
     gestures,
     requestAudio,
     talk,

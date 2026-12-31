@@ -316,6 +316,11 @@ impl Engine {
         if self.effects[lane].active() {
             self.sounded[lane][index] = event;
         }
+        self.strike(lane, event)
+    }
+
+    // Start one note now, from the score or from a player's hands.
+    fn strike(&mut self, lane: usize, event: Event) -> usize {
         let mut incoming = Voice::new(
             lane,
             event,
@@ -354,6 +359,18 @@ impl Engine {
         self.active |= 1 << slot;
         self.next = (slot + 1) % self.voices.len();
         slot
+    }
+
+    // Let a played key go. The note keeps its natural release.
+    pub fn lift(&mut self, lane: usize, pitch: f32) {
+        let mut mask = self.active;
+        while mask != 0 {
+            let voice = &mut self.voices[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            if voice.lane() == lane && voice.note.pitch == pitch && voice.held(self.dt) {
+                voice.hold(self.dt, 0.);
+            }
+        }
     }
 
     // Scan active slots once per span between attacks. Retain slot order
@@ -547,6 +564,28 @@ mod wasm {
         e.configure(index, level, knobs, replaced);
     }
 
+    // Play outside the grid. Infinite steps sustain until the key lifts.
+    // Render at least one block first so the engine knows its sample rate.
+    #[no_mangle]
+    pub unsafe extern "C" fn strike(lane: usize, pitch: u32, velocity: f32, steps: f32) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.strike(
+            lane.min(LANES - 1),
+            Event {
+                start: 0.,
+                pitch: pitch.min(127) as f32,
+                len: steps,
+                velocity: velocity.clamp(0., 1.),
+            },
+        );
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn lift(lane: usize, pitch: u32) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.lift(lane, pitch as f32);
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn grid() -> *mut f32 {
         std::ptr::addr_of_mut!(E.grid).cast()
@@ -637,6 +676,39 @@ mod tests {
         assert!(ratio(&pluck) > 1.5);
         assert!(ratio(&brass) < 0.3);
         assert!((0.6..1.2).contains(&ratio(&lead)));
+    }
+
+    #[test]
+    fn a_played_key_sustains_until_it_lifts() {
+        let mut e = Engine::new();
+        for lane in 0..LANES {
+            e.lane(lane, 1., 0., 0., 0., false);
+        }
+        let peak = |e: &mut Engine, blocks: usize| {
+            (0..blocks).fold(0_f32, |_, _| {
+                e.render(128, 48000., 96., 0);
+                e.out[..128].iter().fold(0., |top, x| top.max(x.abs()))
+            })
+        };
+        assert_eq!(peak(&mut e, 1), 0.);
+        let key = Event {
+            start: 0.,
+            pitch: 60.,
+            len: f32::INFINITY,
+            velocity: 0.8,
+        };
+        for lane in [PADS, 4] {
+            e.strike(lane, key);
+            assert!(peak(&mut e, 1) > 0., "sounds in its first block");
+            // Longer than the loop, and through a tempo change.
+            assert!(peak(&mut e, 8000) > 0.05);
+            e.render(128, 48000., 140., 0);
+            assert!(peak(&mut e, 10) > 0.05);
+            e.lift(lane, 61.);
+            assert!(peak(&mut e, 200) > 0.05, "only its own key lets go");
+            e.lift(lane, 60.);
+            assert_eq!(peak(&mut e, 200), 0.);
+        }
     }
 
     #[test]
