@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { reference, compare, swungHum } from "../src/model-check.ts";
-import { emptyScore } from "../src/score.ts";
-import { renderLoop, frameCount } from "../src/render.ts";
-import { sectionCue } from "../src/instructions.ts";
-import { interpretReply } from "../src/performance.ts";
-import { validTake } from "../src/take.ts";
-import { validAudio } from "../src/wave.ts";
+import { reference, compare, swungHum } from "../src/model/model-check.ts";
+import { emptyScore } from "../src/score/score.ts";
+import { renderLoop, frameCount } from "../src/audio/render.ts";
+import { sectionCue } from "../src/model/instructions.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { validTake } from "../src/model/take.ts";
+import { validAudio } from "../src/listen/wave.ts";
 
-const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+const wasm = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
 for (const lane of [0, 3])
   test(
     "model check renders and measures " +
@@ -28,7 +28,7 @@ for (const lane of [0, 3])
       assert.ok(samples.some((x) => Math.abs(x) > 0.05));
       const base = emptyScore();
       const self = (globalThis.self ??= {});
-      await import("../src/transcribe.worker.ts");
+      await import("../src/listen/transcribe.worker.ts");
       let clip;
       self.postMessage = (result) => (clip = result);
       t.after(() => {
@@ -100,7 +100,7 @@ test("the synthetic swung hum keeps its repeated pitch, accents, and offbeats in
   const source = reference(4);
   const notes = source.tracks[4];
   const self = (globalThis.self ??= {});
-  await import("../src/transcribe.worker.ts");
+  await import("../src/listen/transcribe.worker.ts");
   let clip;
   self.postMessage = (result) => (clip = result);
   t.after(() => {
@@ -132,7 +132,7 @@ test("the synthetic swung hum keeps its repeated pitch, accents, and offbeats in
 });
 
 test("edit check exercises the selected provider with an isolated loop and detects collateral changes", async (t) => {
-  const { checkEdit } = await import("../src/model-check.ts");
+  const { checkEdit } = await import("../src/model/model-check.ts");
   const provider = { vendor: "openai", model: "gpt-6.3-astra", models: [] };
   const calls = [];
   let response = { bpm: 100 };
@@ -157,7 +157,8 @@ test("edit check exercises the selected provider with an isolated loop and detec
 });
 
 test("comparison choices follow discovery, filter text models and avoid duplicate aliases", async () => {
-  const { createModels, comparisonModels } = await import("../src/models.ts");
+  const { createModels, comparisonModels } =
+    await import("../src/model/models.ts");
   const models = createModels();
   const ids = () => comparisonModels(models).map((c) => c.model);
   assert.deepEqual(ids(), []);

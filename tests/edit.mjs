@@ -9,8 +9,8 @@ import {
   setLevel,
   setTempo,
   withLane,
-} from "../src/edit.ts";
-import { emptyScore, kit, validate } from "../src/score.ts";
+} from "../src/editor/edit.ts";
+import { emptyScore, kit, validate } from "../src/score/score.ts";
 import { demo } from "./fixture.js";
 
 const score = { ...emptyScore(), bars: 2 };

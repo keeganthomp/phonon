@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { maxMidiBytes, readMidi, writeMidi } from "../src/midi.ts";
-import { emptyScore } from "../src/score.ts";
+import { maxMidiBytes, readMidi, writeMidi } from "../src/score/midi.ts";
+import { emptyScore } from "../src/score/score.ts";
 
 // Hand-encoded SMF fixtures, independent of the writer. Defaults to 96 PPQ.
 const hex = (bytes) => Buffer.from(bytes.replace(/\s/g, ""), "hex");

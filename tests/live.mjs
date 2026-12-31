@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LiveTrace } from "../src/live.ts";
+import { LiveTrace } from "../src/listen/live.ts";
 
 const sr = 48000;
 const block = 960;

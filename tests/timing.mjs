@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { timingReference } from "../src/timing.ts";
+import { timingReference } from "../src/listen/timing.ts";
 
 // Exercise the same attack pattern as sung syllables and mouth percussion.
 function guides(times, strength = () => 0.8, tempo) {

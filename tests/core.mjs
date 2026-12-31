@@ -1,14 +1,14 @@
-import { effectIds, processors } from "../src/effects.ts";
-import { agent } from "../src/models.ts";
+import { effectIds, processors } from "../src/score/effects.ts";
+import { agent } from "../src/model/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { grid, mix, reuseLanes } from "../src/schedule.ts";
+import { grid, mix, reuseLanes } from "../src/audio/schedule.ts";
 import { demo } from "./fixture.js";
-import { emptyScore, validate } from "../src/score.ts";
-import { applyPatch } from "../src/patch.ts";
+import { emptyScore, validate } from "../src/score/score.ts";
+import { applyPatch } from "../src/score/patch.ts";
 import { readFileSync } from "node:fs";
 
-const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+const wasm = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
 function engine(score) {
   const e = new WebAssembly.Instance(wasm).exports;
   const data = new Float32Array(e.memory.buffer, e.grid(), e.grid_len());

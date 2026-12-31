@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { complete, listModels } from "../server/providers.ts";
-import { audioCapable } from "../src/catalog.ts";
-import { takeInstructions } from "../src/instructions.ts";
-import { interpretReply } from "../src/performance.ts";
-import { emptyScore } from "../src/score.ts";
-import { audioClip } from "../src/wave.ts";
+import { audioCapable } from "../src/model/catalog.ts";
+import { takeInstructions } from "../src/model/instructions.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { emptyScore } from "../src/score/score.ts";
+import { audioClip } from "../src/listen/wave.ts";
 
 const model = "gpt-audio-1.5";
 const vendor = "openai";

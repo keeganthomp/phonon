@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { effectIds } from "../src/effects.ts";
-import { frameCount, renderLoop } from "../src/render.ts";
-import { emptyScore } from "../src/score.ts";
+import { effectIds } from "../src/score/effects.ts";
+import { frameCount, renderLoop } from "../src/audio/render.ts";
+import { emptyScore } from "../src/score/score.ts";
 import { worklet } from "./fixture.js";
 
-const mod = new WebAssembly.Module(readFileSync("src/core.wasm"));
+const mod = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
 const rms = (a) => Math.sqrt(a.reduce((sum, x) => sum + x * x, 0) / a.length);
 
 function afterEdit(before, after, at, frames, rate = 48000) {

@@ -3,7 +3,7 @@ node_modules/
 dist/
 build/
 target/
-src/core.wasm
+src/audio/core.wasm
 src-tauri/gen/
 src-tauri/icons/
 coverage/

@@ -1,4 +1,4 @@
-import type { Limit } from "../src/catalog.ts";
+import type { Limit } from "../src/model/catalog.ts";
 
 // The only errors a visitor may see: controlled messages and retry hints.
 export class ApiError extends Error {

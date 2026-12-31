@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { renderLoop } from "../src/render.ts";
-import { emptyScore, dry } from "../src/score.ts";
-import { takeInstructions, sectionCue as cueFor } from "../src/instructions.ts";
-import { isolate, partLanes } from "../src/part.ts";
-import { interpretReply } from "../src/performance.ts";
-import { validTake } from "../src/take.ts";
+import { renderLoop } from "../src/audio/render.ts";
+import { emptyScore, dry } from "../src/score/score.ts";
+import {
+  takeInstructions,
+  sectionCue as cueFor,
+} from "../src/model/instructions.ts";
+import { isolate, partLanes } from "../src/score/part.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { validTake } from "../src/model/take.ts";
 import { responseSchema } from "../server/schema.ts";
 
 const sectionCue = (...args) => cueFor(...args).text;
@@ -80,7 +83,7 @@ test("a shaped take can merge a scoop and supply a missed answer while keeping t
 });
 
 test("the rendered hook stays audible above sustained chords, bass and one-shot drums", async () => {
-  const wasm = new WebAssembly.Module(readFileSync("src/core.wasm"));
+  const wasm = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
   async function energy(score, lane) {
     let sum = 0;
     const tracks = score.tracks.map((notes, i) => (i === lane ? notes : []));
@@ -463,7 +466,7 @@ test("the final sustain crosses the bar line in the timing guide and rendered au
   assert.equal(score.tracks[4].at(-1)[2], 10.4);
   let peak = 0;
   renderLoop(
-    new WebAssembly.Module(readFileSync("src/core.wasm")),
+    new WebAssembly.Module(readFileSync("src/audio/core.wasm")),
     score,
     48000,
     (block, offset) => {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { responseSchema } from "../server/schema.ts";
-import { applyPatch } from "../src/patch.ts";
-import { interpretReply } from "../src/performance.ts";
-import { emptyScore } from "../src/score.ts";
+import { applyPatch } from "../src/score/patch.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { emptyScore } from "../src/score/score.ts";
 
 function session() {
   const score = emptyScore();

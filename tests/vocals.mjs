@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { measure } from "../src/listen.ts";
+import { measure } from "../src/listen/listen.ts";
 
 const rates = [16000, 44100, 48000];
 const tau = 2 * Math.PI;

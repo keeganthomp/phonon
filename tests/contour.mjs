@@ -8,7 +8,7 @@ import {
   pitchedLanes,
   synthNames,
   trackName,
-} from "../src/score.ts";
+} from "../src/score/score.ts";
 
 const notes = (...pitches) => pitches.map((pitch, i) => [i, pitch, 1]);
 function noteRows(lane, events) {

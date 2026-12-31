@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { modelText } from "../src/context.ts";
-import { agent } from "../src/models.ts";
-import { emptyScore, validate } from "../src/score.ts";
+import { modelText } from "../src/model/context.ts";
+import { agent } from "../src/model/models.ts";
+import { emptyScore, validate } from "../src/score/score.ts";
 import { demo } from "./fixture.js";
 
 function expand(text) {

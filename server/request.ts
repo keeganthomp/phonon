@@ -1,5 +1,5 @@
-import { isMap } from "../src/command.ts";
-import type { ModelInput } from "../src/context.ts";
+import { isMap } from "../src/score/command.ts";
+import type { ModelInput } from "../src/model/context.ts";
 import { fail } from "./failure.ts";
 import type { Guide } from "./guide.ts";
 

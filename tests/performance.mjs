@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { demo } from "./fixture.js";
-import { emptyScore, dry } from "../src/score.ts";
-import { sectionCue } from "../src/instructions.ts";
-import { isolate } from "../src/part.ts";
-import { interpretReply } from "../src/performance.ts";
-import { validTake } from "../src/take.ts";
-import { PhraseGate } from "../src/phrase.ts";
-import { perform } from "../src/models.ts";
+import { emptyScore, dry } from "../src/score/score.ts";
+import { sectionCue } from "../src/model/instructions.ts";
+import { isolate } from "../src/score/part.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { validTake } from "../src/model/take.ts";
+import { PhraseGate } from "../src/listen/phrase.ts";
+import { perform } from "../src/model/models.ts";
 
 const times = [0, 90, 200, 305, 400, 500];
 const take = {

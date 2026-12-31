@@ -1,9 +1,9 @@
-import { anyPitch, drum, midi } from "../src/adjust.ts";
-import type { ModelInput } from "../src/context.ts";
-import { rackSchema } from "../src/effects.ts";
-import { object, range, choice } from "../src/schema.ts";
-import { editTools, editLimit } from "../src/tools.ts";
-import { periods, transportCommands } from "../src/patch.ts";
+import { anyPitch, drum, midi } from "../src/score/adjust.ts";
+import type { ModelInput } from "../src/model/context.ts";
+import { rackSchema } from "../src/score/effects.ts";
+import { object, range, choice } from "../src/score/schema.ts";
+import { editTools, editLimit } from "../src/score/tools.ts";
+import { periods, transportCommands } from "../src/score/patch.ts";
 import {
   spokenCommands,
   subdivisions,
@@ -12,7 +12,7 @@ import {
   phraseStarts,
   type Phrase,
   type Target,
-} from "../src/take.ts";
+} from "../src/model/take.ts";
 import {
   activeLanes,
   drumLane,
@@ -26,7 +26,7 @@ import {
   synthLane,
   synthNames,
   type Score,
-} from "../src/score.ts";
+} from "../src/score/score.ts";
 import type { Guide } from "./guide.ts";
 
 const bars = range(1, maxBars, "integer");

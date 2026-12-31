@@ -1,12 +1,12 @@
-import { effectIds } from "../src/effects.ts";
+import { effectIds } from "../src/score/effects.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyPatch } from "../src/patch.ts";
-import { measure } from "../src/listen.ts";
-import { PhraseGate } from "../src/phrase.ts";
+import { applyPatch } from "../src/score/patch.ts";
+import { measure } from "../src/listen/listen.ts";
+import { PhraseGate } from "../src/listen/phrase.ts";
 import { demo, worklet } from "./fixture.js";
-import { emptyScore } from "../src/score.ts";
-import { changes, grid, reuseLanes, schedule } from "../src/schedule.ts";
+import { emptyScore } from "../src/score/score.ts";
+import { changes, grid, reuseLanes, schedule } from "../src/audio/schedule.ts";
 
 const drumPattern = JSON.stringify({
   tracks: {
@@ -495,7 +495,7 @@ test("Talk accounts for the last note's duration without splitting a skipped bea
 });
 
 test("keep the clock for held moves, future edits and removals, replay past-only changes", async () => {
-  const { auditionEdit } = await import("../src/schedule.ts");
+  const { auditionEdit } = await import("../src/audio/schedule.ts");
   const p = demo();
   p.tracks[0] = [
     [0, 69, 8],

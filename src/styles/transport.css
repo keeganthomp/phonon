@@ -1,0 +1,132 @@
+.project,
+.buttons {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+}
+.transport {
+  justify-content: space-between;
+  position: relative;
+  height: 56px;
+  color: var(--dim);
+  font: 12px var(--mono);
+  letter-spacing: 0.01em;
+}
+.transport strong {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--paper);
+}
+.tempo {
+  gap: 7px;
+}
+.bpm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 10px;
+  margin-left: -10px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.bpm:active:not(:disabled) {
+  transform: none;
+}
+.bpm:disabled {
+  opacity: 1;
+}
+.bpm.scrubbing {
+  color: var(--paper);
+}
+.bpm input {
+  width: 3ch;
+  padding: 0;
+  color: var(--paper);
+  font: 14px var(--mono);
+  border-bottom: 1px solid var(--dim);
+}
+em {
+  width: 1px;
+  height: 12px;
+  background: #41413d;
+  margin: 0 6px;
+}
+.buttons {
+  gap: 12px;
+}
+.play {
+  width: 50px;
+  height: 44px;
+  background: var(--paper);
+  color: #090908;
+}
+.play:hover,
+.send:hover:not(:disabled) {
+  background: white;
+  color: #090908;
+  transform: translateY(-1px);
+}
+.play path {
+  transform-origin: center;
+  transition:
+    transform 0.24s var(--ease),
+    opacity 0.16s;
+}
+.play path + path,
+.running .play path:first-child {
+  opacity: 0;
+  transform: scale(0.4);
+}
+.running .play path + path {
+  opacity: 1;
+  transform: scale(1);
+}
+.buttons button[aria-pressed="false"] {
+  color: #71716e;
+}
+@media (max-width: 720px) {
+  .transport,
+  .transport strong {
+    font-size: 10px;
+  }
+  .tempo {
+    gap: 3px;
+  }
+  em {
+    margin: 0 2px;
+  }
+  .buttons {
+    gap: 3px;
+  }
+  .buttons button {
+    height: 44px;
+    min-width: 38px;
+    padding: 6px;
+  }
+  .play {
+    width: 44px;
+  }
+  .bpm {
+    gap: 4px;
+  }
+  /* Below 16px, iOS zooms the page to a focused field. */
+  .bpm input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 380px) {
+  .model svg,
+  .tempo em {
+    display: none;
+  }
+  .tempo {
+    font-size: 9px;
+  }
+  .buttons {
+    gap: 0;
+  }
+  .time {
+    letter-spacing: -0.06em;
+  }
+}

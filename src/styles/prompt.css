@@ -1,0 +1,343 @@
+.desk {
+  position: relative;
+  width: min(100%, 1060px);
+  margin: 0 auto;
+  padding-bottom: max(15px, env(safe-area-inset-bottom), 2.4vh);
+}
+.empty .desk {
+  padding-bottom: max(24px, env(safe-area-inset-bottom), 7dvh);
+}
+.welcome {
+  text-align: center;
+  margin: 0 0 clamp(16px, 4dvh, 56px);
+}
+.welcome h1 {
+  font-size: clamp(28px, 5vw, 52px);
+  font-weight: 490;
+  letter-spacing: -0.055em;
+  line-height: 1.1;
+  margin: 0;
+}
+.welcome p {
+  color: var(--dim);
+  margin: 12px 0 0;
+  font-size: clamp(13px, 1.45vw, 16px);
+}
+.empty:not(.recording) .mic-group {
+  background: var(--paper);
+  border-color: var(--paper);
+}
+.empty:not(.recording) .mic-group button {
+  color: #131312;
+  border-color: #0002;
+}
+.empty:not(.recording) .mic-group button:hover {
+  background: #0001;
+}
+.example svg {
+  fill: currentColor;
+}
+.bottom,
+.examples {
+  max-width: 808px;
+  margin: auto;
+  gap: 10px;
+}
+.mic-group,
+.hands,
+.prompt {
+  border: 1px solid #383835;
+  background: #131312;
+  height: 58px;
+  border-radius: 4px;
+  transition:
+    border-color 0.18s,
+    background 0.18s;
+}
+.mic-group {
+  display: flex;
+  align-items: stretch;
+  width: 123px;
+}
+.hands {
+  width: 58px;
+  flex: none;
+  color: var(--paper);
+}
+.hands svg {
+  width: 21px;
+  height: 21px;
+}
+.mic {
+  flex: 1;
+  font-weight: 500;
+  color: var(--paper);
+}
+.mic i {
+  width: 10px;
+  height: 10px;
+}
+@media (hover: hover) {
+  .mic:hover {
+    background: #201714;
+    border-color: #86402f;
+  }
+}
+.recording .mic-group,
+.recording .mic {
+  background: var(--red);
+  color: #111;
+  border-color: var(--red);
+}
+.recording .mic i {
+  background: #111;
+  border-radius: 1px;
+}
+.prompt {
+  flex: 1;
+  min-width: 0;
+  padding: 7px;
+  gap: 10px;
+}
+.prompt:focus-within {
+  border-color: #96958f;
+  background: #181817;
+}
+.prompt input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 0 0 12px;
+  font-size: 15px;
+}
+.prompt input::placeholder {
+  color: #93928d;
+}
+.model {
+  font-size: 12px;
+  gap: 5px;
+}
+.send {
+  background: var(--paper);
+  height: 40px;
+  width: 40px;
+  color: #111;
+}
+.send:disabled {
+  opacity: 0.55;
+}
+.examples {
+  justify-content: center;
+  padding-top: 10px;
+}
+.examples button,
+.routing > :first-child,
+.prompt {
+  animation: appear 0.24s;
+}
+.examples button {
+  font-size: 12px;
+  color: #999994;
+  padding: 10px;
+}
+.examples button:hover {
+  color: var(--paper);
+}
+.options {
+  padding: 0 7px;
+  color: var(--dim);
+  border-left: 1px solid var(--line);
+}
+.options svg {
+  width: 14px;
+}
+.listening {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 14px;
+  animation: enter 0.23s var(--ease);
+  padding: 0 10px;
+  border-block: 1px solid var(--line);
+}
+.listening span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--paper);
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+.listening button {
+  margin-left: auto;
+  font-size: 12px;
+}
+.bars {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  height: 30px;
+}
+.bars i {
+  display: block;
+  height: 100%;
+  width: 2px;
+  transform: scaleY(0.09);
+  background: var(--red);
+  border-radius: 2px;
+}
+.target[aria-pressed="true"] {
+  color: var(--track);
+  box-shadow: inset 0 -1px var(--track);
+}
+.target:disabled {
+  opacity: 0.65;
+}
+/* The picker floats over the transport. No reflow or new audio context. */
+.model span {
+  max-width: clamp(112px, 17vw, 192px);
+  animation: enter 0.18s var(--ease);
+}
+.model[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.examples .recover {
+  color: var(--paper);
+}
+.examples .recover svg {
+  width: 14px;
+}
+.routing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 808px;
+  margin: 0 auto 4px;
+  color: var(--dim);
+  font-size: 12px;
+  height: 40px;
+}
+.routing button {
+  height: 100%;
+  padding-inline: 2px;
+}
+.routing .review,
+.routing .model:not(:disabled) {
+  color: var(--paper);
+}
+.routing .review svg {
+  width: 14px;
+}
+.routing button:disabled {
+  opacity: 0.65;
+}
+@media (max-width: 720px) {
+  .bottom {
+    gap: 6px;
+  }
+  .mic-group,
+  .hands,
+  .prompt {
+    height: 50px;
+  }
+  .hands {
+    width: 46px;
+  }
+  .mic-group {
+    width: 118px;
+  }
+  .mic {
+    padding: 4px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .mic i {
+    width: 8px;
+    height: 8px;
+  }
+  .prompt {
+    padding: 2px;
+    gap: 2px;
+  }
+  .prompt input {
+    padding-left: 2px;
+    font-size: 16px;
+  }
+  .send {
+    width: 44px;
+    height: 44px;
+    padding: 6px;
+  }
+  .examples {
+    gap: 4px;
+    padding-top: 2px;
+  }
+  .examples button {
+    min-height: 44px;
+    padding: 0 4px;
+    font-size: 11px;
+  }
+  .options {
+    width: 44px;
+  }
+  .mic svg {
+    width: 15px;
+  }
+  .listening {
+    gap: 7px;
+    padding: 0 2px;
+  }
+  .bars {
+    gap: 1px;
+    height: 21px;
+  }
+  .bars i {
+    width: 1px;
+  }
+  .listening span {
+    font-size: 12px;
+  }
+  .listening button {
+    padding: 5px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .model span {
+    max-width: 42vw;
+  }
+  .routing {
+    height: 44px;
+    margin-bottom: 0;
+  }
+  .examples .target {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 380px) {
+  .examples button {
+    font-size: 10px;
+    padding-inline: 3px;
+  }
+  .mic-group {
+    width: 96px;
+  }
+  .mic {
+    gap: 1px;
+    font-size: 11px;
+  }
+  .listening button svg,
+  .mic svg {
+    display: none;
+  }
+}
+@media (max-height: 630px) {
+  .desk,
+  .empty .desk {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .welcome {
+    margin-bottom: 10px;
+  }
+}
