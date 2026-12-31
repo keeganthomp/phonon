@@ -91,7 +91,12 @@ function App() {
       .join(":");
   return (
     <main
-      classList={{ recording: !!rec(), running: playing(), empty: empty() }}
+      classList={{
+        recording: !!rec(),
+        running: playing(),
+        empty: empty(),
+        voicing: active() || working(),
+      }}
     >
       <header>
         <b>phonon</b>

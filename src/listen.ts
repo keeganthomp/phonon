@@ -135,6 +135,11 @@ function contour(input: Float32Array, sr: number, noisy: boolean) {
   };
 }
 
+// Pitch at the middle of one short window, for display while recording.
+export function pitchOf(window: Float32Array, sr: number) {
+  return contour(window, sr, false)(window.length / 2);
+}
+
 // Measure 10 ms energy and spectral change before locating individual attacks.
 function scan(input: Float32Array, sr: number, bpm: number) {
   if (
