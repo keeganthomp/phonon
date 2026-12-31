@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import { colors } from "../art/palette.ts";
 import { Mute, Volume } from "../editor/Mix.tsx";
 import { modelName } from "../model/catalog.ts";
+import { onDevice } from "../model/models.ts";
 import { trackName } from "../score/score.ts";
 import { I } from "../ui/Icon.tsx";
 import type { Studio } from "./studio.ts";
@@ -108,12 +109,14 @@ function Editor(props: { studio: Studio; lane: number }) {
 }
 
 function Message(props: { studio: Studio }) {
-  const { accent, busy, capture, provider, toast } = props.studio;
+  const { accent, busy, capture, listener, toast } = props.studio;
   const { active, listening, manual, working } = capture;
   const text = () => {
     if (capture.opening()) return "Opening mic…";
     if (capture.notice() || busy()) return capture.notice() || busy();
-    if (working()) return modelName(provider()!.model) + " · Interpreting…";
+    // This device answers too fast to announce.
+    if (working() && !onDevice(listener()))
+      return modelName(listener().model) + " · Interpreting…";
     if (manual()) return capture.mode() + "  ·  Tap stop to finish";
     if (active()) return "";
     return toast() || (!listening() && capture.review()?.failure);

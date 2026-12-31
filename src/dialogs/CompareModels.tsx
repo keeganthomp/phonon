@@ -2,11 +2,8 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "../audio/audio.ts";
 import { modelName } from "../model/catalog.ts";
 import { I } from "../ui/Icon.tsx";
-import {
-  comparisonModels,
-  providerName,
-  type Provider,
-} from "../model/models.ts";
+import { comparisonModels } from "../model/connections.ts";
+import { providerName, type Provider } from "../model/models.ts";
 import { partLanes } from "../score/part.ts";
 import { trackName } from "../score/score.ts";
 import type { Studio } from "../studio/studio.ts";

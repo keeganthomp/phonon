@@ -1,5 +1,5 @@
 import type { Timings } from "../model/latency.ts";
-import type { Provider } from "../model/models.ts";
+import type { Listener } from "../model/models.ts";
 import { takes, type Phrase } from "../model/take.ts";
 import { isolate, partLanes, type Part } from "../score/part.ts";
 import { draft, synthLane, type Score } from "../score/score.ts";
@@ -21,7 +21,7 @@ export type Review = Prepared & {
   previous?: Version;
   base: Score;
   current: Score;
-  provider: Provider;
+  provider: Listener;
   elapsed?: number;
   failure?: string;
   limited?: boolean;

@@ -7,12 +7,17 @@ export type Vendor = "openai" | "gemini";
 // Why a provider turned down a request that could work later.
 export type Limit =
   "daily" | "allocation" | "quota" | "rate" | "busy" | "unavailable";
+// The connection itself ran out. Only entering the key again helps.
+export const expired = "expired";
 export const comparisonIds: Record<Vendor, string[]> = {
   openai: [astra, chatAudioModel],
   gemini: [flashLite, helium],
 };
+export const deviceModel = "on-device";
 export function modelName(id: string) {
   switch (id) {
+    case deviceModel:
+      return "This device";
     case flashLite:
       return "Gemini 3.5 Flash-Lite";
     case helium:

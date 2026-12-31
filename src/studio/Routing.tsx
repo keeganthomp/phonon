@@ -73,11 +73,11 @@ export function Routing(props: { studio: Studio }) {
         ref={(el) => (refs.picker = el)}
         aria-haspopup="dialog"
         aria-expanded={props.studio.popup() === "Model"}
-        title="Select model"
+        title={provider() ? "Select model" : "Connect a model"}
         disabled={sessionLocked()}
         onclick={() => open("Model")}
       >
-        <Show when={provider()?.model || "Choose model"} keyed>
+        <Show when={provider()?.model || "Connect a model"} keyed>
           {(model) => <span>{modelName(model)}</span>}
         </Show>
         <I n="down" />
