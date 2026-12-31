@@ -9,11 +9,13 @@ export type Motion = {
   playing: () => boolean;
   recording: () => string;
   busy: () => string;
+  // Behind the note editor, where a finger needs the frame more.
+  resting: () => boolean;
   peaks: Float32Array;
   changed: Float64Array;
   frame: (now: number, level: Float32Array) => void;
 };
-export function sculpture(el: HTMLDivElement, state: Motion) {
+export function sculpture(el: HTMLElement, state: Motion) {
   const weave = new Weave();
   const primary = createRenderer(weave),
     detail = new Detail();
@@ -21,6 +23,8 @@ export function sculpture(el: HTMLDivElement, state: Motion) {
   let renderer = primary,
     last = 0,
     id = 0,
+    beat = 0,
+    rested = false,
     movingUntil = 0,
     dirty = true,
     previous: Score | undefined;
@@ -69,18 +73,24 @@ export function sculpture(el: HTMLDivElement, state: Motion) {
     )
       return;
     last = ms;
-    if (!reduced && !idle && elapsed < 200 && detail.sample(elapsed))
+    // Behind the editor the ribbon is too light to say what the machine can do.
+    if (!reduced && !idle && !rested && elapsed < 200 && detail.sample(elapsed))
       dirty = true;
-    if (!reduced || !idle) {
+    if (rested !== state.resting()) {
+      rested = !rested;
+      dirty = true;
+    }
+    const rest = rested && !dirty && beat++ % 2 > 0;
+    if ((!reduced || !idle) && !rest) {
       if (dirty)
         renderer.size(
           Math.max(1, el.clientWidth),
           Math.max(1, el.clientHeight),
-          detail.ratio(),
+          rested ? Math.min(devicePixelRatio, 0.8) : detail.ratio(),
         );
       weave.compute(
         state,
-        Math.min(reduced ? 0.08 : 0.044, elapsed * 0.001),
+        Math.min(reduced ? 0.08 : 0.044, elapsed * (rested ? 0.002 : 0.001)),
         reduced,
         renderer.step,
       );

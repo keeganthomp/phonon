@@ -8,7 +8,13 @@ import {
   retryModel,
   type Provider,
 } from "./models.ts";
-import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
+import {
+  batch,
+  createEffect,
+  createSignal as sig,
+  onCleanup,
+  onMount,
+} from "solid-js";
 import {
   emptyScore,
   readScore,
@@ -19,6 +25,8 @@ import {
   type Score,
 } from "./score.ts";
 import { init, update, micLevel, outputDelay } from "./audio";
+import { createGestures } from "./gesture.ts";
+import { createStage, type StageRefs } from "./stage.ts";
 import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
 import { destinations, type Take, type Target } from "./performance.ts";
@@ -44,12 +52,16 @@ function mono(buffer: AudioBuffer) {
 }
 
 export function createStudio() {
-  let saved: { score: Score; name: string } | null,
+  let saved: { score: Score; name: string; faders?: unknown } | null,
     sampled = 0,
     started = false;
   try {
     const parsed = JSON.parse(localStorage.phonon);
-    saved = { score: readScore(parsed.score), name: String(parsed.name) };
+    saved = {
+      score: readScore(parsed.score),
+      name: String(parsed.name),
+      faders: parsed.faders,
+    };
   } catch {
     saved = null;
   }
@@ -69,9 +81,9 @@ export function createStudio() {
     [pendingPrompt, setPendingPrompt] = sig(""),
     [audioIntent, setAudioIntent] = sig<AudioIntent>(),
     [loop, setLoop] = sig(true);
-  const refs = {} as {
-    art: HTMLDivElement;
+  const refs = {} as StageRefs & {
     desk: HTMLElement;
+    art: HTMLElement;
     bars?: HTMLDivElement;
     picker: HTMLButtonElement;
     input: HTMLInputElement;
@@ -150,6 +162,7 @@ export function createStudio() {
       localStorage.phonon = JSON.stringify({
         score: original?.score ?? p(),
         name: original?.project?.name ?? title(),
+        faders: gestures.faders,
       });
     } catch {
       message("Local storage unavailable. Export a project to save.");
@@ -172,6 +185,7 @@ export function createStudio() {
     onSound?: OnSound,
   ) =>
     batch(() => {
+      gestures.commit();
       const before = p();
       // History already holds immutable scores with their exact lane identities
       // and follow-up focus. Rebuilding them would break both associations.
@@ -255,7 +269,42 @@ export function createStudio() {
     });
   }
   function travel(back: boolean) {
+    if (gestures.active()) return;
     if (!locked() && !capture.active()) moveHistory(back);
+  }
+
+  const gestures = createGestures(
+    {
+      score: p,
+      locked: () => sessionLocked(),
+      show(score) {
+        // A new tempo or an undone one breaks the current pass of the loop.
+        if (p().bpm !== score.bpm) run++;
+        set(score);
+        syncAudio();
+      },
+      record(base, score, lane = focus(base), extend) {
+        batch(() => {
+          set(score);
+          if (lane !== undefined && score.tracks[lane].length)
+            recent.set(score, lane);
+          if (!extend) U([...undo().slice(-49), { score: base }]);
+          R([]);
+          if (!hasMusic(score) && playing()) {
+            play(false);
+            jump();
+          } else syncAudio();
+          save();
+        });
+      },
+    },
+    saved?.faders,
+  );
+  function playhead() {
+    const elapsed = playing()
+      ? Math.max(0, Math.min(35, performance.now() - sampled))
+      : 0;
+    return Math.min(steps(p()), pos() + (elapsed * p().bpm) / 15000);
   }
   function syncAudio(at?: number, onSound?: OnSound) {
     update(p(), playing(), at, loop(), onSound);
@@ -447,6 +496,26 @@ export function createStudio() {
     !!busy() || capture.working() || capture.opening() || capture.manual();
   const sessionLocked = () => locked() || capture.automatic();
   const finish = capture.finish;
+  const stage = createStage({
+    score: p,
+    locked: sessionLocked,
+    message,
+    refs,
+    gestures,
+    transport: {
+      playing,
+      position: pos,
+      playhead,
+      prepare,
+      seek(step) {
+        if (playing() || step !== Math.floor(pos())) jump(step);
+      },
+    },
+  });
+  // The voice needs the stage.
+  createEffect(() => {
+    if (rec() || capture.opening()) stage.close();
+  });
   function loadSession(score: Score, name: string) {
     open("");
     capture.discard();
@@ -468,7 +537,7 @@ export function createStudio() {
         started = true;
         loadSession(score, glint.name);
         setExample(p());
-        message("Tap a track name to edit it");
+        message("Tap a track to edit its notes");
       });
     } catch (e) {
       error(e);
@@ -578,6 +647,7 @@ export function createStudio() {
       playing,
       recording: capture.recording,
       busy: () => busy() || (capture.working() ? "Interpreting" : ""),
+      resting: () => stage.editing() !== undefined,
       peaks,
       changed,
       frame(now, levels) {
@@ -598,12 +668,7 @@ export function createStudio() {
               "scaleY(" + (0.09 + history[i] * 0.91) + ")";
         }
         if (!width) return;
-        const elapsed = playing()
-          ? Math.max(0, Math.min(35, now - sampled))
-          : 0;
-        const end = steps(p());
-        const step = Math.min(end, pos() + (elapsed * p().bpm) / 15000);
-        const x = (width * step) / end;
+        const x = (width * playhead()) / steps(p());
         if (x !== lastX) {
           head.style.transform = "translate3d(" + x + "px,0,0)";
           lastX = x;
@@ -640,11 +705,20 @@ export function createStudio() {
         open(popup() ? "" : "Model");
         return;
       }
+      if (
+        !popup() &&
+        (e.target as HTMLElement).tagName !== "INPUT" &&
+        stage.key(e)
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape") {
         if (popup()) open("");
         else if (pendingEdit()) pendingEdit()!.abort();
         else if (rec() || capture.opening() || capture.working())
           capture.cancel();
+        else stage.close();
       }
       if ((e.target as HTMLElement).tagName === "INPUT" || popup()) return;
       if (
@@ -745,6 +819,8 @@ export function createStudio() {
     inExample,
     redoExample: () => !!example() && redo().at(-1)?.score === example(),
     toolLane,
+    stage,
+    gestures,
     requestAudio,
     talk,
     selectModel,

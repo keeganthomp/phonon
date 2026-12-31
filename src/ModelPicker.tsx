@@ -118,7 +118,9 @@ export function ModelPicker(props: { studio: Studio }) {
   onMount(() => {
     const panel = tray.closest("dialog")!;
     const place = () => {
-      const box = refs.picker.getBoundingClientRect();
+      // The note editor covers the model button. Rise from the prompt instead.
+      const anchor = refs.picker.offsetParent ? refs.picker : refs.input;
+      const box = anchor.getBoundingClientRect();
       panel.style.setProperty(
         "--right",
         Math.max(16, window.innerWidth - box.right - 8) + "px",

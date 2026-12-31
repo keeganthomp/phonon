@@ -4,7 +4,7 @@ import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
 import { outputTime, schedule } from "./schedule.ts";
 import type { OnSound } from "./latency.ts";
-import type { Score } from "./score.ts";
+import { dry, type Score } from "./score.ts";
 const mod = fetch(file)
   .then((r) => r.arrayBuffer())
   .then((b) => WebAssembly.compile(b));
@@ -40,6 +40,45 @@ export async function init(cb: (meter: Float64Array | null) => void) {
   }
   await ctx.resume();
   await ready;
+}
+// Play one note outside the loop, so an edit can be heard while paused.
+// Rendered through the same engine, then kept for the next pass over the key.
+const heard = new Map<string, AudioBuffer>();
+let ringing: GainNode | undefined;
+export async function audition(p: Score, lane: number, pitch: number) {
+  if (!ctx || ctx.state !== "running") return;
+  const key = [lane, pitch, p.style, p.synth].join();
+  const core = await mod;
+  let buffer = heard.get(key);
+  if (!buffer) {
+    const note: Score = {
+      ...p,
+      bars: 1,
+      bpm: 220,
+      effects: p.effects.map(dry),
+      levels: p.levels.map(() => 1),
+      tracks: p.tracks.map((_, i) => (i === lane ? [[0, pitch, 4, 0.8]] : [])),
+    };
+    buffer = ctx.createBuffer(
+      1,
+      frameCount(note, ctx.sampleRate),
+      ctx.sampleRate,
+    );
+    const samples = buffer.getChannelData(0);
+    renderLoop(core, note, ctx.sampleRate, (block, i) => samples.set(block, i));
+    if (heard.size > 63) heard.delete(heard.keys().next().value!);
+    heard.set(key, buffer);
+  }
+  const now = ctx.currentTime;
+  // Hand over between keys without a click.
+  ringing?.gain.setTargetAtTime(0, now, 0.012);
+  const gain = (ringing = ctx.createGain());
+  gain.gain.value = 0.8 * (p.levels[lane] || 0.7);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(gain).connect(ctx.destination);
+  source.onended = () => gain.disconnect();
+  source.start();
 }
 // How long a sound takes to leave the speakers after the engine renders it.
 export function outputDelay() {

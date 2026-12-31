@@ -148,6 +148,7 @@ header b {
   min-height: 0;
 }
 .art {
+  transform-origin: top;
   position: absolute;
   inset: 3% 1%;
   pointer-events: none;
@@ -168,6 +169,145 @@ canvas {
 }
 .voicing .art canvas:not(.trail) {
   opacity: 0.22;
+}
+/* Editing takes over the stage. The ribbon keeps moving faintly behind it. */
+.editing .art canvas:not(.trail) {
+  opacity: 0.09;
+}
+.editing .status,
+.editing .help,
+.editing .routing,
+.editing .examples {
+  display: none;
+}
+.editor {
+  position: absolute;
+  inset: 10px 0 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s;
+}
+.editing .editor {
+  opacity: 1;
+  pointer-events: auto;
+  animation: appear 0.24s;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 46px;
+  gap: 4px;
+  font-size: 13px;
+}
+.tools button {
+  min-width: 44px;
+  height: 44px;
+}
+.tools .mute,
+.tools b {
+  color: var(--track);
+}
+.tools .mute {
+  margin-left: -12px;
+}
+.tools b {
+  font-weight: 500;
+  font-size: 15px;
+}
+.tools .gap {
+  flex: 1;
+}
+.tools .done {
+  color: var(--paper);
+  font-weight: 500;
+  margin-right: -9px;
+}
+.trash.away {
+  opacity: 0;
+  transform: scale(0.8);
+}
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 14px;
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+.volume input {
+  appearance: none;
+  width: clamp(84px, 14vw, 150px);
+  height: 44px;
+  margin: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.volume input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--track) var(--fill),
+    #3a3a37 var(--fill)
+  );
+}
+.volume input::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--track) var(--fill),
+    #3a3a37 var(--fill)
+  );
+}
+.volume input::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform 0.16s var(--ease);
+}
+.volume input::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--paper);
+}
+.volume input:active::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+.volume input:focus-visible {
+  outline: 1px solid var(--paper);
+}
+.notes {
+  flex: 1;
+  min-height: 0;
+  cursor: copy;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.hint {
+  position: absolute;
+  inset: 50% 0 auto;
+  margin: 0;
+  text-align: center;
+  color: var(--dim);
+  pointer-events: none;
+}
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .status,
 .help {
@@ -314,6 +454,32 @@ main:not(.welcoming) .welcome {
 .tempo {
   gap: 7px;
 }
+.bpm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 10px;
+  margin-left: -10px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.bpm:active:not(:disabled) {
+  transform: none;
+}
+.bpm:disabled {
+  opacity: 1;
+}
+.bpm.scrubbing {
+  color: var(--paper);
+}
+.bpm input {
+  width: 3ch;
+  padding: 0;
+  color: var(--paper);
+  font: 14px var(--mono);
+  border-bottom: 1px solid var(--dim);
+}
 em {
   width: 1px;
   height: 12px;
@@ -361,51 +527,108 @@ button[aria-pressed="true"] {
   margin: clamp(12px, 2.5vh, 28px) 0 clamp(10px, 2vh, 22px);
   --h: clamp(26px, 3.6vh, 40px);
 }
+/* The name opens the notes, and its underline is the fader. */
 .labels {
-  width: 113px;
-  padding-top: 23px;
+  width: 132px;
+  padding: 23px 14px 0 0;
   font-size: 12px;
 }
-.labels button {
-  width: calc(100% - 4px);
-  padding: 0;
-  justify-content: flex-start;
-  color: var(--track);
+.labels .label {
+  display: flex;
   height: var(--h);
-  gap: 12px;
+  color: var(--track);
+}
+.labels button {
+  color: inherit;
+  padding: 0;
+}
+.labels .mute {
+  width: 34px;
+  flex: none;
+}
+.mute svg {
+  width: 15px;
+  opacity: 0.62;
+  transition: opacity 0.18s;
+}
+.mute:hover svg,
+.mute[aria-pressed="true"] svg {
+  opacity: 1;
+}
+.labels .name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 6px;
   position: relative;
+  padding-left: 6px;
+  touch-action: none;
+  transition:
+    color 0.18s,
+    background 0.18s;
+}
+.labels .name:active {
+  transform: none;
+}
+.labels .open .name {
+  background: color-mix(in srgb, var(--track) 9%, transparent);
+}
+@media (hover: hover) {
+  .labels button:hover:enabled {
+    background: color-mix(in srgb, var(--track) 9%, transparent);
+  }
+}
+.labels .scrubbing {
+  cursor: ew-resize;
+  font-family: var(--mono);
 }
 .labels button:disabled {
   opacity: 1;
 }
-.labels button.vacant {
+.labels .vacant {
   color: var(--dim);
   opacity: 0.65;
 }
-.labels button:enabled:hover {
-  background: color-mix(in srgb, var(--track) 9%, transparent);
+.labels .muted .name {
+  opacity: 0.5;
 }
 .labels small,
 .ruler {
   font: 10px var(--mono);
   color: #8b8a85;
 }
-.labels .fx {
-  color: var(--track);
+.labels small {
+  margin-left: auto;
+  padding-right: 6px;
+  color: inherit;
+  opacity: 0.6;
 }
-.labels i {
+.fader,
+.fader i {
   position: absolute;
-  right: 14px;
-  width: 16px;
+  inset: auto 0 0;
   height: 2px;
   background: var(--track);
   transform-origin: left;
+}
+.fader {
+  left: 6px;
+  bottom: 3px;
+  background: color-mix(in srgb, var(--track) 30%, transparent);
+  transition: transform 0.2s var(--ease);
+}
+.scrubbing .fader {
+  transition: none;
+}
+.vacant .fader {
+  opacity: 0;
+}
+.fader i {
   transform: scaleX(0);
 }
 .music {
   flex: 1;
   position: relative;
-  cursor: crosshair;
   user-select: none;
   touch-action: manipulation;
   background: repeating-linear-gradient(
@@ -416,9 +639,18 @@ button[aria-pressed="true"] {
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
+/* Reach past the numbers, so scrubbing doesn't need a precise finger. */
 .ruler {
+  position: relative;
   height: 23px;
   display: flex;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.ruler::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 0;
 }
 .ruler span {
   width: var(--column);
@@ -434,10 +666,43 @@ button[aria-pressed="true"] {
   position: relative;
   height: var(--h);
   border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.lane::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--track);
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+@media (hover: hover) {
+  .lane:hover::before {
+    opacity: 0.05;
+  }
+}
+.lane i {
   transition: opacity 0.28s;
 }
-.lane.muted {
-  opacity: 0.13;
+.lane.muted i {
+  opacity: 0.13 !important;
+}
+/* What the note editor is showing. */
+.window {
+  position: absolute;
+  inset: 23px 0 auto;
+  height: var(--h);
+  overflow: hidden;
+  pointer-events: none;
+  transition: transform 0.26s var(--ease);
+  animation: appear 0.24s;
+}
+.window i {
+  display: block;
+  height: 100%;
+  background: var(--track);
+  opacity: 0.16;
+  transform-origin: left;
 }
 .lane i {
   position: absolute;
@@ -459,6 +724,7 @@ button[aria-pressed="true"] {
   bottom: -1px;
   background: var(--red);
   width: 1px;
+  pointer-events: none;
   will-change: transform;
 }
 .head:before {
@@ -500,9 +766,11 @@ button[aria-pressed="true"] {
   width: 10px;
   height: 10px;
 }
-.mic:hover {
-  background: #201714;
-  border-color: #86402f;
+@media (hover: hover) {
+  .mic:hover {
+    background: #201714;
+    border-color: #86402f;
+  }
 }
 .recording .mic-group,
 .recording .mic {
@@ -703,7 +971,12 @@ aside input {
     display: none;
   }
   nav button {
+    width: 44px;
+    height: 44px;
     padding: 6px;
+  }
+  nav {
+    margin-right: -12px;
   }
   nav svg {
     width: 15px;
@@ -733,26 +1006,56 @@ aside input {
     gap: 3px;
   }
   .buttons button {
+    height: 44px;
+    min-width: 38px;
     padding: 6px;
   }
   .play {
-    width: 40px;
-    height: 38px;
+    width: 44px;
   }
   .roll {
-    --h: clamp(25px, 3.5dvh, 30px);
+    --h: clamp(30px, 4.9dvh, 42px);
     margin: 12px 0 8px;
   }
   .labels {
-    width: 62px;
+    width: 84px;
+    padding-right: 6px;
     font-size: 11px;
   }
   .labels small {
     display: none;
   }
-  .labels i {
-    width: 10px;
-    right: 3px;
+  .labels .mute {
+    margin-left: -8px;
+  }
+  .labels .name {
+    padding-left: 3px;
+  }
+  .fader {
+    left: 3px;
+  }
+  .editor {
+    inset: 4px -8px 0;
+  }
+  .tools {
+    gap: 0;
+  }
+  .tools .mute {
+    margin-left: -6px;
+  }
+  .tools button span,
+  .volume span {
+    display: none;
+  }
+  .volume {
+    margin-left: 10px;
+  }
+  .bpm {
+    gap: 4px;
+  }
+  /* Below 16px, iOS zooms the page to a focused field. */
+  .bpm input {
+    font-size: 16px;
   }
   .ruler span {
     padding-left: 3px;
@@ -1321,8 +1624,10 @@ aside .parts .target {
   min-height: 44px;
   animation: appear 0.16s;
 }
-.tool-grid button:hover {
-  background: #30302e;
+@media (hover: hover) {
+  .tool-grid button:hover {
+    background: #30302e;
+  }
 }
 .tool-grid small {
   font: 12px var(--mono);
