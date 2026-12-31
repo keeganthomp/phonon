@@ -24,20 +24,28 @@ This example runs six sequential interpretations. You can also select `--model g
 - `absolute` compares local measurements against the recording clock. `aligned` shifts the first onset of each sequence to zero so a loop can omit leading silence. Compare models with `aligned.local`. There is no tempo fitting or transposition.
 - `A1` and `A2` are independent human annotations. Each event matches at most once within ±50 ms. `onsetF1` checks timing. `noteF1` also requires the same nearest MIDI pitch. Both pool counts across clips and use twice the matches divided by expected plus predicted events. `extra` and `missed` use the stricter match.
 - Only the validated lead is scored. `leads` counts chosen instruments. Drum hits can match attacks only. Empty or rejected musical results contribute zero matches and count toward `empty`.
+- `annotators` scores A2 against A1 the same way, on the recording clock. Trained musicians only agree on about 71% of these notes, so a score near that is close to the ceiling for this data.
 - `p50Ms` and `p95Ms` measure local analysis or the model request through score interpretation. Audio encoding, playback and device latency are excluded.
 
 Record the revision, clip limit and model IDs alongside comparisons. A strict transcription score can penalize deliberate rhythm repairs. This corpus covers solo singing. Beatboxing, mix quality, first audible sound, actual cost and listener preference need separate checks.
 
 ## Local regression check
 
-Absolute timing on all 40 excerpts, comparing the previous detector at `d28b6c7` with the change to octave tracking and note boundaries. Both runs used the same script and WAVs.
+Absolute timing on all 40 excerpts, comparing the detector at `468b958` with the note decoder that replaced its pitch-change thresholds. Both runs used the same script and WAVs.
 
 | Reference |         Note F1 |        Onset F1 |     Extra |    Missed |
 | --------- | --------------: | --------------: | --------: | --------: |
-| A1        | 69.52% → 70.21% | 81.35% → 81.53% | 241 → 218 | 300 → 303 |
-| A2        | 65.49% → 66.05% | 77.95% → 78.34% | 322 → 300 | 243 → 247 |
+| A1        | 70.21% → 70.81% | 81.53% → 83.47% | 218 → 185 | 303 → 313 |
+| A2        | 66.05% → 70.03% | 78.34% → 82.53% | 300 → 240 | 247 → 230 |
 
-The detector returned 832 notes, down from 858. It produced fewer spurious notes at the cost of a few more misses. These recordings informed tuning. The figures measure local detection on development data. They do not measure model quality or generalization to new singers.
+The earlier detector was tuned on these excerpts, so they flatter it. The complete recordings are a fairer test. The decoder was tuned on the 22 recordings by odd-numbered singers, then frozen and scored once on the 18 by even-numbered singers.
+
+| Complete recordings |     Note F1, A1 |     Note F1, A2 | A2 against A1 |
+| ------------------- | --------------: | --------------: | ------------: |
+| Tuning singers      | 70.35% → 73.92% | 67.22% → 72.34% |        74.54% |
+| Held-out singers    | 68.79% → 72.24% | 62.99% → 66.37% |        67.41% |
+
+Resampling the 14 held-out singers puts the average gain between 1.4 and 4.9 points. On their recordings, notes that neither annotator marked fell from 19.4% to 13.6%, and the detector found 87.3% of the notes both annotators agree on, up from 84.9%. These figures measure local detection, not model quality.
 
 ## Talk boundaries
 
@@ -47,25 +55,25 @@ Replaying the 40 complete recordings in 20 ms blocks at 44.1 kHz through the old
 
 `npm run accuracy` generates takes with known answers and scores the local hints that Phonon sends with a recording. It needs no recordings, keys or network, and `npm test` holds the scores in place.
 
-| Check | At `8543b5f` | Now |
-| --- | ---: | ---: |
-| Quarter notes, 66–168 BPM, read at an unrelated tempo | 18 of 156 | 0 of 156 |
-| Same takes read at the exact tempo | 79 of 156 | 93 of 156 |
-| Drift reading, notes right, in tune | 100% | 100% |
-| Drift reading, notes right, 30 cents sharp | 87.5% | 94.4% |
-| Drift reading, notes right, random 25 cent wobble | 96.0% | 96.0% |
-| Drift reading, notes right, sliding a semitone flat | 50.6% | 100% |
-| Entrances over a loop placed on the right beat | 2 of 8 | 8 of 8 |
+| Check                                                 | At `8543b5f` |       Now |
+| ----------------------------------------------------- | -----------: | --------: |
+| Quarter notes, 66–168 BPM, read at an unrelated tempo |    18 of 156 |  0 of 156 |
+| Same takes read at the exact tempo                    |    79 of 156 | 93 of 156 |
+| Drift reading, notes right, in tune                   |         100% |      100% |
+| Drift reading, notes right, 30 cents sharp            |        87.5% |     96.7% |
+| Drift reading, notes right, random 25 cent wobble     |        96.0% |     96.0% |
+| Drift reading, notes right, sliding a semitone flat   |        50.6% |      100% |
+| Entrances over a loop placed on the right beat        |       2 of 8 |    8 of 8 |
 
 The remaining tempo misses are half or double time, which keep the rhythm intact. The entrance check feeds in the playhead position directly. These are simple generated voices and say nothing about model quality or device latency.
 
 ### Drift on real singing
 
-The model always gets the nearest key of each tone. When a take fits a moving tuning clearly better, it also gets a drift-corrected reading to choose from. Real singing doesn't support using that reading on its own. Over the 40 Vocadito excerpts it changed 14 takes:
+The model always gets the nearest key of each tone. When a take fits a moving tuning clearly better, it also gets a drift-corrected reading to choose from. Real singing doesn't support using that reading on its own. Over the 40 Vocadito excerpts, measured with the detector at `468b958`, it changed 14 takes:
 
-| Reading | Note F1, A1 | Note F1, A2 | Notes in the best-fitting major scale |
-| --- | ---: | ---: | ---: |
-| Nearest key | 70.21% | 66.05% | 80.3% |
-| Drift-corrected | 60.49% | 57.36% | 81.2% |
+| Reading         | Note F1, A1 | Note F1, A2 | Notes in the best-fitting major scale |
+| --------------- | ----------: | ----------: | ------------------------------------: |
+| Nearest key     |      70.21% |      66.05% |                                 80.3% |
+| Drift-corrected |      60.49% |      57.36% |                                 81.2% |
 
 Note F1 favors the nearest key by design, because its reference rounds the annotated frequency the same way. The scale fit rose on 7 takes and fell on 2, which is too few to settle it. Neither measure knows which notes the singer intended.

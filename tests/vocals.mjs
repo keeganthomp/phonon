@@ -311,3 +311,42 @@ test("identical scooped entrances after a breath agree within a take", () => {
     );
   }
 });
+
+test("a soft consonant that bends the pitch starts the next syllable without adding a note", () => {
+  for (const sr of rates) {
+    let phase = 0;
+    // Close into a hummed consonant over 120 ms, then open quickly at 0.5 s.
+    const samples = Float32Array.from({ length: sr }, (_, i) => {
+      const t = i / sr - 0.5;
+      const dip = Math.max(0, 1 - Math.abs(t) / (t < 0 ? 0.12 : 0.03));
+      phase += (tau * 220 * 2 ** ((-2 * dip) / 12)) / sr;
+      return (
+        0.4 * 10 ** (-0.7 * dip) * (Math.sin(phase) + 0.4 * Math.sin(2 * phase))
+      );
+    });
+    const { tones } = measure(samples, sr, 120);
+    assert.deepEqual(
+      tones.map((t) => t[1]),
+      [57, 57],
+    );
+    assert.ok(Math.abs(tones[1][0] - 510) <= 20);
+  }
+});
+
+test("a rough patch in a held vowel does not drop the note by an octave", () => {
+  for (const sr of rates) {
+    // Every other cycle weakens for 80 ms, which doubles the true period.
+    const samples = Float32Array.from({ length: sr }, (_, i) => {
+      const t = i / sr;
+      const cycle = Math.floor(220 * t);
+      const rough = t > 0.5 && t < 0.58 && cycle % 2 ? 0.35 : 1;
+      const phase = tau * 220 * t;
+      return 0.4 * rough * (Math.sin(phase) + 0.4 * Math.sin(2 * phase));
+    });
+    const { tones } = measure(samples, sr, 120);
+    assert.deepEqual(
+      tones.map((t) => t[1]),
+      [57],
+    );
+  }
+});
