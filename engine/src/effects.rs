@@ -1,127 +1,39 @@
-//! Fixed-memory track inserts and parallel ambience sends.
+//! Fixed-memory stereo inserts and parallel ambience sends for one track.
 
-use super::{sine, TAU};
-use std::f32::consts::PI;
+use super::delay::{flush_tail, low, pole, Line};
+use super::space::{Hall, HallTimes};
+use super::{sine, Frame, TAU};
 
 pub(super) type Knobs = [f32; 12];
 pub(super) const DRY: Knobs = [0.; 12];
 
-// Feedback can stall at subnormal amplitudes indefinitely after a note ends.
-fn flush_tail(x: f32) -> f32 {
-    if x.abs() < f32::MIN_POSITIVE {
-        0.
-    } else {
-        x
-    }
-}
-
-// Clearing invalidates history in O(1). Unwritten samples read as silence,
-// even if a lane is quickly re-enabled.
-struct Line<const N: usize> {
-    samples: [f32; N],
-    index: usize,
-    full: bool,
-}
-
-impl<const N: usize> Line<N> {
-    const fn new() -> Self {
-        Self {
-            samples: [0.; N],
-            index: 0,
-            full: false,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.index = 0;
-        self.full = false;
-    }
-
-    fn tick(&mut self, input: f32, length: usize, feedback: f32) -> f32 {
-        let tap = if self.full {
-            self.samples[self.index]
-        } else {
-            0.
-        };
-        self.write(input + feedback * tap, length);
-        tap
-    }
-
-    fn write(&mut self, input: f32, length: usize) {
-        self.samples[self.index] = flush_tail(input);
-        self.index += 1;
-        if self.index >= length {
-            self.index = 0;
-            self.full = true;
-        }
-    }
-
-    fn push(&mut self, input: f32) {
-        self.write(input, N);
-    }
-
-    // The modulation lines are powers of two. Interpolate adjacent samples
-    // and treat unread history as silence, even on the first wrap.
-    fn tap(&self, delay: f32) -> f32 {
-        debug_assert!(N.is_power_of_two() && delay >= 1. && delay < (N - 1) as f32);
-        let read = |lag| {
-            if self.full || self.index >= lag {
-                self.samples[self.index.wrapping_sub(lag) & (N - 1)]
-            } else {
-                0.
-            }
-        };
-        let lag = delay as usize;
-        let a = read(lag);
-        a + (delay - lag as f32) * (read(lag + 1) - a)
-    }
-
-    fn allpass(&mut self, input: f32, length: usize) -> f32 {
-        0.75 * self.tick(input, length, 0.5) - 0.5 * input
-    }
-}
-
 // Fixed capacity at 96 kHz, with shorter times above that rate.
 pub(super) struct Times {
     sr: f32,
-    ms: f32,
+    pub(super) ms: f32,
     bass: f32,
     air: f32,
+    pub(super) wall: f32,
     attack: f32,
     release: f32,
     delay: usize,
-    comb: [usize; 3],
-    scatter: [usize; 2],
+    hall: HallTimes,
 }
 
 impl Times {
     pub(super) fn new(sr: f32) -> Self {
-        let samples = |ms: f32| (ms * sr.min(96000.) * 0.001) as usize;
         Self {
             sr,
             ms: sr.min(96000.) * 0.001,
             bass: pole(150., sr),
             air: pole(6000., sr),
+            wall: pole(520., sr),
             attack: 1. / (1. + sr * 0.008),
             release: 1. / (1. + sr * 0.110),
-            delay: samples(250.),
-            comb: [23.3, 29.7, 37.1].map(samples),
-            scatter: [5.1, 1.7].map(samples),
+            delay: (250. * sr.min(96000.) * 0.001) as usize,
+            hall: HallTimes::new(sr),
         }
     }
-}
-
-// Trapezoidal one-pole. The input minus its low band gives a complementary
-// high band; their sum stays exactly dry at unity gain.
-fn pole(hz: f32, sr: f32) -> f32 {
-    PI * hz / (sr + PI * hz)
-}
-
-fn low(state: &mut f32, x: f32, k: f32) -> f32 {
-    let v = (x - *state) * k;
-    let y = *state + v;
-    *state = flush_tail(y + v);
-    y
 }
 
 pub(super) struct Effects {
@@ -129,17 +41,16 @@ pub(super) struct Effects {
     target: Knobs,
     ramp: u32,
     active: bool,
-    highpass: f32,
-    bass: f32,
-    air: f32,
-    previous: f32,
+    highpass: Frame,
+    bass: Frame,
+    air: Frame,
+    previous: Frame,
     envelope: f32,
-    chorus: Line<2048>,
-    flanger: Line<512>,
-    low: f32,
-    echo: Line<24000>,
-    comb: [Line<3600>; 3],
-    scatter: [Line<512>; 2],
+    chorus: [Line<2048>; 2],
+    flanger: [Line<512>; 2],
+    low: Frame,
+    echo: [Line<24000>; 2],
+    hall: Hall,
 }
 
 impl Effects {
@@ -149,17 +60,16 @@ impl Effects {
             target: DRY,
             ramp: 0,
             active: false,
-            highpass: 0.,
-            bass: 0.,
-            air: 0.,
-            previous: 0.,
+            highpass: [0.; 2],
+            bass: [0.; 2],
+            air: [0.; 2],
+            previous: [0.; 2],
             envelope: 0.,
-            chorus: Line::new(),
-            flanger: Line::new(),
-            low: 0.,
-            echo: Line::new(),
-            comb: [const { Line::new() }; 3],
-            scatter: [const { Line::new() }; 2],
+            chorus: [const { Line::new() }; 2],
+            flanger: [const { Line::new() }; 2],
+            low: [0.; 2],
+            echo: [const { Line::new() }; 2],
+            hall: Hall::new(),
         }
     }
 
@@ -180,39 +90,34 @@ impl Effects {
         let [delay, reverb, filter, highpass, bass, air, drive, compressor, chorus, flanger, ..] =
             settings;
         if delay == 0. {
-            self.echo.clear();
+            self.echo.iter_mut().for_each(Line::clear);
         }
         if reverb == 0. {
-            for line in &mut self.comb {
-                line.clear();
-            }
-            for line in &mut self.scatter {
-                line.clear();
-            }
+            self.hall.clear();
         }
         if filter == 0. {
-            self.low = 0.;
+            self.low = [0.; 2];
         }
         if highpass == 0. {
-            self.highpass = 0.;
+            self.highpass = [0.; 2];
         }
         if bass == 0. {
-            self.bass = 0.;
+            self.bass = [0.; 2];
         }
         if air == 0. {
-            self.air = 0.;
+            self.air = [0.; 2];
         }
         if drive == 0. {
-            self.previous = 0.;
+            self.previous = [0.; 2];
         }
         if compressor == 0. {
             self.envelope = 0.;
         }
         if chorus == 0. {
-            self.chorus.clear();
+            self.chorus.iter_mut().for_each(Line::clear);
         }
         if flanger == 0. {
-            self.flanger.clear();
+            self.flanger.iter_mut().for_each(Line::clear);
         }
     }
 
@@ -243,9 +148,9 @@ impl Effects {
         self.ramp -= 1;
     }
 
-    pub(super) fn process(&mut self, mut x: f32, times: &Times, clock: f64) -> f32 {
+    pub(super) fn process(&mut self, mut frame: Frame, times: &Times, clock: f64) -> Frame {
         if !self.active {
-            return x;
+            return frame;
         }
         if self.ramp > 0 {
             self.advance();
@@ -254,13 +159,19 @@ impl Effects {
             self.knobs;
         if highpass > 0. {
             let k = pole(20. + 1480. * highpass.powi(2), times.sr);
-            x -= (highpass * 8.).min(1.) * low(&mut self.highpass, x, k);
+            for (x, state) in frame.iter_mut().zip(&mut self.highpass) {
+                *x -= (highpass * 8.).min(1.) * low(state, *x, k);
+            }
         }
         if bass > 0. {
-            x += bass * low(&mut self.bass, x, times.bass);
+            for (x, state) in frame.iter_mut().zip(&mut self.bass) {
+                *x += bass * low(state, *x, times.bass);
+            }
         }
         if air > 0. {
-            x += air * (x - low(&mut self.air, x, times.air));
+            for (x, state) in frame.iter_mut().zip(&mut self.air) {
+                *x += air * (*x - low(state, *x, times.air));
+            }
         }
 
         if drive > 0. {
@@ -268,14 +179,18 @@ impl Effects {
             // aliasing. Rationalizing the difference avoids a 0/0 at DC.
             let g = 14. * drive;
             let norm = |v: f32| (1. + (g * v).powi(2)).sqrt();
-            let saturated = norm(0.15) * (x + self.previous) / (norm(x) + norm(self.previous));
-            self.previous = x;
-            x += drive * (saturated - x);
+            let nominal = norm(0.15);
+            for (x, previous) in frame.iter_mut().zip(&mut self.previous) {
+                let saturated = nominal * (*x + *previous) / (norm(*x) + norm(*previous));
+                *previous = *x;
+                *x += drive * (saturated - *x);
+            }
         }
         if compressor > 0. {
             // RMS detector, soft knee near -19 dBFS and a 4:1 asymptote.
             // The control blends parallel compression with gentle makeup.
-            let power = x * x;
+            // Both ears share one gain so the image never leans.
+            let power = 0.5 * (frame[0] * frame[0] + frame[1] * frame[1]);
             let k = if power > self.envelope {
                 times.attack
             } else {
@@ -284,11 +199,11 @@ impl Effects {
             self.envelope = flush_tail(self.envelope + (power - self.envelope) * k);
             let half = (1. / (1. + 80. * self.envelope)).sqrt();
             let gain = (half * half.sqrt()).sqrt();
-            x *= 1. + compressor * (1.35 * gain - 1.);
+            frame = frame.map(|x| x * (1. + compressor * (1.35 * gain - 1.)));
         }
         if crush > 0. {
             let quantum = 1. / 2048. + crush.powi(3) / 16.;
-            x += crush * ((x / quantum).round() * quantum - x);
+            frame = frame.map(|x| x + crush * ((x / quantum).round() * quantum - x));
         }
 
         if chorus > 0. || flanger > 0. || tremolo > 0. {
@@ -296,40 +211,53 @@ impl Effects {
             // Tempo changes and seeks therefore track the transport exactly.
             let phase = (clock * 268435456.) as u64 as u32;
             if chorus > 0. {
+                // One moving copy per ear, swaying in opposite directions.
                 let sway = sine(phase);
-                let a = self.chorus.tap(times.ms * (13. + 2.6 * sway));
-                let b = self.chorus.tap(times.ms * (18. - 2.1 * sway));
-                self.chorus.push(x);
-                x += 0.48 * chorus * (0.5 * (a + b) - x);
+                let delays = [13. + 2.6 * sway, 18. - 2.1 * sway];
+                for ((x, line), ms) in frame.iter_mut().zip(&mut self.chorus).zip(delays) {
+                    let wet = line.tap(times.ms * ms);
+                    line.push(*x);
+                    *x += 0.48 * chorus * (wet - *x);
+                }
             }
             if flanger > 0. {
                 let sweep = sine(phase.wrapping_add(1 << 30));
-                let wet = self.flanger.tap(times.ms * (2.7 + 2.35 * sweep));
-                self.flanger.push(x + 0.52 * flanger * wet);
-                x += 0.4 * flanger * (wet - x);
+                for ((x, line), turn) in frame.iter_mut().zip(&mut self.flanger).zip([1., -1.]) {
+                    let wet = line.tap(times.ms * (2.7 + 2.35 * turn * sweep));
+                    line.push(*x + 0.52 * flanger * wet);
+                    *x += 0.4 * flanger * (wet - *x);
+                }
             }
             if tremolo > 0. {
                 let pulse = sine((phase << 3).wrapping_add(1 << 30));
-                x *= 1. - 0.5 * tremolo * (1. - pulse);
+                frame = frame.map(|x| x * (1. - 0.5 * tremolo * (1. - pulse)));
             }
         }
 
         // Two independent sends followed by the original low-pass.
-        let mut output = x;
+        let mut output = frame;
         if delay > 0. {
-            output += 0.65 * delay * self.echo.tick(x, times.delay, 0.35);
+            // The echo enters on the left and bounces between the ears.
+            let [left, right] = &mut self.echo;
+            let taps = [left.read(), right.read()];
+            left.write(0.5 * (frame[0] + frame[1]) + 0.26 * taps[1], times.delay);
+            right.write(0.8 * taps[0], times.delay);
+            for (ear, x) in output.iter_mut().enumerate() {
+                *x += delay * (0.7 * taps[ear] + 0.25 * taps[1 - ear]);
+            }
         }
         if reverb > 0. {
-            let room = self.comb[0].tick(x, times.comb[0], 0.69)
-                + self.comb[1].tick(x, times.comb[1], 0.62)
-                + self.comb[2].tick(x, times.comb[2], 0.55);
-            let scattered = self.scatter[0].allpass(room, times.scatter[0]);
-            output += 0.22 * reverb * self.scatter[1].allpass(scattered, times.scatter[1]);
+            let tail = self.hall.process(frame, &times.hall);
+            for (x, wet) in output.iter_mut().zip(tail) {
+                *x += 0.3 * reverb * wet;
+            }
         }
         if filter > 0. {
             let alpha = 1. / (1. + filter.powi(3) * times.sr / (TAU * 180.));
-            self.low = flush_tail(self.low + (output - self.low) * alpha);
-            output = self.low;
+            for (x, state) in output.iter_mut().zip(&mut self.low) {
+                *state = flush_tail(*state + (*x - *state) * alpha);
+                *x = *state;
+            }
         }
         output
     }
@@ -338,6 +266,11 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Feed both ears the same signal and listen on the left.
+    fn left(fx: &mut Effects, x: f32, times: &Times, clock: f64) -> f32 {
+        fx.process([x; 2], times, clock)[0]
+    }
 
     fn solo(slot: usize) -> Knobs {
         let mut knobs = DRY;
@@ -356,7 +289,7 @@ mod tests {
                 let mut power = 0.;
                 for i in 0..2 * n {
                     let x = (TAU * hz * i as f32 / sr).sin();
-                    let y = fx.process(x, &times, 0.);
+                    let y = left(&mut fx, x, &times, 0.);
                     if i >= n {
                         power += y * y;
                     }
@@ -376,22 +309,22 @@ mod tests {
         let mut fx = Effects::new();
         fx.set(solo(6), 0);
         for level in [-0.15, 0.15] {
-            fx.process(level, &times, 0.);
-            assert!((fx.process(level, &times, 0.) - level).abs() < 1e-6);
+            left(&mut fx, level, &times, 0.);
+            assert!((left(&mut fx, level, &times, 0.) - level).abs() < 1e-6);
         }
-        assert!(fx.process(1., &times, 0.) < 0.2);
+        assert!(left(&mut fx, 1., &times, 0.) < 0.2);
         fx.set(solo(7), 0);
-        let quiet = fx.process(0.02, &times, 0.);
-        let onset = fx.process(0.7, &times, 0.);
+        let quiet = left(&mut fx, 0.02, &times, 0.);
+        let onset = left(&mut fx, 0.7, &times, 0.);
         for _ in 0..4800 {
-            fx.process(0.7, &times, 0.);
+            left(&mut fx, 0.7, &times, 0.);
         }
-        assert!(quiet > 0.02 && fx.process(0.7, &times, 0.) < onset / 2.);
-        assert!(fx.process(0.02, &times, 0.) < quiet / 2.);
+        assert!(quiet > 0.02 && left(&mut fx, 0.7, &times, 0.) < onset / 2.);
+        assert!(left(&mut fx, 0.02, &times, 0.) < quiet / 2.);
         for _ in 0..48000 {
-            fx.process(0., &times, 0.);
+            left(&mut fx, 0., &times, 0.);
         }
-        assert!(fx.process(0.02, &times, 0.) > 0.99 * quiet);
+        assert!(left(&mut fx, 0.02, &times, 0.) > 0.99 * quiet);
     }
 
     #[test]
@@ -400,21 +333,21 @@ mod tests {
         let times = Times::new(48000.);
         fx.set(solo(10), 0);
         for step in 0..128 {
-            let gain = fx.process(1., &times, step as f64);
+            let gain = left(&mut fx, 1., &times, step as f64);
             assert!((gain - (1 - step % 2) as f32).abs() < 1e-6);
         }
         for sr in [44100., 48000., 96000.] {
             let times = Times::new(sr);
-            for (slot, ms, gain) in [(8, 13., 0.24), (9, 5.05, 0.4)] {
+            for (slot, ms, gain) in [(8, 13., 0.48), (9, 5.05, 0.4)] {
                 fx.clear();
                 fx.set(solo(slot), 0);
-                fx.process(1., &times, 0.);
+                left(&mut fx, 1., &times, 0.);
                 let lag = ms * times.ms;
                 for _ in 1..lag as usize {
-                    assert_eq!(fx.process(0., &times, 0.), 0.);
+                    assert_eq!(left(&mut fx, 0., &times, 0.), 0.);
                 }
-                let a = fx.process(0., &times, 0.);
-                let b = fx.process(0., &times, 0.);
+                let a = left(&mut fx, 0., &times, 0.);
+                let b = left(&mut fx, 0., &times, 0.);
                 assert!((a + b - gain).abs() < 1e-5);
                 assert!((b / gain - lag.fract()).abs() < 1e-4);
             }
@@ -426,12 +359,15 @@ mod tests {
         let times = Times::new(48000.);
         let mut fx = Effects::new();
         fx.set(solo(11), 0);
-        assert_eq!(fx.process(0.11, &times, 0.), fx.process(0.13, &times, 0.));
+        assert_eq!(
+            left(&mut fx, 0.11, &times, 0.),
+            left(&mut fx, 0.13, &times, 0.)
+        );
         let mut last = 1.;
         for _ in 0..288 {
             // Repeated updates from other lanes must not restart this ramp.
             fx.set(solo(10), 288);
-            let y = fx.process(1., &times, 1.);
+            let y = left(&mut fx, 1., &times, 1.);
             assert!((y - last).abs() < 0.05);
             last = y;
         }
@@ -446,18 +382,23 @@ mod tests {
             let wet = [1.; DRY.len()];
             fx.set(wet, 0);
             for i in 0..30000 {
-                let y = fx.process((i as f32).sin(), &times, i as f64 * 8. / rate as f64);
+                let y = left(
+                    &mut fx,
+                    (i as f32).sin(),
+                    &times,
+                    i as f64 * 8. / rate as f64,
+                );
                 assert!(y.is_finite());
             }
             fx.set(DRY, 288);
             for _ in 0..288 {
-                fx.process(0., &times, 0.);
+                left(&mut fx, 0., &times, 0.);
             }
             assert!(!fx.active());
-            assert_eq!(fx.process(-0.13, &times, 0.), -0.13);
+            assert_eq!(left(&mut fx, -0.13, &times, 0.), -0.13);
             fx.set(wet, 0);
             for _ in 0..30000 {
-                assert_eq!(fx.process(0., &times, 0.), 0.);
+                assert_eq!(left(&mut fx, 0., &times, 0.), 0.);
             }
         }
     }

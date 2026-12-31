@@ -3,6 +3,9 @@ import vm from "node:vm";
 import { schedule } from "../src/audio/schedule.ts";
 import { emptyScore } from "../src/score/score.ts";
 
+// Early reflections ring this long after the last voice stops.
+export const roomTail = (rate = 48000) => Math.ceil(rate * 0.055);
+
 export function demo() {
   const score = emptyScore();
   const { tracks } = score;

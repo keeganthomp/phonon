@@ -1,30 +1,32 @@
 const rate = 16000;
 const maxSeconds = 52;
 
-function header(length: number, sampleRate: number) {
+function header(length: number, sampleRate: number, channels = 1) {
+  const frameBytes = channels * 2;
   const bytes = new Uint8Array(44);
   const d = new DataView(bytes.buffer);
   const write = (at: number, s: string) => {
     for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i);
   };
   write(0, "RIFF");
-  d.setUint32(4, 36 + length * 2, true);
+  d.setUint32(4, 36 + length * frameBytes, true);
   write(8, "WAVEfmt ");
   d.setUint32(16, 16, true);
   d.setUint16(20, 1, true); // PCM
-  d.setUint16(22, 1, true); // mono
+  d.setUint16(22, channels, true);
   d.setUint32(24, sampleRate, true);
-  d.setUint32(28, sampleRate * 2, true);
-  d.setUint16(32, 2, true);
+  d.setUint32(28, sampleRate * frameBytes, true);
+  d.setUint16(32, frameBytes, true);
   d.setUint16(34, 16, true);
   write(36, "data");
-  d.setUint32(40, length * 2, true);
+  d.setUint32(40, length * frameBytes, true);
   return bytes;
 }
 
-export function pcmWave(length: number, sampleRate: number) {
-  const bytes = new Uint8Array(44 + length * 2);
-  bytes.set(header(length, sampleRate));
+// Channels are interleaved, one 16-bit sample each per frame.
+export function pcmWave(length: number, sampleRate: number, channels = 1) {
+  const bytes = new Uint8Array(44 + length * channels * 2);
+  bytes.set(header(length, sampleRate, channels));
   return new DataView(bytes.buffer);
 }
 

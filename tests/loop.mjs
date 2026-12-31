@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { emptyScore } from "../src/score/score.ts";
 import { applyPatch } from "../src/score/patch.ts";
 import { auditionEdit } from "../src/audio/schedule.ts";
-import { worklet } from "./fixture.js";
+import { roomTail, worklet } from "./fixture.js";
 
 function render(node, frames) {
   const out = new Float32Array(frames);
@@ -76,7 +76,7 @@ test("a future edit preserves the held key and a removal releases it in 4 ms", (
   assert.deepEqual(afterEdit(score.tracks[0], 2), reference);
   const cut = afterEdit([future]);
   assert.equal(cut[0], reference[0]);
-  assert.ok(!cut.subarray(192).some(Boolean));
+  assert.ok(!cut.subarray(192 + roomTail()).some(Boolean));
 });
 
 // At 180 BPM and 49,152 Hz each step is exactly 4096 frames.
@@ -95,6 +95,7 @@ test("a new pitch or instrument joins a held note for its remaining time", () =>
     [0, 60, 5],
     [112, 65, 4],
   ];
+  const settled = 384 + roomTail(49152);
   for (const next of [
     applyPatch(p, { adjust: { lane: 0, notes: [1], transpose: 2 } }),
     applyPatch(p, { move: [0, 4], synth: 2 }),
@@ -105,7 +106,7 @@ test("a new pitch or instrument joins a held note for its remaining time", () =>
     held[2] -= 2;
     const output = editAtTwo(p, next);
     assert.ok(output.slice(384, 1024).some(Boolean));
-    assert.deepEqual(output.slice(384), editAtTwo(expected).slice(384));
+    assert.deepEqual(output.slice(settled), editAtTwo(expected).slice(settled));
     assert.ok(!output.slice(-4096).some(Boolean));
   }
 });
@@ -164,7 +165,7 @@ test("repeated attacks preserve accents without choking a chord or the pad under
     score.tracks[lane].push([1, pitch, 1, 0.7]);
     const { node, queue } = worklet();
     queue.submit(score, true, 0);
-    return render(node, 7200).subarray(6000 + 192); // 4 ms taper
+    return render(node, 12000).subarray(6000 + 192 + roomTail()); // 4 ms taper
   }
   for (const lane of [0, 2, 4]) {
     for (const pitch of [57, 69])

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reference, compare, swungHum } from "../src/model/model-check.ts";
 import { emptyScore } from "../src/score/score.ts";
-import { renderLoop, frameCount } from "../src/audio/render.ts";
+import { renderMono } from "../src/audio/render.ts";
 import { sectionCue } from "../src/model/instructions.ts";
 import { interpretReply } from "../src/model/performance.ts";
 import { validTake } from "../src/model/take.ts";
@@ -19,10 +19,7 @@ for (const lane of [0, 3])
       const source = reference(lane);
       const notes = source.tracks[lane];
       const sr = 16000;
-      const samples = new Float32Array(frameCount(source, sr));
-      await renderLoop(wasm, source, sr, (block, offset) =>
-        samples.set(block, offset),
-      );
+      const samples = renderMono(wasm, source, sr);
       assert.equal(samples.length, 2 * sr);
       assert.ok(samples.every(Number.isFinite));
       assert.ok(samples.some((x) => Math.abs(x) > 0.05));

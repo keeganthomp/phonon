@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { renderLoop } from "../src/audio/render.ts";
+import { renderMono } from "../src/audio/render.ts";
 import { emptyScore, dry } from "../src/score/score.ts";
 import {
   takeInstructions,
@@ -84,13 +84,10 @@ test("a shaped take can merge a scoop and supply a missed answer while keeping t
 
 test("the rendered hook stays audible above sustained chords, bass and one-shot drums", async () => {
   const wasm = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
-  async function energy(score, lane) {
-    let sum = 0;
+  function energy(score, lane) {
     const tracks = score.tracks.map((notes, i) => (i === lane ? notes : []));
-    await renderLoop(wasm, { ...score, tracks }, 48000, (block) => {
-      for (const sample of block) sum += sample * sample;
-    });
-    return sum;
+    const audio = renderMono(wasm, { ...score, tracks }, 48000);
+    return audio.reduce((sum, x) => sum + x * x, 0);
   }
   const melody = [
     [0, 60, 3, 0.2],
@@ -111,7 +108,7 @@ test("the rendered hook stays audible above sustained chords, bass and one-shot 
   ]) {
     const { score } = play({ ...answer, tracks: { 4: melody, [lane]: notes } });
     assert.deepEqual(score.tracks[4], melody);
-    const ratio = (await energy(score, lane)) / (await energy(score, 4));
+    const ratio = energy(score, lane) / energy(score, 4);
     assert.ok(
       ratio > 0.03 && ratio < 0.75,
       `lane ${lane} energy ratio ${ratio}`,
@@ -464,17 +461,12 @@ test("the final sustain crosses the bar line in the timing guide and rendered au
   });
   assert.equal(score.bars, 2);
   assert.equal(score.tracks[4].at(-1)[2], 10.4);
-  let peak = 0;
-  renderLoop(
-    new WebAssembly.Module(readFileSync("src/audio/core.wasm")),
-    score,
-    48000,
-    (block, offset) => {
-      if (offset > 2.3 * 48000 && offset < 2.6 * 48000)
-        for (const x of block) peak = Math.max(peak, Math.abs(x));
-    },
+  const wasm = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
+  const ending = renderMono(wasm, score, 48000).subarray(
+    2.3 * 48000,
+    2.6 * 48000,
   );
-  assert.ok(peak > 0.02);
+  assert.ok(ending.some((x) => Math.abs(x) > 0.02));
   tones[3][3] = 540;
   assert.match(sectionCue({ ...take, tones }, 120), /120 BPM, 1 bar/);
   assert.equal(
