@@ -6,11 +6,11 @@
   overflow: auto;
   width: min(382px, 92vw);
   max-height: calc(100dvh - var(--bottom) - 18px);
-  background: #171716;
+  background: var(--surface);
   color: var(--paper);
-  border: 1px solid #353532;
-  border-radius: 8px;
-  box-shadow: 0 18px 64px #0008;
+  border: 1px solid var(--edge);
+  border-radius: var(--soft);
+  box-shadow: 0 24px 80px #000a;
 }
 .picker::backdrop {
   background: #0004;
@@ -31,7 +31,7 @@
 .vendors {
   display: flex;
   position: relative;
-  border-bottom: 1px solid #373735;
+  border-bottom: 1px solid var(--line);
 }
 .vendors button {
   flex: 1;
@@ -60,11 +60,11 @@
 }
 .picker input {
   width: 100%;
-  background: #222220;
+  background: var(--raised);
   padding: 12px 13px;
   font-size: 14px;
-  border: 1px solid #333331;
-  border-radius: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--snug);
   margin: 4px 0;
   transition: border-color 0.15s;
 }
@@ -107,7 +107,7 @@
   background: var(--paper);
   color: #161615;
   width: 100%;
-  min-height: 42px;
+  min-height: 46px;
   font-weight: 540;
 }
 .picker .action:hover {
@@ -159,20 +159,7 @@
 }
 @media (max-width: 720px) {
   .picker {
-    inset: auto 0 0 0;
-    width: 100%;
-    max-width: none;
     max-height: 90dvh;
-    border-radius: 14px 14px 0 0;
-    border-bottom: 0;
-    transform: translateY(100%);
-    opacity: 1;
-  }
-  @starting-style {
-    .picker[open] {
-      transform: translateY(100%);
-      opacity: 1;
-    }
   }
   .picker::backdrop {
     background: #0007;

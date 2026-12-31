@@ -6,7 +6,8 @@
 .art {
   transform-origin: top;
   position: absolute;
-  inset: 3% 1%;
+  /* From one edge of the screen to the other. */
+  inset: 0 -4%;
   pointer-events: none;
   mask-image: linear-gradient(transparent, #000 8% 92%, transparent);
 }
@@ -29,8 +30,8 @@ canvas {
 .status,
 .help {
   position: absolute;
-  top: 17px;
-  font-size: 12px;
+  top: 7px;
+  font-size: 13px;
   color: var(--dim);
   height: 30px;
 }
@@ -41,7 +42,7 @@ canvas {
   text-transform: uppercase;
 }
 .help {
-  top: 10px;
+  top: 0;
   height: 44px;
   right: -6px;
   padding: 6px;
@@ -76,7 +77,8 @@ canvas {
 }
 .message span {
   padding: 6px 13px;
-  background: #0b0b0ae6;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ground) 86%, transparent);
   font-size: 13px;
   max-width: 94%;
   display: -webkit-inline-box;
@@ -92,15 +94,18 @@ canvas {
 }
 @media (max-width: 720px) {
   .art {
-    inset: 9% -4%;
+    inset-block: 5% 2%;
   }
   .status,
   .help {
-    top: 11px;
+    top: 7px;
+    font-size: 12px;
+  }
+  .status {
     font-size: 10px;
   }
   .help {
-    top: 4px;
+    top: 0;
   }
 }
 @media (max-height: 630px) {

@@ -9,6 +9,9 @@ aside .targets button {
   width: auto;
   justify-content: center;
 }
+aside .examples button:not(.target) {
+  border: 0;
+}
 aside .targets.parts {
   margin: 8px 0;
   justify-content: start;
@@ -20,10 +23,10 @@ aside .parts .target {
 .tool-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  gap: 6px;
   margin: 0 0 16px;
   align-content: start;
-  min-height: 284px;
+  min-height: 294px;
 }
 .tool-footer {
   display: flex;
@@ -32,7 +35,7 @@ aside .parts .target {
   padding-top: 8px;
 }
 .tool-grid button {
-  background: #212120;
+  background: var(--raised);
   color: var(--paper);
   text-align: left;
   justify-content: space-between;
@@ -43,7 +46,7 @@ aside .parts .target {
 }
 @media (hover: hover) {
   .tool-grid button:hover {
-    background: #30302e;
+    background: #2c2c29;
   }
 }
 .tool-grid small {

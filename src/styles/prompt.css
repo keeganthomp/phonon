@@ -12,16 +12,16 @@
   margin: 0 0 clamp(16px, 4dvh, 56px);
 }
 .welcome h1 {
-  font-size: clamp(28px, 5vw, 52px);
-  font-weight: 490;
-  letter-spacing: -0.055em;
-  line-height: 1.1;
+  font-size: clamp(30px, min(9.4vw, 10dvh), 84px);
+  font-weight: 480;
+  letter-spacing: -0.06em;
+  line-height: 1.04;
   margin: 0;
 }
 .welcome p {
   color: var(--dim);
-  margin: 12px 0 0;
-  font-size: clamp(13px, 1.45vw, 16px);
+  margin: 16px 0 0;
+  font-size: clamp(15px, 1.45vw, 18px);
 }
 .empty:not(.recording) .mic-group {
   background: var(--paper);
@@ -46,10 +46,10 @@
 .mic-group,
 .hands,
 .prompt {
-  border: 1px solid #383835;
-  background: #131312;
-  height: 58px;
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  height: 60px;
+  border-radius: var(--round);
   transition:
     border-color 0.18s,
     background 0.18s;
@@ -57,10 +57,14 @@
 .mic-group {
   display: flex;
   align-items: stretch;
-  width: 123px;
+  width: 132px;
+  overflow: hidden;
+}
+.mic-group button {
+  border-radius: 0;
 }
 .hands {
-  width: 58px;
+  width: 60px;
   flex: none;
   color: var(--paper);
 }
@@ -70,7 +74,8 @@
 }
 .mic {
   flex: 1;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 540;
   color: var(--paper);
 }
 .mic i {
@@ -96,12 +101,12 @@
 .prompt {
   flex: 1;
   min-width: 0;
-  padding: 7px;
+  padding: 8px;
   gap: 10px;
 }
 .prompt:focus-within {
-  border-color: #96958f;
-  background: #181817;
+  border-color: #ffffff52;
+  background: #1a1a18;
 }
 .prompt input {
   flex: 1;
@@ -113,21 +118,25 @@
   color: #93928d;
 }
 .model {
-  font-size: 12px;
+  font-size: 13px;
   gap: 5px;
 }
 .send {
   background: var(--paper);
-  height: 40px;
-  width: 40px;
+  height: 42px;
+  width: 42px;
   color: #111;
 }
+/* Nothing to send yet. */
 .send:disabled {
-  opacity: 0.55;
+  opacity: 0;
+  transform: scale(0.7);
 }
 .examples {
-  justify-content: center;
-  padding-top: 10px;
+  justify-content: safe center;
+  padding-top: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .examples button,
 .routing > :first-child,
@@ -135,12 +144,13 @@
   animation: appear 0.24s;
 }
 .examples button {
-  font-size: 12px;
-  color: #999994;
-  padding: 10px;
+  flex: none;
+  font-size: 13px;
+  padding: 9px 15px;
 }
-.examples button:hover {
-  color: var(--paper);
+.examples button:not(.target) {
+  border: 1px solid var(--line);
+  border-radius: 99px;
 }
 .options {
   padding: 0 7px;
@@ -157,8 +167,11 @@
   align-items: center;
   gap: 14px;
   animation: enter 0.23s var(--ease);
-  padding: 0 10px;
-  border-block: 1px solid var(--line);
+  height: 60px;
+  padding: 0 8px 0 18px;
+  border: 1px solid var(--edge);
+  border-radius: var(--round);
+  background: var(--surface);
 }
 .listening span {
   overflow: hidden;
@@ -185,6 +198,9 @@
   transform: scaleY(0.09);
   background: var(--red);
   border-radius: 2px;
+}
+.target {
+  border-radius: 0;
 }
 .target[aria-pressed="true"] {
   color: var(--track);
@@ -214,7 +230,7 @@
   max-width: 808px;
   margin: 0 auto 4px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: 13px;
   height: 40px;
 }
 .routing button {
@@ -237,18 +253,19 @@
   }
   .mic-group,
   .hands,
-  .prompt {
-    height: 50px;
+  .prompt,
+  .listening {
+    height: 52px;
   }
   .hands {
-    width: 46px;
+    width: 48px;
   }
   .mic-group {
     width: 118px;
   }
   .mic {
     padding: 4px;
-    font-size: 12px;
+    font-size: 14px;
     gap: 6px;
   }
   .mic i {
@@ -256,26 +273,48 @@
     height: 8px;
   }
   .prompt {
-    padding: 2px;
-    gap: 2px;
+    position: relative;
+    padding: 0;
   }
   .prompt input {
-    padding-left: 2px;
+    height: 100%;
+    padding: 0 12px;
     font-size: 16px;
   }
+  /* The whole width is for writing until there is something to send. */
+  .prompt input:not(:placeholder-shown) {
+    padding-right: 50px;
+  }
   .send {
+    position: absolute;
+    right: 3px;
     width: 44px;
     height: 44px;
     padding: 6px;
   }
+  .send:disabled {
+    pointer-events: none;
+  }
+  /* Chips look 34px tall and take taps from 44. */
   .examples {
-    gap: 4px;
-    padding-top: 2px;
+    gap: 6px;
+    padding-block: 10px 5px;
+  }
+  /* Chips that don't fit scroll in from the edge of the screen. */
+  .desk > .examples {
+    margin-inline: -4.35%;
+    padding-inline: 4.35%;
   }
   .examples button {
-    min-height: 44px;
-    padding: 0 4px;
-    font-size: 11px;
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: 12px;
+    position: relative;
+  }
+  .examples button::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
   }
   .options {
     width: 44px;
@@ -285,7 +324,7 @@
   }
   .listening {
     gap: 7px;
-    padding: 0 2px;
+    padding: 0 4px 0 12px;
   }
   .bars {
     gap: 1px;
@@ -316,16 +355,19 @@
   }
 }
 @media (max-width: 380px) {
+  .examples {
+    gap: 4px;
+  }
   .examples button {
-    font-size: 10px;
-    padding-inline: 3px;
+    padding-inline: 7px;
+    font-size: 11.5px;
   }
   .mic-group {
-    width: 96px;
+    width: 100px;
   }
   .mic {
     gap: 1px;
-    font-size: 11px;
+    font-size: 13px;
   }
   .listening button svg,
   .mic svg {

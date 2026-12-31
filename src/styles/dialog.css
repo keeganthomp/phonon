@@ -20,8 +20,9 @@ dialog::backdrop {
     display var(--move) allow-discrete;
 }
 dialog {
+  --away: translateY(10px) scale(0.98);
   opacity: 0;
-  transform: translateY(8px);
+  transform: var(--away);
   pointer-events: none;
 }
 dialog[open] {
@@ -39,7 +40,7 @@ dialog[open]::backdrop {
 @starting-style {
   dialog[open] {
     opacity: 0;
-    transform: translateY(8px);
+    transform: var(--away);
   }
   dialog[open]::backdrop {
     opacity: 0;
@@ -47,17 +48,18 @@ dialog[open]::backdrop {
 }
 aside {
   width: min(398px, 92vw);
-  background: #161615;
-  border: 1px solid #393935;
-  padding: 20px;
-  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  padding: 22px;
+  border-radius: var(--soft);
   max-height: 88dvh;
   overflow: auto;
-  box-shadow: 0 28px 90px #0006;
+  scrollbar-width: none;
+  box-shadow: 0 32px 100px #000a;
 }
 h2 {
   justify-content: space-between;
-  font-size: 21px;
+  font-size: 22px;
   letter-spacing: -0.045em;
   font-weight: 510;
   margin: 0 0 14px 8px;
@@ -79,7 +81,7 @@ aside form button,
 }
 aside > button,
 .choice {
-  border-top: 1px solid #30302e;
+  border-top: 1px solid var(--line);
   border-radius: 0;
 }
 .choice button + button {
@@ -89,7 +91,8 @@ aside > button,
   font-size: 12px;
 }
 aside input {
-  background: #222221;
+  background: var(--raised);
+  border-radius: var(--snug);
   width: 100%;
   padding: 14px;
   margin: 6px 0;
@@ -97,6 +100,7 @@ aside input {
 aside .begin {
   background: var(--paper);
   color: #151515;
+  border-radius: var(--snug);
   justify-content: center;
   margin-bottom: 4px;
 }
@@ -121,7 +125,33 @@ aside form label {
 aside form .begin {
   margin-bottom: 10px;
 }
+/* On a phone every panel is a sheet that slides up from the bottom edge. */
 @media (max-width: 720px) {
+  dialog.overlay,
+  dialog.picker {
+    --away: translateY(100%);
+    --move: 0.36s;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    opacity: 1;
+  }
+  @starting-style {
+    dialog.overlay,
+    dialog.picker {
+      opacity: 1;
+    }
+  }
+  .overlay > *,
+  .picker {
+    border-width: 1px 0 0;
+    border-radius: var(--soft) var(--soft) 0 0;
+  }
+  aside {
+    width: 100%;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
   aside input {
     font-size: 16px;
   }
