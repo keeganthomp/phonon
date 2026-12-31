@@ -27,8 +27,10 @@ const hooks = registerHooks({
            export function micLevel() { return 0; }`
         : id === "./art"
           ? "export function sculpture() { return () => {}; }"
-          : id === "./transcribe.worker?worker&inline"
-            ? `export let readCount=0, latest, tones=[];
+          : id === "./trail.ts"
+            ? "export function createTrail() { return { draw() {}, dispose() {} }; }"
+            : id === "./transcribe.worker?worker&inline"
+              ? `export let readCount=0, latest, tones=[];
             export function hear(next) { tones=next; }
             let wait;
             export function holdNext(promise) { wait=promise; }
@@ -46,7 +48,7 @@ const hooks = registerHooks({
               }
               terminate() {}
             }`
-            : undefined;
+              : undefined;
     if (source)
       return {
         shortCircuit: true,

@@ -21,10 +21,11 @@ import {
 import { init, update, micLevel, outputDelay } from "./audio";
 import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
-import type { Take, Target } from "./performance.ts";
+import { destinations, type Take, type Target } from "./performance.ts";
 import { reuseLanes, auditionEdit, partChanged } from "./schedule.ts";
 import { colors } from "./palette";
 import { sculpture } from "./art";
+import { createTrail } from "./trail.ts";
 
 type Snapshot = { score: Score; project?: { name: string; draft: string } };
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
@@ -573,6 +574,13 @@ export function createStudio() {
       peaks,
       changed,
       frame(now, levels) {
+        const lane = capture.target();
+        trail.draw(
+          now,
+          capture.live,
+          lane === "Auto" ? "#f3f1ea" : colors[destinations[lane]],
+          !!reducedMotion?.matches,
+        );
         if (capture.automatic() && refs.bars && now - lastLevel > 37) {
           lastLevel = now;
           const strip = refs.bars;
@@ -600,11 +608,14 @@ export function createStudio() {
         }
       },
     });
+    // Above the ribbon, which draws its first frame after this returns.
+    const trail = createTrail(art);
     onCleanup(() => {
       pendingEdit()?.abort();
       window.removeEventListener("pagehide", persist);
       persist();
       dispose();
+      trail.dispose();
       resize.disconnect();
       window.onkeydown = null;
 

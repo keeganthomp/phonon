@@ -8,6 +8,7 @@ import {
   type Timings,
 } from "./latency.ts";
 import { PhraseGate } from "./phrase.ts";
+import { LiveTrace } from "./live.ts";
 import { draft, emptyScore, type Score } from "./score.ts";
 import {
   isolate,
@@ -280,6 +281,7 @@ export function createCapture(actions: Actions) {
   const [queue, enqueue] = createSignal<Packet & { provider: Provider }>();
   const [mode, setMode] = createSignal<Take | "Talk" | "">("");
   const [target, setTarget] = createSignal<Target>("Auto");
+  const live = new LiveTrace();
   const [active, mark] = createSignal(false);
   const [notice, report] = createSignal("");
   const [working, work] = createSignal(false);
@@ -305,6 +307,7 @@ export function createCapture(actions: Actions) {
   }
   function cancel() {
     session++;
+    live.leave(performance.now());
     report("");
     pending?.abort();
     pending = undefined;
@@ -464,6 +467,8 @@ export function createCapture(actions: Actions) {
       // resulting score, even when Stop has already closed the mic.
       for (;;) {
         await interpret(source, signal, correction);
+        // Another phrase may already be drawing over this one.
+        if (live.state === "held" && !queue()) live.leave(performance.now());
         if (signal.aborted) return;
         const next = queue();
         if (!next || !sameProvider(next.provider)) break;
@@ -519,6 +524,8 @@ export function createCapture(actions: Actions) {
   function sendPhrase() {
     const samples = gate?.finish();
     mark(false);
+    if (samples) live.hold();
+    else if (live.state === "singing") live.clear();
     if (samples) ready(samples);
     return !!samples;
   }
@@ -537,12 +544,16 @@ export function createCapture(actions: Actions) {
     const phrase = gate.push(block, rms, score.bpm, windowBpm(score));
     if (was !== gate.active) {
       mark(gate.active);
+      if (gate.active) live.start();
+      else if (phrase) live.hold();
+      else live.clear();
       // The packet that just arrived ends now. Count back to the first sample.
       if (gate.active)
         entrance = actions.playhead?.(
           performance.now() - gate.elapsedMs - (input.delay ?? 0),
         );
     }
+    live.push(block, rms, input.sr, performance.now());
     if (phrase) {
       ready(phrase);
       if (!automatic()) release();
@@ -618,6 +629,7 @@ export function createCapture(actions: Actions) {
   }
 
   return {
+    live,
     mode,
     automatic,
     manual,
