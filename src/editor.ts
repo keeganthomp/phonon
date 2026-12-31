@@ -1,3 +1,4 @@
+import { reducedMotion } from "./motion.ts";
 import { maxNotes, moved, pitchOf, replace, resized, rowOf } from "./edit.ts";
 import { colors } from "./palette.ts";
 import { clamp, noteName, steps, type Note, type Score } from "./score.ts";
@@ -63,7 +64,6 @@ export function createEditor(host: HTMLElement, actions: Actions) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
   host.append(canvas);
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   let lane = 0,
     notes: Note[] = [],
     sprites: Sprite[] = [],
@@ -604,7 +604,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     if (!ratio || !width) return false;
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
     last = now;
-    const still = reduce.matches;
+    const still = reducedMotion();
     let busy = actions.playing();
     const to = (
       from: number,

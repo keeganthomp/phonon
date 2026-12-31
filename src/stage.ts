@@ -20,8 +20,6 @@ type Transport = {
   prepare: () => Promise<void>;
 };
 export type StageRefs = {
-  desk: HTMLElement;
-  art: HTMLElement;
   window?: HTMLElement;
 };
 type Session = {
@@ -34,19 +32,6 @@ type Session = {
 };
 
 const fade = 200;
-const glide: KeyframeAnimationOptions = {
-  id: "slide",
-  duration: 420,
-  easing: "cubic-bezier(.2,.8,.2,1)",
-};
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-function slideFrom(el: HTMLElement, transform: string) {
-  el.animate([{ transform }, { transform: "none" }], glide);
-}
-function settle(el: HTMLElement) {
-  for (const a of el.getAnimations()) if (a.id === glide.id) a.cancel();
-}
 
 // Opens one track's notes over the stage and keeps the editor fed.
 export function createStage(session: Session) {
@@ -60,20 +45,6 @@ export function createStage(session: Session) {
     leaving = 0;
   onCleanup(() => clearTimeout(leaving));
 
-  // The stage grows as the prompts step aside. Lay out once, then slide from
-  // the old position, so nothing reflows while it moves.
-  function relayout(change: () => void) {
-    const { desk, art } = refs;
-    const top = desk.getBoundingClientRect().top,
-      tall = art.clientHeight;
-    change();
-    settle(desk);
-    settle(art);
-    const by = top - desk.getBoundingClientRect().top;
-    if (!by || reduced()) return;
-    slideFrom(desk, `translateY(${by}px)`);
-    slideFrom(art, `scaleY(${tall / art.clientHeight})`);
-  }
   function edit(lane: number, at?: number) {
     if (locked()) return;
     void transport.prepare().catch(() => {});
@@ -84,18 +55,15 @@ export function createStage(session: Session) {
     }
     openAt = at;
     message("");
-    const show = () =>
-      batch(() => {
-        setEditing(lane);
-        setEditorLane(lane);
-      });
-    if (editing() === undefined) relayout(show);
-    else show();
+    batch(() => {
+      setEditing(lane);
+      setEditorLane(lane);
+    });
   }
   function close() {
     if (editing() === undefined) return;
     gestures.commit();
-    relayout(() => setEditing(undefined));
+    setEditing(undefined);
     leaving = window.setTimeout(() => setEditorLane(undefined), fade);
   }
 
