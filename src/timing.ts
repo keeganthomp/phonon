@@ -161,15 +161,20 @@ function pulse(
   candidates: for (let candidate = floor; candidate <= ceiling; candidate++) {
     const unit = 15000 / candidate;
     let cost = 0.07 * times.length * Math.abs(Math.log2(candidate / 110));
-    let previous = 0;
+    let previous = 0,
+      dotted = true;
     for (let i = 1; i < times.length; i++) {
       const at = times[i] / unit;
+      dotted &&= Math.round(at) % 3 === 0;
       cost += 0.7 * miss(at) + 0.3 * miss(at - previous);
       if (Math.round(at) === Math.round(previous)) cost += 0.4;
       // All remaining terms are penalties. Stop evaluating a losing pulse.
       if (cost >= best) continue candidates;
       previous = at;
     }
+    // If every attack falls on a multiple of three steps, a plain beat at
+    // another tempo explains the same spacing without a dotted grid.
+    if (dotted) cost += 0.1 * times.length;
     if (repeat) {
       // Prefer whole-bar repeats without overruling a clear onset grid.
       const bars = repeat / (16 * unit);

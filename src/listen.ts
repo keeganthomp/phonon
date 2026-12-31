@@ -299,7 +299,7 @@ function pitched(
 ) {
   const { hop, active, attacks } = frames;
   const pitch = contour(input, sr, frames.noisy);
-  const spans: [number, number, number][] = [];
+  const spans: [number, number, number, number][] = [];
   const ticks = new Uint16Array(active.length);
   const pitches = new Float32Array(active.length);
   const sums = new Float64Array(active.length + 1);
@@ -329,11 +329,12 @@ function pitched(
     // A brief pitch sweep without a stable center is not a separate tone.
     if (segment[(3 * segment.length) >> 2] - segment[segment.length >> 2] > 2)
       return;
-    const note = Math.round(segment[segment.length >> 1]);
+    const center = segment[segment.length >> 1];
+    const note = Math.round(center);
     // Bridge brief losses of pitch lock, preserving deliberate rests.
     if (previous && previous[1] === note && start - previous[2] <= 5)
       previous[2] = end;
-    else spans.push([start, note, end]);
+    else spans.push([start, note, end, center]);
   }
   function jump(i: number, radius: number) {
     const a = Math.max(0, i - radius),
@@ -401,7 +402,7 @@ function pitched(
   // An uninterrupted pitch can still have multiple distinct articulations.
   const tones: typeof spans = [];
   for (let i = 0; i < spans.length; i++) {
-    const [from, note, to] = spans[i];
+    const [from, note, to, center] = spans[i];
     // A pitch change and the consonant next to it are one onset.
     // Away from a transition, allow fast repeats on the same pitch.
     const first = spans[i - 1]?.[2] >= from - 3 ? from + transition : from;
@@ -410,18 +411,23 @@ function pitched(
     while (nextAttack < attacks.length && attacks[nextAttack].frame <= to) {
       const { frame, restart } = attacks[nextAttack++];
       if (restart && frame - at >= 4 && frame >= first && frame <= last) {
-        tones.push([at, note, frame - 1]);
+        tones.push([at, note, frame - 1, center]);
         at = frame;
         if (tones.length === 128) return tones;
       }
     }
-    tones.push([at, note, to]);
+    tones.push([at, note, to, center]);
     if (tones.length === 128) break;
   }
   return tones;
 }
 
-export type Measurements = { hits: number[][]; tones: number[][] };
+// Cents are each tone's signed distance from its nearest key, in tone order.
+export type Measurements = {
+  hits: number[][];
+  tones: number[][];
+  cents?: number[];
+};
 
 // Absolute milliseconds in the take, including the mic's pre-roll. The model
 // can label an attack without having to estimate its timing or dynamics.
@@ -469,5 +475,8 @@ export function measure(
       while (stop > end * hop && Math.abs(samples[stop - 1]) < gate) stop--;
     return [at, note, velocity(rms), ms(stop) - at];
   });
-  return { hits, tones };
+  const cents = spans.map(([, note, , center]) =>
+    Math.round(100 * (center - note)),
+  );
+  return { hits, tones, cents };
 }

@@ -11,6 +11,7 @@ import { PhraseGate } from "./phrase.ts";
 import { draft, emptyScore, type Score } from "./score.ts";
 import {
   isolate,
+  phraseOrder,
   partLanes,
   interpretReply,
   takes,
@@ -37,6 +38,7 @@ type Version = {
   elapsed?: number;
 };
 type Review = Prepared & {
+  playhead?: number;
   timing?: Timings;
   directModel?: string;
   previous?: Version;
@@ -102,11 +104,12 @@ function changeSound(r: Review, current: Score) {
   lanes[0] = to;
   return {
     audio: r.audio,
+    playhead: r.playhead,
     provider: r.provider,
     take: r.take.target === "Auto" ? r.take : { ...r.take, target: takes[to] },
     base,
     current,
-    result: isolate(current, lanes, r.result.bars),
+    result: isolate(current, lanes, r.result.bars, r.result.shift),
     previous: version(r),
   };
 }
@@ -115,9 +118,15 @@ type Packet = {
   sr: number;
   to: Target;
   time?: CaptureTime;
+  // Loop position of the first sample, in sixteenths.
+  playhead?: number;
   prepared?: Promise<Prepared | Error>;
 };
+// The loop position heard at a given time. The run changes whenever playback
+// jumps, stops or changes speed, so a phrase never mixes two timelines.
+export type Playhead = { step: number; run: number };
 type Actions = {
+  playhead?: (at: number) => Playhead | undefined;
   prepare: () => Promise<void>;
   score: () => Score;
   focus: (score: Score) => number | undefined;
@@ -159,7 +168,7 @@ async function submit(
   const raw = await perform(base, take, provider, audio, {
     signal,
     correction,
-    previous: correction ? result : undefined,
+    previous: correction && result ? phraseOrder(result) : undefined,
     onRetry,
     focus,
   });
@@ -169,7 +178,7 @@ async function submit(
 
 // A diagnostic never commits an edit, runs a command or changes the active model.
 async function audition(
-  { take, audio }: Prepared,
+  { take, audio, playhead }: Prepared & { playhead?: number },
   base: Score,
   provider: Provider,
   signal: AbortSignal,
@@ -184,12 +193,12 @@ async function audition(
     focus,
   );
   signal.throwIfAborted();
-  const reply = interpretReply(base, take, raw);
+  const reply = interpretReply(base, take, raw, undefined, false, playhead);
   if ("transport" in reply || !reply.partBars)
     throw Error("The model heard a command instead of music.");
   return {
     current: reply.score,
-    score: isolate(reply.score, reply.lanes, reply.partBars),
+    score: isolate(reply.score, reply.lanes, reply.partBars, reply.shift),
     lead: reply.lanes[0],
     elapsed,
   };
@@ -282,7 +291,8 @@ export function createCapture(actions: Actions) {
     input:
       | (Awaited<ReturnType<typeof openMic>> & { provider: Provider })
       | undefined,
-    gate: PhraseGate | undefined;
+    gate: PhraseGate | undefined,
+    entrance: Playhead | undefined;
 
   function release() {
     input?.close();
@@ -355,6 +365,7 @@ export function createCapture(actions: Actions) {
       clip = {
         take,
         audio,
+        playhead: source.playhead,
         base: score,
         current,
         provider: chosen,
@@ -373,9 +384,10 @@ export function createCapture(actions: Actions) {
         score,
         take,
         raw,
-        correction ? clip.result : undefined,
+        correction && clip.result ? phraseOrder(clip.result) : undefined,
         // Never run an edit or undo against a successful take's older base.
         !!correction || (retry && !!prior?.result),
+        clip.playhead,
       );
       if ("transport" in reply) {
         // Keep the performance across pause, play, rewind and mic commands.
@@ -387,7 +399,7 @@ export function createCapture(actions: Actions) {
         } else await actions.transport(reply.transport);
       } else {
         const part = reply.partBars
-          ? isolate(reply.score, reply.lanes, reply.partBars)
+          ? isolate(reply.score, reply.lanes, reply.partBars, reply.shift)
           : undefined;
         // A backing lane could trigger the output detector before the new part.
         const timing =
@@ -486,7 +498,11 @@ export function createCapture(actions: Actions) {
       automatic() && gate
         ? { closed: performance.now(), tail: gate.lastTailMs }
         : undefined;
-    const packet = { samples, sr, to, time };
+    const now = automatic() && actions.playhead?.(performance.now());
+    const playhead =
+      entrance && now && now.run === entrance.run ? entrance.step : undefined;
+    entrance = undefined;
+    const packet = { samples, sr, to, time, playhead };
     if (!working()) return void resolvePhrase(packet);
     // BPM only bounds analysis at eight bars. Shorter clips fit even the
     // fastest possible response, so measure them while the model is busy.
@@ -519,7 +535,14 @@ export function createCapture(actions: Actions) {
     const was = gate.active;
     const score = actions.score();
     const phrase = gate.push(block, rms, score.bpm, windowBpm(score));
-    if (was !== gate.active) mark(gate.active);
+    if (was !== gate.active) {
+      mark(gate.active);
+      // The packet that just arrived ends now. Count back to the first sample.
+      if (gate.active)
+        entrance = actions.playhead?.(
+          performance.now() - gate.elapsedMs - (input.delay ?? 0),
+        );
+    }
     if (phrase) {
       ready(phrase);
       if (!automatic()) release();
@@ -585,6 +608,7 @@ export function createCapture(actions: Actions) {
     );
     remember({
       audio: r.audio,
+      playhead: r.playhead,
       provider: r.provider,
       ...next,
       current: actions.score(),

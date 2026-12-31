@@ -31,6 +31,9 @@ export class PhraseGate {
     // Keep the Talk controls still while testing a possible noise floor.
     return this.size > 0 && (!this.noiseSamples || this.voiceBeforeNoise > 0);
   }
+  get elapsedMs() {
+    return (1000 * this.size) / this.sr;
+  }
   private audible(block: Float32Array, rms: number) {
     // Use a lower threshold once singing starts. Bound the extra level
     // needed in louder rooms so the floor doesn't mask a quiet voice.

@@ -41,6 +41,12 @@ export async function init(cb: (meter: Float64Array | null) => void) {
   await ctx.resume();
   await ready;
 }
+// How long a sound takes to leave the speakers after the engine renders it.
+export function outputDelay() {
+  return ctx
+    ? Math.max(0, outputTime(ctx, ctx.currentTime) - performance.now())
+    : 0;
+}
 export function update(
   p: Score,
   play: boolean,
@@ -136,6 +142,7 @@ export async function openMic(
     source.connect(input);
     return {
       sr: ctx.sampleRate,
+      delay: 1000 * (Number((track.getSettings() as any).latency) || 0),
       close() {
         track.onended = null;
         input.onprocessorerror = null;

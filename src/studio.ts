@@ -18,7 +18,7 @@ import {
   steps,
   type Score,
 } from "./score.ts";
-import { init, update, micLevel } from "./audio";
+import { init, update, micLevel, outputDelay } from "./audio";
 import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
 import type { Take, Target } from "./performance.ts";
@@ -28,6 +28,18 @@ import { sculpture } from "./art";
 
 type Snapshot = { score: Score; project?: { name: string; draft: string } };
 type AudioIntent = "Talk" | "Capture" | "Check model" | "Review take";
+
+// Keep a voice recorded on either side of a stereo file.
+function mono(buffer: AudioBuffer) {
+  const count = buffer.numberOfChannels;
+  if (count === 1) return buffer.getChannelData(0);
+  const mix = new Float32Array(buffer.length);
+  for (let c = 0; c < count; c++) {
+    const channel = buffer.getChannelData(c);
+    for (let i = 0; i < mix.length; i++) mix[i] += channel[i] / count;
+  }
+  return mix;
+}
 
 export function createStudio() {
   let saved: { score: Score; name: string } | null,
@@ -65,6 +77,7 @@ export function createStudio() {
     head: HTMLDivElement;
   };
   let timer: number;
+  let run = 0;
   const models = createModels();
   const provider = models.active;
   const audioModel = () => {
@@ -181,6 +194,7 @@ export function createStudio() {
         U([...undo().slice(-49), snapshot(action === "load")]);
         R([]);
       }
+      if (before.bpm !== score.bpm || before.bars !== score.bars) run++;
       set(score);
       const silent = !hasMusic(score);
       if (silent) play(false);
@@ -243,6 +257,7 @@ export function createStudio() {
     syncAudio();
   }
   function jump(n = 0, onSound?: OnSound) {
+    run++;
     sampled = performance.now();
     peaks.fill(0);
     seek(n);
@@ -266,6 +281,7 @@ export function createStudio() {
     try {
       await prepare();
       sampled = performance.now();
+      run++;
       play(!playing());
       syncAudio(!started || (playing() && pos() === 0) ? pos() : undefined);
       started = true;
@@ -351,6 +367,11 @@ export function createStudio() {
     }
   }
   const capture = createCapture({
+    playhead(at) {
+      if (!playing()) return;
+      const elapsed = at - sampled - outputDelay();
+      return { step: pos() + (elapsed * p().bpm) / 15000, run };
+    },
     prepare,
     score: p,
     focus,
@@ -505,7 +526,7 @@ export function createStudio() {
         if (interrupted || document.hidden || audioModel() !== chosen)
           throw Error("Import canceled. Open the audio again to send it.");
         await capture.music(
-          buffer.getChannelData(0).slice(0, buffer.sampleRate * 52),
+          mono(buffer).slice(0, buffer.sampleRate * 52),
           buffer.sampleRate,
           mode,
         );
