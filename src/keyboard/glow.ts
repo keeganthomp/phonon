@@ -1,3 +1,4 @@
+import { reducedMotion } from "../ui/motion.ts";
 import type { Light } from "./instrument.ts";
 import type { Key } from "./piano.ts";
 import type { Note } from "../score/score.ts";
@@ -27,7 +28,6 @@ type View = {
 const rise = 0.11; // px per ms
 const core = 5;
 const reach = 22;
-const reduce = matchMedia("(prefers-reduced-motion: reduce)");
 
 // One soft dot, drawn once per color. Stretched between two caps it makes a
 // glow of any length for the price of three image copies.
@@ -143,12 +143,12 @@ export function createGlow(canvas: HTMLCanvasElement, view: View) {
     listen();
     const target = view.offset();
     offset += (target - offset) * (1 - Math.exp(-elapsed / 70));
-    if (Math.abs(target - offset) < 0.002 || reduce.matches) offset = target;
+    if (Math.abs(target - offset) < 0.002 || reducedMotion()) offset = target;
     view.slide(offset);
     beams = beams.filter(
       ({ until }) => until === undefined || (now - until) * rise < height,
     );
-    if (reduce.matches) ctx.clearRect(0, 0, width, height);
+    if (reducedMotion()) ctx.clearRect(0, 0, width, height);
     else draw(now);
     if (beams.length || offset !== target || view.playing()) wake();
     else last = 0;

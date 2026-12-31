@@ -1,8 +1,15 @@
 import { createSignal, onCleanup } from "solid-js";
-import { maxNotes, replace, withLane } from "../editor/edit.ts";
+import { replace, withLane } from "../editor/edit.ts";
 import type { Gestures } from "../editor/gesture.ts";
 import { place, trimLoop } from "./overdub.ts";
-import { hasMusic, toMs, toSteps, type Note, type Score } from "../score/score.ts";
+import {
+  hasMusic,
+  toMs,
+  toSteps,
+  maxEvents,
+  type Note,
+  type Score,
+} from "../score/score.ts";
 import { matches, withSound, type Sound } from "./sounds.ts";
 
 export type Transport = {
@@ -55,7 +62,7 @@ export function createRecorder(session: Session) {
     const current = take()!;
     const { lane } = current.sound;
     const notes = replace(score().tracks[lane], undefined, note);
-    if (notes.length > maxNotes) return message("This track is full.");
+    if (notes.length > maxEvents) return message("This track is full.");
     current.kept++;
     gestures.preview(withLane(score(), lane, notes));
   }

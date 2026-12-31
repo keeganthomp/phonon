@@ -2,6 +2,18 @@ import { grid, mix } from "./schedule.ts";
 import type { Score } from "../score/score.ts";
 import { pcmWave } from "../listen/wave.ts";
 
+// What the Rust engine exports.
+type Engine = WebAssembly.Exports & {
+  memory: WebAssembly.Memory;
+  grid: () => number;
+  grid_len: () => number;
+  output: () => number;
+  bars: (bars: number) => void;
+  synth: (synth: number) => void;
+  lane: (lane: number, ...channel: number[]) => void;
+  render: (frames: number, rate: number, bpm: number, style: number) => void;
+};
+
 export const frameCount = (p: Score, rate: number) =>
   Math.round((rate * 240 * p.bars) / p.bpm);
 
@@ -12,7 +24,7 @@ export function renderLoop(
   rate: number,
   write: (block: Float32Array, offset: number) => void,
 ) {
-  const e: any = new WebAssembly.Instance(mod).exports;
+  const e = new WebAssembly.Instance(mod).exports as Engine;
   new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
   e.bars(p.bars);
   e.synth(p.synth);

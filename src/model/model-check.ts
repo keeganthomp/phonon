@@ -1,6 +1,14 @@
 import { agent, type Provider, type RetryNotice } from "./models.ts";
 import { reuseLanes } from "../audio/schedule.ts";
-import { emptyScore, noteName, trackName, type Score } from "../score/score.ts";
+import {
+  emptyScore,
+  noteName,
+  trackName,
+  drumLane,
+  synthLane,
+  toMs,
+  type Score,
+} from "../score/score.ts";
 
 // Exercise the same request, parser and score validation as the prompt bar.
 export async function checkEdit(
@@ -26,16 +34,16 @@ export async function checkEdit(
 }
 
 export const checks = [
-  { lane: 4, label: "Test swung hum", hint: "8 notes" },
+  { lane: synthLane, label: "Test swung hum", hint: "8 notes" },
   { lane: 0, label: "Test melody", hint: "4 notes" },
-  { lane: 3, label: "Test drums", hint: "8 hits" },
+  { lane: drumLane, label: "Test drums", hint: "8 hits" },
 ] as const;
 export type CheckLane = (typeof checks)[number]["lane"];
 export function reference(lane: CheckLane) {
   const p = emptyScore();
   p.bpm = 120;
   p.bars = 1;
-  if (lane === 4)
+  if (lane === synthLane)
     p.tracks[lane] = [57, 57, 60, 62, 64, 62, 60, 57].map((pitch, i) => [
       4 * Math.floor(i / 2) + (i % 2 ? 8 / 3 : 0),
       pitch,
@@ -56,8 +64,8 @@ export function reference(lane: CheckLane) {
 // Continuous phase, natural pitch drift, soft syllable boundaries and
 // accented downbeats. Generate exactly the same input for every provider.
 export function swungHum(sr: number) {
-  const source = reference(4);
-  const notes = source.tracks[4];
+  const source = reference(synthLane);
+  const notes = source.tracks[synthLane];
   const step = 15 / source.bpm;
   const phaseStep = (2 * Math.PI * 440) / sr;
   const samples = new Float32Array(16 * step * sr);
@@ -99,7 +107,7 @@ export function compare(lane: CheckLane, result: Score, lead: number) {
     result.tracks[lead].some(
       ([at, note]) =>
         note === id &&
-        Math.abs((15000 * at) / result.bpm - (15000 * step) / source.bpm) <= 80,
+        Math.abs(toMs(at, result.bpm) - toMs(step, source.bpm)) <= 80,
     ),
   ).length;
   const backing = result.tracks.flatMap((notes, i) =>

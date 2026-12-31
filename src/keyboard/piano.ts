@@ -1,8 +1,8 @@
-import { clamp, drumLane, kit } from "../score/score.ts";
+import { clamp, drumLane, kit, maxPitch } from "../score/score.ts";
 
 // The instrument's shape, measured in white keys from its lowest C.
 export const lowest = 24;
-export const highest = 108;
+export const highest = maxPitch;
 const octave = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6];
 const sharps = new Set([1, 3, 6, 8, 10]);
 const sharpWidth = 0.58;

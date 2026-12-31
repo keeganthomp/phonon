@@ -20,7 +20,7 @@ export const processors = {
   crush: { label: "Bitcrusher", suggested: 70 },
 };
 type Effect = keyof typeof processors;
-type Rack = Partial<Record<Effect, number>> & {
+export type Rack = Partial<Record<Effect, number>> & {
   delay: number;
   reverb: number;
   filter: number;

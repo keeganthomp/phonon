@@ -4,17 +4,18 @@ import { modelName } from "../model/catalog.ts";
 import { I } from "../ui/Icon.tsx";
 import { partLanes, type Part } from "../score/part.ts";
 import { colors } from "../art/palette.ts";
-import { trackName, noteName } from "../score/score.ts";
-import type { Studio } from "../studio/studio.ts";
+import { trackName, noteName, drumLane } from "../score/score.ts";
+import type { DialogName, Studio } from "../studio/studio.ts";
 import { CompareModels } from "./CompareModels.tsx";
 import { Targets } from "../ui/Targets.tsx";
+import { count, seconds, tempo } from "../ui/text.ts";
 
 // Only the two isolated versions held by Review keep their previews alive.
 // Object URLs still belong to the open dialog and are revoked on close.
 const previews = new WeakMap<Part, Blob>();
 
 export function Review(props: { studio: Studio }) {
-  const { capture, open, playing, toggle, requestAudio } = props.studio;
+  const { capture, close, open, playing, toggle, requestAudio } = props.studio;
   const clip = capture.review()!;
   const part = clip.result;
   const lanes = part ? partLanes(part) : [];
@@ -30,7 +31,7 @@ export function Review(props: { studio: Studio }) {
   const audio = new Audio();
   const comparing = () => props.studio.popup() === "Compare models";
   const [feedback, write] = createSignal(clip.correction ?? "");
-  function switchView(name: string) {
+  function switchView(name: DialogName) {
     audio.pause();
     select("");
     report("");
@@ -90,7 +91,7 @@ export function Review(props: { studio: Studio }) {
     }
   }
   const drums = () =>
-    target() === "Beatbox" || (target() === "Auto" && lanes[0] === 3);
+    target() === "Beatbox" || (target() === "Auto" && lanes[0] === drumLane);
   return (
     <>
       <button
@@ -100,7 +101,7 @@ export function Review(props: { studio: Studio }) {
       >
         <I n="mic" />
         {active() === original ? "Stop original" : "Hear original"}
-        <small>{(clip.take.durationMs / 1000).toFixed(1)} s</small>
+        <small>{seconds(clip.take.durationMs, 1)}</small>
       </button>
       <Show when={part}>
         {(score) => (
@@ -120,14 +121,13 @@ export function Review(props: { studio: Studio }) {
                     : "Hear result"}
               </span>
               <small>
-                {Number(score().bpm.toFixed(1))} BPM · {score().bars}{" "}
-                {score().bars === 1 ? "bar" : "bars"}
+                {tempo(score().bpm)} · {count(score().bars, "bar")}
               </small>
             </button>
             <Show when={comparing() && !!clip.directModel && clip.elapsed}>
               {(ms) => (
                 <div class="heard">
-                  {trackName(score(), lanes[0])} · {(ms() / 1000).toFixed(2)} s
+                  {trackName(score(), lanes[0])} · {seconds(ms())}
                 </div>
               )}
             </Show>
@@ -147,7 +147,7 @@ export function Review(props: { studio: Studio }) {
                   </button>
                   <button
                     onclick={() => {
-                      open("");
+                      close();
                       capture.usePrevious();
                     }}
                   >
@@ -195,8 +195,7 @@ export function Review(props: { studio: Studio }) {
           {(t) => (
             <details class="latency">
               <summary>
-                Time to first sound{" "}
-                <small>{(t().total / 1000).toFixed(2)} s</small>
+                Time to first sound <small>{seconds(t().total)}</small>
               </summary>
               <div class="check-result">
                 Pause<span>{Math.round(t().tail)} ms</span>
@@ -211,8 +210,7 @@ export function Review(props: { studio: Studio }) {
                       <>
                         {" "}
                         Last {stats().count} takes on this model · p50{" "}
-                        {(stats().p50 / 1000).toFixed(2)} s · p95{" "}
-                        {(stats().p95 / 1000).toFixed(2)} s
+                        {seconds(stats().p50)} · p95 {seconds(stats().p95)}
                       </>
                     )}
                   </Show>
@@ -246,7 +244,7 @@ export function Review(props: { studio: Studio }) {
           onSubmit={(e) => {
             e.preventDefault();
             const correction = feedback();
-            open("");
+            close();
             capture.retry(correction, target());
           }}
         >
@@ -285,7 +283,7 @@ export function Review(props: { studio: Studio }) {
         </form>
         <button
           onclick={() => {
-            open("");
+            close();
             capture.retry(feedback(), target(), !clip.take.shape);
           }}
         >
@@ -300,12 +298,12 @@ export function Review(props: { studio: Studio }) {
         >
           Change model
           <Show when={clip.elapsed}>
-            {(ms) => <small>{(ms() / 1000).toFixed(2)} s response</small>}
+            {(ms) => <small>{seconds(ms())} response</small>}
           </Show>
         </button>
         <button
           onclick={() => {
-            open("");
+            close();
             capture.discard();
           }}
         >

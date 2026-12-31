@@ -1,16 +1,23 @@
 import { createSignal, For, Show } from "solid-js";
 import { effectIds, processors } from "../score/effects.ts";
 import { colors } from "../art/palette.ts";
-import { names, trackName } from "../score/score.ts";
+import {
+  names,
+  trackName,
+  activeLanes,
+  barSteps,
+  drumLane,
+  maxBars,
+} from "../score/score.ts";
 import type { Studio } from "../studio/studio.ts";
 
 const tabs = ["Arrange", "MIDI", "Effects"] as const;
 type Suggestion = [label: string, text: string, amount?: number];
 
 export function Tools({ studio }: { studio: Studio }) {
-  const { p, focus, open, write, q, refs } = studio;
-  const score = p();
-  const parts = score.tracks.flatMap((notes, i) => (notes.length ? [i] : []));
+  const { close, focus, open, prompt, refs, write } = studio;
+  const score = studio.score();
+  const parts = activeLanes(score);
   const [lane, select] = createSignal(
     studio.toolLane() ?? focus(score) ?? parts[0],
   );
@@ -35,8 +42,8 @@ export function Tools({ studio }: { studio: Studio }) {
     } else if (tab() === "Arrange") {
       const bars = score.bars;
       const onset = Math.min(...score.tracks[i].map((n) => n[0]));
-      const first = 1 + Math.floor(onset / 16);
-      const beat = 1 + Math.floor((onset % 16) / 4);
+      const first = 1 + Math.floor(onset / barSteps);
+      const beat = 1 + Math.floor((onset % barSteps) / 4);
       items.push([
         "Cut a beat",
         `Cut beat ${beat} of bar ${first} on ${name}, leaving a gap`,
@@ -52,7 +59,7 @@ export function Tools({ studio }: { studio: Studio }) {
           ],
         );
       }
-      if (bars < 8)
+      if (bars < maxBars)
         items.push(
           ["Duplicate bar", `Duplicate bar ${first} across all tracks`],
           ["Insert silence", "Insert a blank bar before bar 1 on every track"],
@@ -66,13 +73,14 @@ export function Tools({ studio }: { studio: Studio }) {
         ["Softer touch", `Reduce note velocities on ${name} by 15%`],
       );
       const source =
-        parts.find((x) => x === 3 && i !== 3) ?? parts.find((x) => x !== i);
+        parts.find((x) => x === drumLane && i !== drumLane) ??
+        parts.find((x) => x !== i);
       if (source !== undefined)
         items.push([
           "Match groove",
           `Match ${name} 80% to the groove of ${names[source]}`,
         ]);
-      if (i !== 3)
+      if (i !== drumLane)
         items.push(
           ["Legato", `Connect the notes on ${name} legato`],
           ["Shorten", `Shorten the notes on ${name} by 30%`],
@@ -91,10 +99,14 @@ export function Tools({ studio }: { studio: Studio }) {
     return items;
   };
   function draft(text: string) {
-    write(q().trim() ? q().trimEnd().replace(/[.]$/, "") + ". " + text : text);
-    open("");
+    write(
+      prompt().trim()
+        ? prompt().trimEnd().replace(/[.]$/, "") + ". " + text
+        : text,
+    );
+    close();
     refs.input.focus();
-    refs.input.setSelectionRange(q().length, q().length);
+    refs.input.setSelectionRange(prompt().length, prompt().length);
   }
   return (
     <>

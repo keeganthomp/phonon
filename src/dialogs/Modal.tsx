@@ -11,19 +11,19 @@ import { resize } from "../ui/motion.ts";
 
 // A dialog that stays mounted while it animates out. Closing releases focus
 // and the page right away. Contents see the last name until the panel is gone.
-export function Modal(props: {
-  name: string;
+export function Modal<Name extends string>(props: {
+  name: Name | "";
   class: string;
   label?: string;
   close: () => void;
-  children: (name: Accessor<string>) => JSX.Element;
+  children: (name: Accessor<Name | "">) => JSX.Element;
 }) {
-  const [name, setName] = createSignal("");
+  const [name, setName] = createSignal<Name | "">("");
   // A new visit gets fresh contents, even if the last one is still leaving.
   const [visit, setVisit] = createSignal<object>();
   createComputed<string>((last) => {
     if (props.name) {
-      setName(props.name);
+      setName(() => props.name);
       if (!last) setVisit({});
     }
     return props.name;

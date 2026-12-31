@@ -1,6 +1,11 @@
 import { isIndex, within } from "../score/command.ts";
 import type { Hit, Tone } from "../listen/listen.ts";
-import { entranceShift, installPart, partLanes, type Part } from "../score/part.ts";
+import {
+  entranceShift,
+  installPart,
+  partLanes,
+  type Part,
+} from "../score/part.ts";
 import { applyPatch, parseReply } from "../score/patch.ts";
 import {
   activeLanes,
@@ -35,8 +40,6 @@ import {
 import { quantizeNotes } from "../score/transform.ts";
 
 // The studio, dialogs and model picker still import these from here.
-export { audioCapable } from "./catalog.ts";
-export { destinations, takes, type Take, type Target } from "./take.ts";
 
 type Outcome =
   | { score: Score; lanes: number[]; partBars?: number; shift?: number }

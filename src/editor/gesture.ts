@@ -1,7 +1,7 @@
 import { createEffect } from "solid-js";
 import { setLevel, setTempo } from "./edit.ts";
 import { reuseLanes } from "../audio/schedule.ts";
-import { emptyScore, type Score } from "../score/score.ts";
+import { emptyScore, maxLevel, type Score } from "../score/score.ts";
 
 type Session = {
   score: () => Score;
@@ -19,7 +19,9 @@ const nudgeWindow = 700;
 function readFaders(saved: unknown): number[] {
   return emptyScore().levels.map((level, i) => {
     const last: unknown = Array.isArray(saved) ? saved[i] : undefined;
-    return typeof last === "number" && last > 0 && last <= 1.5 ? last : level;
+    return typeof last === "number" && last > 0 && last <= maxLevel
+      ? last
+      : level;
   });
 }
 

@@ -12,7 +12,7 @@ import { kitSound } from "../score/midi.ts";
 import { createMidiInput, type MidiEvent } from "./midi-input.ts";
 import { follow, highest, lowest, pitchFor } from "./piano.ts";
 import { createRecorder, type Strike, type Transport } from "./recorder.ts";
-import { drumLane, type Score } from "../score/score.ts";
+import { drumLane, minPitch, type Score } from "../score/score.ts";
 import { hasBeat, soundOf, sounds, withSound, type Sound } from "./sounds.ts";
 
 type Session = {
@@ -120,7 +120,7 @@ export function createInstrument(session: Session) {
     const source = "midi " + event.key;
     if (event.type === "off") return release(source, at);
     const pitch = lane() === drumLane ? kitSound(event.key) : event.key;
-    if (pitch === undefined || pitch < 21 || pitch > highest) return;
+    if (pitch === undefined || pitch < minPitch || pitch > highest) return;
     if (lane() !== drumLane) setBase(follow(base(), octaves(), pitch));
     press(source, pitch, event.velocity, at);
   }

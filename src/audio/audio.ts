@@ -157,6 +157,9 @@ export async function openMic(
     },
   });
   const track = stream.getAudioTracks()[0];
+  // Chromium reports how long the mic takes to deliver a sample.
+  const settings: MediaTrackSettings & { latency?: number } =
+    track.getSettings();
   const release = () => stream.getTracks().forEach((t) => t.stop());
   try {
     const source = ctx.createMediaStreamSource(stream);
@@ -184,7 +187,7 @@ export async function openMic(
     source.connect(input);
     return {
       sr: ctx.sampleRate,
-      delay: 1000 * (Number((track.getSettings() as any).latency) || 0),
+      delay: 1000 * (Number(settings.latency) || 0),
       close() {
         track.onended = null;
         input.onprocessorerror = null;

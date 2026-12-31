@@ -9,7 +9,13 @@ import { audition } from "../audio/audio.ts";
 import { withLane } from "./edit.ts";
 import { createEditor } from "./editor.ts";
 import type { Gestures } from "./gesture.ts";
-import { noteName, steps, type Note, type Score } from "../score/score.ts";
+import {
+  noteName,
+  steps,
+  barSteps,
+  type Note,
+  type Score,
+} from "../score/score.ts";
 
 type Transport = {
   playing: () => boolean;
@@ -115,8 +121,8 @@ export function createStage(session: Session) {
       lane = editorLane();
     if (!note || lane === undefined) return "";
     const [at, pitch] = note;
-    const bar = Math.floor(at / 16) + 1,
-      beat = Math.floor((at % 16) / 4) + 1;
+    const bar = Math.floor(at / barSteps) + 1,
+      beat = Math.floor((at % barSteps) / 4) + 1;
     return `${noteName(lane, pitch)}, bar ${bar}, beat ${beat}`;
   }
 

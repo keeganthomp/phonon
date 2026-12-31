@@ -11,6 +11,8 @@ import {
   steps,
   toSteps,
   validate,
+  minPitch,
+  maxPitch,
   type Note,
   type Score,
 } from "./score.ts";
@@ -302,9 +304,10 @@ const tools: Record<string, Tool> = {
     pitched: true,
     args: ["root", "scale"],
     run: (notes, { root, scale }) => {
-      const pitches = Array.from({ length: 88 }, (_, i) => i + 21).filter((p) =>
-        scales[scale].includes((p - root) % 12),
-      );
+      const pitches = Array.from(
+        { length: maxPitch - minPitch + 1 },
+        (_, i) => i + minPitch,
+      ).filter((p) => scales[scale].includes((p - root) % 12));
       for (const n of notes) n[1] = nearest(pitches, n[1]);
       return notes;
     },

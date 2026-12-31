@@ -1,6 +1,12 @@
 import type { Hit, Tone } from "./listen.ts";
 import { gridPositions, hundredths, pulse } from "./pulse.ts";
-import { clamp, maxSteps, minLength, phraseBars, toSteps } from "../score/score.ts";
+import {
+  clamp,
+  maxSteps,
+  minLength,
+  phraseBars,
+  toSteps,
+} from "../score/score.ts";
 
 // Ignore a lone quiet blip separated from a much stronger phrase when
 // fitting its clock. The model still hears the whole recording and gets

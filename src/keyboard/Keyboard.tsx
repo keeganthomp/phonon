@@ -14,8 +14,15 @@ import { Tempo } from "../editor/Mix.tsx";
 import { Modal } from "../dialogs/Modal.tsx";
 import { colors } from "../art/palette.ts";
 import { codeFor, keysOf, offsetOf, touch, whites } from "./piano.ts";
-import { drumLane, hasMusic, noteName, pitchScale, steps } from "../score/score.ts";
+import {
+  drumLane,
+  hasMusic,
+  noteName,
+  pitchScale,
+  steps,
+} from "../score/score.ts";
 import { sounds } from "./sounds.ts";
+import { noteStyle } from "../ui/note.ts";
 import type { Studio } from "../studio/studio.ts";
 import "./keyboard.css";
 
@@ -139,7 +146,7 @@ function Midi(props: { studio: Studio }) {
 }
 
 function Keys(props: { studio: Studio }) {
-  const { instrument, p, playing, playhead } = props.studio;
+  const { instrument, playhead, playing, score } = props.studio;
   const { lane, base, octaves } = instrument;
   const keys = createMemo(() => keysOf(lane()));
   const total = () => (lane() === drumLane ? keys().length : whites);
@@ -156,7 +163,7 @@ function Keys(props: { studio: Studio }) {
       playing,
       playhead,
       color: () => colors[lane()],
-      part: () => p().tracks[lane()],
+      part: () => score().tracks[lane()],
       slide(at) {
         strip.style.transform = `translate3d(${(-100 * at) / total()}%,0,0)`;
       },
@@ -262,7 +269,7 @@ function Keys(props: { studio: Studio }) {
 }
 
 function Recording(props: { studio: Studio }) {
-  const { instrument, p, playing, undo } = props.studio;
+  const { instrument, history, playing, score } = props.studio;
   return (
     <div class="take">
       <button
@@ -275,14 +282,14 @@ function Recording(props: { studio: Studio }) {
       </button>
       <button
         title={playing() ? "Pause" : "Play"}
-        disabled={!playing() && !hasMusic(p())}
+        disabled={!playing() && !hasMusic(score())}
         onclick={instrument.playPause}
       >
         <I n={playing() ? "pause" : "play"} />
       </button>
       <button
         title="Undo"
-        disabled={instrument.recording() || !undo().length}
+        disabled={instrument.recording() || !history.undo().length}
         onclick={() => props.studio.travel(true)}
       >
         <I n="undo" />
@@ -317,12 +324,12 @@ function Toggle(props: {
 
 // The track being played, small enough to watch from the keys.
 function Loop(props: { studio: Studio }) {
-  const { instrument, p, playing, playhead } = props.studio;
-  const notes = () => p().tracks[instrument.lane()];
+  const { instrument, playhead, playing, score } = props.studio;
+  const notes = () => score().tracks[instrument.lane()];
   const scale: Accessor<(pitch: number) => number> = createMemo(() =>
     pitchScale(instrument.lane(), notes()),
   );
-  const percent = (step: number) => (100 * step) / steps(p()) + "%";
+  const percent = (step: number) => (100 * step) / steps(score()) + "%";
   let head!: HTMLDivElement;
   createEffect(() => {
     if (!playing()) return;
@@ -336,20 +343,11 @@ function Loop(props: { studio: Studio }) {
     <div
       class="loop"
       classList={{ playing: playing() }}
-      style={{ "--bar": 100 / p().bars + "%" }}
+      style={{ "--bar": 100 / score().bars + "%" }}
       aria-hidden="true"
     >
       <For each={notes()}>
-        {([at, pitch, length, velocity = 1]) => (
-          <i
-            style={{
-              left: percent(at),
-              width: percent(Math.min(length, steps(p()) - at)),
-              top: scale()(pitch) + "%",
-              opacity: 0.42 + 0.58 * velocity,
-            }}
-          />
-        )}
+        {(note) => <i style={noteStyle(note, steps(score()), scale())} />}
       </For>
       <div ref={head} class="now" />
     </div>

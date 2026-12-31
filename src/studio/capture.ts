@@ -1,111 +1,43 @@
-import { createSignal, createEffect, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { openMic } from "../audio/audio.ts";
-import WorkerClass from "../listen/transcribe.worker.ts?worker&inline";
+import { LiveTrace } from "../listen/live.ts";
+import { PhraseGate } from "../listen/phrase.ts";
 import {
   createLatencyMeter,
   type CaptureTime,
   type OnSound,
-  type Timings,
 } from "../model/latency.ts";
-import { PhraseGate } from "../listen/phrase.ts";
-import { LiveTrace } from "../listen/live.ts";
-import { draft, emptyScore, type Score } from "../score/score.ts";
-import { interpretReply } from "../model/performance.ts";
-import { isolate, partLanes, phraseOrder, type Part } from "../score/part.ts";
-import { takes, type Phrase, type Take, type Target } from "../model/take.ts";
 import {
   ModelLimit,
-  perform,
   receivesAudio,
   type Provider,
   type RetryNotice,
 } from "../model/models.ts";
+import { interpretReply } from "../model/performance.ts";
+import type { Take, Target } from "../model/take.ts";
+import { isolate, partLanes, phraseOrder } from "../score/part.ts";
+import {
+  activeLanes,
+  emptyScore,
+  hasMusic,
+  maxBpm,
+  maxSteps,
+  minBpm,
+  toSeconds,
+  type Score,
+} from "../score/score.ts";
+import { reason } from "../ui/text.ts";
+import { createAnalyzer, readError } from "./analyzer.ts";
+import type { Playhead } from "./player.ts";
+import { audition, submit } from "./request.ts";
+import {
+  changeSound,
+  version,
+  type Prepared,
+  type Review,
+  type Version,
+} from "./review.ts";
 
-type Prepared = { take: Phrase; audio: string };
-type Version = {
-  base: Score;
-  current: Score;
-  result: Part;
-  directModel?: string;
-  take: Phrase;
-  elapsed?: number;
-};
-type Review = Prepared & {
-  playhead?: number;
-  timing?: Timings;
-  directModel?: string;
-  previous?: Version;
-  base: Score;
-  current: Score;
-  provider: Provider;
-  elapsed?: number;
-  failure?: string;
-  limited?: boolean;
-  correction?: string;
-  attempt?: Pick<Phrase, "target" | "shape">;
-  result?: Part;
-  skipped?: boolean;
-};
-// Two versions share the same recording. Keep snapshots flat so repeated
-// comparisons never retain a chain of scores or old provider credentials.
-function version({
-  base,
-  current,
-  result,
-  directModel,
-  take,
-  elapsed,
-}: Review): Version | undefined {
-  return result
-    ? { base, current, result, directModel, take, elapsed }
-    : undefined;
-}
-
-// A move preserves the lead's note array. Only keep the take when that
-// exact performance survives and no unrelated part or mixer setting changes.
-function changeSound(r: Review, current: Score) {
-  if (!r.result) return;
-  const before = r.current;
-  const lanes = partLanes(r.result);
-  const from = lanes[0];
-  const to = current.tracks.indexOf(before.tracks[from]);
-  const moved = to !== from;
-  if (
-    to < 0 ||
-    before.bpm !== current.bpm ||
-    before.bars !== current.bars ||
-    (to !== 4 && before.synth !== current.synth) ||
-    (to !== 0 && before.style !== current.style) ||
-    (moved && (before.tracks[to].length || current.tracks[from].length)) ||
-    current.tracks.some(
-      (notes, i) =>
-        (i !== from && i !== to && notes !== before.tracks[i]) ||
-        before.effects[i] !== current.effects[i] ||
-        (before.levels[i] !== current.levels[i] && !(moved && i === to)),
-    )
-  )
-    return;
-  const base = draft(r.base);
-  // A moved overdub must not resurrect the notes it replaced on retry.
-  if (moved) {
-    base.tracks[from] = current.tracks[from];
-    base.effects[from] = current.effects[from];
-    base.levels[to] = current.levels[to];
-  }
-  if (to === 0) base.style = current.style;
-  if (to === 4) base.synth = current.synth;
-  lanes[0] = to;
-  return {
-    audio: r.audio,
-    playhead: r.playhead,
-    provider: r.provider,
-    take: r.take.target === "Auto" ? r.take : { ...r.take, target: takes[to] },
-    base,
-    current,
-    result: isolate(current, lanes, r.result.bars, r.result.shift),
-    previous: version(r),
-  };
-}
 type Packet = {
   samples: Float32Array;
   sr: number;
@@ -115,9 +47,6 @@ type Packet = {
   playhead?: number;
   prepared?: Promise<Prepared | Error>;
 };
-// The loop position heard at a given time. The run changes whenever playback
-// jumps, stops or changes speed, so a phrase never mixes two timelines.
-export type Playhead = { step: number; run: number };
 type Actions = {
   playhead?: (at: number) => Playhead | undefined;
   prepare: () => Promise<void>;
@@ -137,116 +66,15 @@ type Actions = {
 };
 
 // A first take can establish its own tempo. Leave room for eight slow bars.
-const windowBpm = (score: Score) =>
-  score.tracks.some((track) => track.length) ? score.bpm : 40;
+const windowBpm = (score: Score) => (hasMusic(score) ? score.bpm : minBpm);
+// Seconds that fit in eight bars at any tempo.
+const shortest = toSeconds(maxSteps, maxBpm);
 const needAudio = "Select an audio model before recording or importing a take.";
 const modelChanged = "Model changed. Start Talk again.";
-const readError = () => Error("Can't read that take. Try again.");
-
-async function submit(
-  {
-    base,
-    take,
-    provider,
-    audio,
-    result,
-  }: Prepared & { base: Score; provider: Provider; result?: Part },
-  signal: AbortSignal,
-  onRetry: RetryNotice,
-  correction?: string,
-  focus?: number,
-) {
-  signal.throwIfAborted();
-  const sent = performance.now();
-  const raw = await perform(base, take, provider, audio, {
-    signal,
-    correction,
-    previous: correction && result ? phraseOrder(result) : undefined,
-    onRetry,
-    focus,
-  });
-  const answered = performance.now();
-  return { raw, sent, answered, elapsed: answered - sent };
-}
-
-// A diagnostic never commits an edit, runs a command or changes the active model.
-async function audition(
-  { take, audio, playhead }: Prepared & { playhead?: number },
-  base: Score,
-  provider: Provider,
-  signal: AbortSignal,
-  onRetry: RetryNotice,
-  focus?: number,
-) {
-  const { raw, elapsed } = await submit(
-    { take, audio, provider, base },
-    signal,
-    onRetry,
-    undefined,
-    focus,
-  );
-  signal.throwIfAborted();
-  const reply = interpretReply(base, take, raw, undefined, false, playhead);
-  if ("transport" in reply || !reply.partBars)
-    throw Error("The model heard a command instead of music.");
-  return {
-    current: reply.score,
-    score: isolate(reply.score, reply.lanes, reply.partBars, reply.shift),
-    lead: reply.lanes[0],
-    elapsed,
-  };
-}
 
 export function createCapture(actions: Actions) {
   const measure = createLatencyMeter();
-  // One worker per listening session. One-shot imports also use this path.
-  let worker: Worker | undefined;
-  function destroyWorker() {
-    worker?.terminate();
-    worker = undefined;
-  }
-  // A module can fail to load while the mic is idle. Never keep a failed
-  // worker around for the next phrase, which would wait for it forever.
-  function analyzer() {
-    if (worker) return worker;
-    try {
-      const idle = new WorkerClass();
-      idle.onerror = () => {
-        if (worker === idle) destroyWorker();
-      };
-      worker = idle;
-      return idle;
-    } catch {
-      throw readError();
-    }
-  }
-  function prepareTake(
-    samples: Float32Array,
-    sr: number,
-    bpm: number,
-    mode: Target,
-    signal: AbortSignal,
-  ) {
-    const w = analyzer();
-    const idle = w.onerror;
-    return new Promise<Prepared>((resolve, reject) => {
-      signal.onabort = () => reject(signal.reason);
-      w.onmessage = ({ data }: MessageEvent<Prepared>) => {
-        data.take.shape = true;
-        resolve(data);
-      };
-      w.onerror = w.onmessageerror = () => {
-        if (worker === w) destroyWorker();
-        reject(readError());
-      };
-      w.postMessage({ samples, sr, bpm, mode }, [samples.buffer]);
-    }).finally(() => {
-      signal.onabort = w.onmessage = w.onmessageerror = null;
-      w.onerror = idle;
-      if (!input && worker === w) destroyWorker();
-    });
-  }
-
+  const analyzer = createAnalyzer(() => !!input);
   // One volatile clip, bound to the provider and the score it produced.
   // A retry starts at the original score so it cannot double a part.
   const [last, remember] = createSignal<Review>();
@@ -279,6 +107,7 @@ export function createCapture(actions: Actions) {
   const [working, work] = createSignal(false);
   const [opening, request] = createSignal(false);
   const automatic = () => mode() === "Talk";
+  const listening = () => !!mode() || opening();
   const recording = () => (active() ? mode() : "");
   const manual = () => !!mode() && !automatic();
   let session = 0,
@@ -292,7 +121,7 @@ export function createCapture(actions: Actions) {
     input?.close();
     input = undefined;
     gate = undefined;
-    if (!working()) destroyWorker();
+    if (!working()) analyzer.close();
     setMode("");
     mark(false);
     request(false);
@@ -347,7 +176,7 @@ export function createCapture(actions: Actions) {
       const prepared = retry
         ? source
         : await (source.prepared ??
-            prepareTake(
+            analyzer.prepare(
               source.samples,
               source.sr,
               windowBpm(score),
@@ -401,11 +230,8 @@ export function createCapture(actions: Actions) {
           !retry &&
           source.time &&
           part &&
-          reply.score.tracks.every(
-            (notes, i) =>
-              !notes.length ||
-              !reply.score.levels[i] ||
-              reply.lanes.includes(i),
+          activeLanes(reply.score).every(
+            (i) => !reply.score.levels[i] || reply.lanes.includes(i),
           )
             ? measure(source.time, chosen.model, sent, answered)
             : undefined;
@@ -474,16 +300,14 @@ export function createCapture(actions: Actions) {
         // A queued "change that" must never target an unrelated earlier part.
         // Close the mic and keep the failed take available for explicit retry.
         cancel();
-        actions.message(
-          error instanceof Error ? error.message : "Try another take.",
-        );
+        actions.message(reason(error, "Try another take."));
       }
     } finally {
       if (current === session) {
         pending = undefined;
         report("");
         work(false);
-        if (!input) destroyWorker();
+        if (!input) analyzer.close();
       }
     }
   }
@@ -505,11 +329,10 @@ export function createCapture(actions: Actions) {
     // fastest possible response, so measure them while the model is busy.
     // Transfer the original PCM once. Never send the queued clip early.
     const prepared =
-      worker &&
-      !worker.onmessage &&
-      pending &&
-      samples.length <= (1920 / 220) * sr
-        ? prepareTake(samples, sr, 40, to, pending.signal).catch(readError)
+      analyzer.idle() && pending && samples.length <= shortest * sr
+        ? analyzer
+            .prepare(samples, sr, minBpm, to, pending.signal)
+            .catch(readError)
         : undefined;
     enqueue({ ...packet, provider, prepared });
   }
@@ -572,17 +395,17 @@ export function createCapture(actions: Actions) {
       }
       input = { ...device, provider: chosen };
       gate = new PhraseGate(device.sr, auto);
-      analyzer();
+      analyzer.warm();
       if (!auto) actions.pause();
       setMode(m);
       request(false);
     } catch {
       if (current === session) {
-        const reason = input
+        const failure = input
           ? "Couldn’t start audio analysis. Reload and try again."
           : "Mic unavailable. Allow microphone access or import audio.";
         cancel();
-        actions.message(reason);
+        actions.message(failure);
       }
     }
   }
@@ -625,6 +448,7 @@ export function createCapture(actions: Actions) {
     mode,
     automatic,
     manual,
+    listening,
     recording,
     target,
     setTarget,
@@ -687,7 +511,7 @@ export function createCapture(actions: Actions) {
       if (input || opening() || working() || pending)
         throw Error("Finish the current take first.");
       const base = emptyScore();
-      const clip = await prepareTake(
+      const clip = await analyzer.prepare(
         samples,
         sr,
         windowBpm(base),

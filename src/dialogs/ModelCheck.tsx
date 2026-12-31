@@ -10,6 +10,8 @@ import {
 } from "../model/model-check.ts";
 import { receivesAudio, type Provider } from "../model/models.ts";
 import type { Studio } from "../studio/studio.ts";
+import { synthLane } from "../score/score.ts";
+import { count, reason, seconds, tempo } from "../ui/text.ts";
 
 type Check = "edit" | CheckLane;
 type Result =
@@ -41,7 +43,9 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
       else {
         const rate = 16000;
         const samples =
-          lane === 4 ? swungHum(rate) : await sample(reference(lane), rate);
+          lane === synthLane
+            ? swungHum(rate)
+            : await sample(reference(lane), rate);
         const { score, lead, elapsed } = await props.studio.capture.check(
           samples,
           rate,
@@ -52,7 +56,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
         result = { ...compare(lane, score, lead), elapsed };
       }
     } catch (e) {
-      result = e instanceof Error ? e.message : "Couldn’t check this model.";
+      result = reason(e, "Couldn’t check this model.");
     }
     if (signal.aborted) return;
     setResults((prev) => ({ ...prev, [lane]: result }));
@@ -94,7 +98,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                     ) : !("matches" in r) ? (
                       <div class="check-result">
                         <strong>100 BPM · Loop intact</strong>
-                        <span>{(r.elapsed / 1000).toFixed(2)} s</span>
+                        <span>{seconds(r.elapsed)}</span>
                       </div>
                     ) : (
                       <div class="check-result">
@@ -102,7 +106,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                           {r.matches}/{r.expected} matched
                           {r.extra ? " · " + r.extra + " unmatched" : ""}
                         </strong>
-                        <span>{(r.elapsed / 1000).toFixed(2)} s</span>
+                        <span>{seconds(r.elapsed)}</span>
                         <p>
                           <Show when={r.sent !== r.heard}>
                             Sent · {r.sent}
@@ -112,8 +116,7 @@ export function ModelCheck(props: { studio: Studio; provider: Provider }) {
                           <br />
                           Lead · {r.heard}
                           <br />
-                          {Number(r.bpm.toFixed(1))} BPM · {r.bars}{" "}
-                          {r.bars === 1 ? "bar" : "bars"}
+                          {tempo(r.bpm)} · {count(r.bars, "bar")}
                         </p>
                       </div>
                     )

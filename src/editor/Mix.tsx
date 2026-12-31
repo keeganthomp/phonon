@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import { I } from "../ui/Icon.tsx";
-import { trackName } from "../score/score.ts";
+import { trackName, maxLevel } from "../score/score.ts";
 import type { Studio } from "../studio/studio.ts";
 
 const percent = (level: number) => Math.round(level * 100) + "%";
@@ -69,13 +69,13 @@ function scrub(
 }
 
 export function Mute(props: { studio: Studio; lane: number }) {
-  const { p, gestures, sessionLocked } = props.studio;
-  const silent = () => !p().levels[props.lane];
+  const { score, gestures, sessionLocked } = props.studio;
+  const silent = () => !score().levels[props.lane];
   return (
     <button
       class="mute"
       title={silent() ? "Unmute" : "Mute"}
-      aria-label={"Mute " + trackName(p(), props.lane)}
+      aria-label={"Mute " + trackName(score(), props.lane)}
       aria-pressed={silent()}
       disabled={sessionLocked()}
       onclick={() => gestures.mute(props.lane)}
@@ -91,9 +91,9 @@ export function TrackName(props: {
   effects: string;
   meter: (el: HTMLElement) => void;
 }) {
-  const { p, stage, gestures, sessionLocked } = props.studio;
+  const { score, stage, gestures, sessionLocked } = props.studio;
   const [active, activate] = createSignal(false);
-  const level = () => p().levels[props.lane];
+  const level = () => score().levels[props.lane];
   const events = scrub(props.studio, {
     read: level,
     write: (value) => gestures.fade(props.lane, value),
@@ -107,16 +107,18 @@ export function TrackName(props: {
       class="name"
       classList={{ scrubbing: active() }}
       title="Tap to edit notes. Drag for volume."
-      aria-label={"Edit " + trackName(p(), props.lane)}
+      aria-label={"Edit " + trackName(score(), props.lane)}
       aria-expanded={stage.editing() === props.lane}
       disabled={sessionLocked()}
       {...events}
     >
-      <span>{active() ? percent(level()) : trackName(p(), props.lane)}</span>
+      <span>
+        {active() ? percent(level()) : trackName(score(), props.lane)}
+      </span>
       <Show when={props.effects}>
         <small title={props.effects}>FX</small>
       </Show>
-      <i class="fader" style={{ transform: `scaleX(${level() / 1.5})` }}>
+      <i class="fader" style={{ transform: `scaleX(${level() / maxLevel})` }}>
         <i ref={props.meter} />
       </i>
     </button>
@@ -124,20 +126,20 @@ export function TrackName(props: {
 }
 
 export function Volume(props: { studio: Studio; lane: number }) {
-  const { p, gestures, sessionLocked } = props.studio;
-  const level = () => p().levels[props.lane];
+  const { score, gestures, sessionLocked } = props.studio;
+  const level = () => score().levels[props.lane];
   return (
     <label class="volume">
       <input
         type="range"
         min="0"
-        max="1.5"
+        max={maxLevel}
         step="0.01"
-        aria-label={trackName(p(), props.lane) + " volume"}
+        aria-label={trackName(score(), props.lane) + " volume"}
         aria-valuetext={percent(level())}
         disabled={sessionLocked()}
         value={level()}
-        style={{ "--fill": (100 * level()) / 1.5 + "%" }}
+        style={{ "--fill": (100 * level()) / maxLevel + "%" }}
         onInput={(e) =>
           gestures.fade(props.lane, e.currentTarget.valueAsNumber)
         }
@@ -149,11 +151,11 @@ export function Volume(props: { studio: Studio; lane: number }) {
 }
 
 export function Tempo(props: { studio: Studio; disabled?: boolean }) {
-  const { p, gestures, sessionLocked } = props.studio;
+  const { score, gestures, sessionLocked } = props.studio;
   const [active, activate] = createSignal(false);
   const [typing, type] = createSignal(false);
   const events = scrub(props.studio, {
-    read: () => p().bpm,
+    read: () => score().bpm,
     write: gestures.tempo,
     scale: 0.35,
     active: activate,
@@ -163,7 +165,7 @@ export function Tempo(props: { studio: Studio; disabled?: boolean }) {
     if (!typing()) return;
     type(false);
     const bpm = parseFloat(text);
-    if (!Number.isFinite(bpm) || Math.round(bpm) === p().bpm) return;
+    if (!Number.isFinite(bpm) || Math.round(bpm) === score().bpm) return;
     gestures.tempo(bpm);
     gestures.commit();
   }
@@ -175,7 +177,7 @@ export function Tempo(props: { studio: Studio; disabled?: boolean }) {
           class="bpm"
           classList={{ scrubbing: active() }}
           title="Drag to change tempo. Tap to type."
-          aria-label={`Tempo, ${p().bpm} BPM`}
+          aria-label={`Tempo, ${score().bpm} BPM`}
           disabled={props.disabled || sessionLocked()}
           {...events}
           onkeydown={(e) => {
@@ -183,11 +185,11 @@ export function Tempo(props: { studio: Studio; disabled?: boolean }) {
             if (!by) return;
             e.preventDefault();
             e.stopPropagation();
-            gestures.tempo(p().bpm + by * (e.shiftKey ? 10 : 1));
+            gestures.tempo(score().bpm + by * (e.shiftKey ? 10 : 1));
             gestures.commit({ nudge: true });
           }}
         >
-          <strong>{p().bpm}</strong> BPM
+          <strong>{score().bpm}</strong> BPM
         </button>
       }
     >
@@ -197,7 +199,7 @@ export function Tempo(props: { studio: Studio; disabled?: boolean }) {
           aria-label="Tempo in BPM"
           inputmode="numeric"
           maxlength="3"
-          value={p().bpm}
+          value={score().bpm}
           onblur={(e) => finish(e.currentTarget.value)}
           onkeydown={(e) => {
             if (e.key === "Enter") finish(e.currentTarget.value);

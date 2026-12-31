@@ -249,8 +249,8 @@ function browserStudio(t) {
     t.after(dispose);
     const app = createStudio();
     app.refs.music = { clientWidth: 640 };
-    for (const lane of app.p().tracks)
-      app.lanes.push({ animate() {}, getAnimations: () => [] });
+    for (const lane of app.score().tracks)
+      app.display.lanes.push({ animate() {}, getAnimations: () => [] });
     return app;
   });
 }
@@ -279,17 +279,17 @@ test("spoken undo lands before the next instrument even when recording overlaps"
   c.setTarget("Hum");
   sing();
   s.travel(true);
-  assert.ok(s.p().tracks[3].length);
+  assert.ok(s.score().tracks[3].length);
   first.resolve(Response.json({ raw: '{"transport":"undo"}' }));
   await new Promise(setImmediate);
   assert.ok(c.active());
-  assert.deepEqual(s.p(), emptyScore());
+  assert.deepEqual(s.score(), emptyScore());
   c.finish();
   await new Promise(setImmediate);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].take.target, "Hum");
   assert.deepEqual(calls[1].score, emptyScore());
-  assert.deepEqual(s.p().tracks[0], melody.tracks[0]);
+  assert.deepEqual(s.score().tracks[0], melody.tracks[0]);
   assert.equal(mic.push, undefined);
 });
 
@@ -458,24 +458,24 @@ test("the example plays without a provider and keeps the empty project intact", 
   });
   app.rename("My song");
   app.write("add some drums");
-  const before = app.p();
+  const before = app.score();
   await app.playExample();
   assert.ok(app.inExample() && app.playing());
-  assert.ok(app.p().tracks.every((notes) => notes.length));
-  assert.equal(app.p().bars, 4);
+  assert.ok(app.score().tracks.every((notes) => notes.length));
+  assert.equal(app.score().bars, 4);
   assert.equal(fetch.mock.callCount(), 0);
-  assert.equal(app.q(), "");
+  assert.equal(app.prompt(), "");
   app.write("shorten the bass");
   app.travel(true);
-  assert.equal(app.p(), before);
+  assert.equal(app.score(), before);
   assert.equal(app.title(), "My song");
-  assert.equal(app.q(), "add some drums");
+  assert.equal(app.prompt(), "add some drums");
   assert.ok(!app.inExample() && !app.playing());
   app.travel(false);
-  assert.equal(app.q(), "shorten the bass");
+  assert.equal(app.prompt(), "shorten the bass");
   assert.ok(app.inExample());
   await app.playExample();
-  assert.equal(app.undo().length, 1);
+  assert.equal(app.history.undo().length, 1);
 });
 
 test("cancel discards a late model edit and restores the prompt, then accepts a new edit", async (t) => {
@@ -489,22 +489,22 @@ test("cancel discards a late model edit and restores the prompt, then accepts a 
       Response.json({ raw: JSON.stringify(melody) }),
     );
   });
-  const before = app.p();
+  const before = app.score();
   app.write("a quiet melody");
   const pending = app.send();
   app.pendingEdit().abort();
   assert.ok(signal.aborted);
   late.resolve();
   await pending;
-  assert.equal(app.q(), "a quiet melody");
-  assert.equal(app.p(), before);
-  assert.equal(app.undo().length, 0);
+  assert.equal(app.prompt(), "a quiet melody");
+  assert.equal(app.score(), before);
+  assert.equal(app.history.undo().length, 0);
   assert.ok(!app.locked());
   assert.equal(app.toast(), "Edit canceled");
   await app.send();
-  assert.deepEqual(app.p().tracks[0], melody.tracks[0]);
+  assert.deepEqual(app.score().tracks[0], melody.tracks[0]);
   assert.ok(!app.pendingEdit());
-  assert.equal(app.q(), "");
+  assert.equal(app.prompt(), "");
 });
 
 test("an audio import interrupted during decode never reaches the provider", async (t) => {
@@ -673,53 +673,53 @@ test("using a comparison preserves backing, avoids repeat requests and keeps edi
 });
 
 test("a drag previews live and leaves one undo step", (t) => {
-  const { p, undo, redo, loadSession, travel, gestures } = browserStudio(t);
+  const { score, history, loadSession, travel, gestures } = browserStudio(t);
   loadSession(applyPatch(emptyScore(), melody), "Hand edits");
-  const before = p();
-  const depth = undo().length;
+  const before = score();
+  const depth = history.undo().length;
   for (const level of [0.5, 0.4, 0.3]) gestures.fade(0, level);
-  assert.equal(p().levels[0], 0.3);
-  assert.equal(undo().length, depth);
+  assert.equal(score().levels[0], 0.3);
+  assert.equal(history.undo().length, depth);
   // Undo waits for the hand to let go.
   travel(true);
-  assert.equal(p().levels[0], 0.3);
+  assert.equal(score().levels[0], 0.3);
   gestures.commit();
-  assert.equal(undo().length, depth + 1);
+  assert.equal(history.undo().length, depth + 1);
   travel(true);
-  assert.equal(p(), before);
+  assert.equal(score(), before);
 
   gestures.tempo(150);
   gestures.revert();
-  assert.equal(p(), before);
-  assert.equal(undo().length, depth);
-  assert.equal(redo().length, 1);
+  assert.equal(score(), before);
+  assert.equal(history.undo().length, depth);
+  assert.equal(history.redo().length, 1);
 });
 
 test("a run of nudges is one undo step and undo starts a new run", (t) => {
-  const { p, undo, loadSession, travel, gestures } = browserStudio(t);
+  const { score, history, loadSession, travel, gestures } = browserStudio(t);
   loadSession(applyPatch(emptyScore(), melody), "Nudges");
-  const depth = undo().length;
+  const depth = history.undo().length;
   const nudge = () => {
-    gestures.tempo(p().bpm + 1);
+    gestures.tempo(score().bpm + 1);
     gestures.commit({ nudge: true });
   };
   nudge();
   nudge();
-  assert.equal(p().bpm, 122);
-  assert.equal(undo().length, depth + 1);
+  assert.equal(score().bpm, 122);
+  assert.equal(history.undo().length, depth + 1);
   travel(true);
-  assert.equal(p().bpm, 120);
+  assert.equal(score().bpm, 120);
   nudge();
-  assert.equal(undo().length, depth + 1);
+  assert.equal(history.undo().length, depth + 1);
 });
 
 test("unmuting restores the fader", (t) => {
-  const { p, loadSession, gestures } = browserStudio(t);
+  const { score, loadSession, gestures } = browserStudio(t);
   loadSession(applyPatch(emptyScore(), melody), "Mute");
   gestures.fade(0, 0.42);
   gestures.commit();
   gestures.mute(0);
-  assert.equal(p().levels[0], 0);
+  assert.equal(score().levels[0], 0);
   gestures.mute(0);
-  assert.equal(p().levels[0], 0.42);
+  assert.equal(score().levels[0], 0.42);
 });

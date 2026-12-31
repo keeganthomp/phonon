@@ -8,7 +8,7 @@ import {
   onCleanup,
 } from "solid-js";
 import { I } from "../ui/Icon.tsx";
-import { flashLite, modelName } from "../model/catalog.ts";
+import { audioCapable, flashLite, modelName } from "../model/catalog.ts";
 import {
   connect,
   lastLimit,
@@ -18,8 +18,8 @@ import {
   type Provider,
   type Vendor,
 } from "../model/models.ts";
-import { audioCapable } from "../model/performance.ts";
 import type { Studio } from "../studio/studio.ts";
+import { count, reason } from "../ui/text.ts";
 
 type Tab = Vendor | "custom";
 const cloudBuild = import.meta.env.DEV || import.meta.env.VITE_CLOUD === "1";
@@ -27,7 +27,7 @@ const audioTabs: Vendor[] = ["gemini", "openai"];
 const label = (id: Tab) => (id === "custom" ? "Custom" : services[id].label);
 const tabOf = (p: Provider): Tab => ("vendor" in p ? p.vendor : "custom");
 export function ModelPicker(props: { studio: Studio }) {
-  const { models, open, popup, refs, selectModel, audioIntent } = props.studio;
+  const { audioIntent, close, models, popup, refs, selectModel } = props.studio;
   const audioOnly = !!audioIntent() && audioIntent() !== "Check model";
   const initial = models.active();
   const tabs: Tab[] = !cloudBuild
@@ -62,7 +62,6 @@ export function ModelPicker(props: { studio: Studio }) {
       : "Model";
   let tray!: HTMLDivElement;
   let controller: AbortController | undefined;
-  const close = () => open("");
   function change(t: Tab) {
     if (t === tab()) return;
     controller?.abort();
@@ -73,7 +72,7 @@ export function ModelPicker(props: { studio: Studio }) {
     showForm(!models.custom().length);
   }
   function inputError(e: unknown) {
-    fail(e instanceof Error ? e.message : "Unable to connect.");
+    fail(reason(e, "Unable to connect."));
   }
   async function authorize(form: HTMLFormElement, vendor: Vendor) {
     if (pending()) return;
@@ -356,10 +355,7 @@ export function ModelPicker(props: { studio: Studio }) {
                         </For>
                       </div>
                       <div class="key-label">
-                        <small>
-                          {results().length}{" "}
-                          {results().length === 1 ? "model" : "models"}
-                        </small>
+                        <small>{count(results().length, "model")}</small>
                         <button
                           onClick={() => {
                             models.remove(c);

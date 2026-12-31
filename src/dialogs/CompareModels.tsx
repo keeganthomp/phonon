@@ -2,10 +2,15 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "../audio/audio.ts";
 import { modelName } from "../model/catalog.ts";
 import { I } from "../ui/Icon.tsx";
-import { comparisonModels, providerName, type Provider } from "../model/models.ts";
+import {
+  comparisonModels,
+  providerName,
+  type Provider,
+} from "../model/models.ts";
 import { partLanes } from "../score/part.ts";
 import { trackName } from "../score/score.ts";
 import type { Studio } from "../studio/studio.ts";
+import { reason, seconds, tempo } from "../ui/text.ts";
 
 type Preview = { url: string; description: string; use: () => boolean };
 
@@ -40,10 +45,9 @@ export function CompareModels(props: {
           .map((i) => trackName(score, i))
           .join(" + ") +
         " · " +
-        Number(score.bpm.toFixed(1)) +
-        " BPM · " +
-        (elapsed / 1000).toFixed(2) +
-        " s";
+        tempo(score.bpm) +
+        " · " +
+        seconds(elapsed);
       await renderWaves(
         [score],
         (blob) => {
@@ -54,8 +58,7 @@ export function CompareModels(props: {
       );
       report("");
     } catch (e) {
-      if (!signal.aborted)
-        report(e instanceof Error ? e.message : "Couldn’t compare this take.");
+      if (!signal.aborted) report(reason(e, "Couldn’t compare this take."));
     } finally {
       setPending("");
     }
@@ -110,7 +113,7 @@ export function CompareModels(props: {
                     aria-label={"Use " + modelName(p.model) + " take"}
                     disabled={!!pending()}
                     onclick={() => {
-                      if (r().use()) props.studio.open("");
+                      if (r().use()) props.studio.close();
                       else report("The project changed. Record a new take.");
                     }}
                   >

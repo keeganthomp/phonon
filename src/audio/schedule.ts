@@ -1,19 +1,26 @@
 import { effectIds } from "../score/effects.ts";
 import type { OnSound } from "../model/latency.ts";
-import { emptyScore, hasMusic, type Note, type Score } from "../score/score.ts";
+import {
+  emptyScore,
+  hasMusic,
+  byTime,
+  drumLane,
+  maxEvents,
+  synthLane,
+  type Note,
+  type Score,
+} from "../score/score.ts";
 
 // Rust reads up to 128 sorted [step, pitch, length, velocity] events per lane.
 // Only changed lanes cross the real-time boundary. The worklet owns its grid.
-const laneSize = 128 * 4;
+const laneSize = maxEvents * 4;
 export function changes(next: Score, previous?: Score) {
   const patches: { offset: number; values: Float32Array }[] = [];
   next.tracks.forEach((lane, i) => {
     if (lane === previous?.tracks[i]) return;
     const values = new Float32Array(laneSize);
     let cursor = 0;
-    for (const [step, note, length, velocity = 1] of lane.toSorted(
-      (a, b) => a[0] - b[0],
-    )) {
+    for (const [step, note, length, velocity = 1] of lane.toSorted(byTime)) {
       values[cursor++] = step;
       values[cursor++] = note;
       values[cursor++] = length;
@@ -58,7 +65,7 @@ export const liveMix = (score: Score) =>
 function timbreChanged(before: Score, after: Score, lane: number) {
   return (
     (lane === 0 && before.style !== after.style) ||
-    (lane === 4 && before.synth !== after.synth)
+    (lane === synthLane && before.synth !== after.synth)
   );
 }
 export function partChanged(before: Score, after: Score, lane: number) {
@@ -91,7 +98,10 @@ export function auditionEdit(
       if (same && !timbre) continue;
       if (!live) return true;
       const [at, , duration] = note;
-      if (at >= position || (!same && i !== 3 && at + duration > position))
+      if (
+        at >= position ||
+        (!same && i !== drumLane && at + duration > position)
+      )
         return false;
       changed = true;
     }

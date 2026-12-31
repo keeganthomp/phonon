@@ -2,7 +2,12 @@ import {
   emptyScore,
   hasMusic,
   names,
+  byTime,
+  drumLane,
+  maxEvents,
+  minLength,
   steps,
+  synthLane,
   trackName,
   validate,
   type Note,
@@ -11,8 +16,9 @@ import {
 
 export const maxMidiBytes = 1 << 20;
 const ppq = 960;
-const drums = 3;
 const drumChannel = 9;
+const tooMany = () =>
+  Error(`Use up to ${maxEvents} MIDI notes per instrument.`);
 
 // Zero-based General MIDI programs, in the same variant order as the score.
 const programs = [[0, 4, 10], [89], [38], [], [80, 45, 62]];
@@ -76,9 +82,11 @@ export function writeMidi(score: Score): Uint8Array<ArrayBuffer> {
     if (!notes.length) continue;
     const name = text.encode(trackName(score, lane));
     const track = [0, 0xff, 3, name.length, ...name];
-    const channel = lane === drums ? drumChannel : lane;
-    const variant = lane === 0 ? score.style : lane === 4 ? score.synth : 0;
-    if (lane !== drums) track.push(0, 0xc0 | channel, programs[lane][variant]);
+    const channel = lane === drumLane ? drumChannel : lane;
+    const variant =
+      lane === 0 ? score.style : lane === synthLane ? score.synth : 0;
+    if (lane !== drumLane)
+      track.push(0, 0xc0 | channel, programs[lane][variant]);
 
     // Like the engine, a new strike ends the previous gate on the same key.
     // Resolve this backwards so a stale note-off can't silence a new note.
@@ -87,7 +95,7 @@ export function writeMidi(score: Score): Uint8Array<ArrayBuffer> {
     for (const [at, pitch, length, velocity = 1] of notes.toSorted(
       (a, b) => b[0] - a[0],
     )) {
-      const key = lane === drums ? percussion[pitch - 1] : pitch;
+      const key = lane === drumLane ? percussion[pitch - 1] : pitch;
       const start = Math.min(end - 1, Math.round((at * ppq) / 4));
       const stop = Math.min(
         next.get(key) ?? end,
@@ -186,8 +194,7 @@ class Part {
     } else if (kind === 9 && value) {
       if (this.down.has(key))
         throw Error("Remove overlapping MIDI notes of the same pitch.");
-      if (this.notes.length >= 128)
-        throw Error("Use up to 128 MIDI notes per instrument.");
+      if (this.notes.length >= maxEvents) throw tooMany();
       const tail = this.ringing.get(key);
       if (tail) {
         tail[2] = tick - tail[0];
@@ -210,19 +217,18 @@ class Part {
     if (this.down.size) invalid();
     this.release(tick);
     const notes = score.tracks[lane];
-    if (notes.length && lane !== drums)
+    if (notes.length && lane !== drumLane)
       throw Error(
         `Merge the ${names[lane]} parts into one MIDI track and channel.`,
       );
-    if (notes.length + this.notes.length > 128)
-      throw Error("Use up to 128 MIDI notes per instrument.");
+    if (notes.length + this.notes.length > maxEvents) throw tooMany();
     const variant = programs[lane].indexOf(this.program ?? 0);
     if (lane === 0) score.style = Math.max(0, variant);
-    if (lane === 4) score.synth = Math.max(0, variant);
+    if (lane === synthLane) score.synth = Math.max(0, variant);
     for (const note of this.notes) {
       note[0] = (note[0] * 4) / division;
-      note[2] = Math.max(0.1, (note[2] * 4) / division);
-      if (lane === drums) {
+      note[2] = Math.max(minLength, (note[2] * 4) / division);
+      if (lane === drumLane) {
         const id = kitSound(note[1]);
         if (!id) throw Error(`Drum key ${note[1]} isn't in Phonon's kit.`);
         note[1] = id;
@@ -236,8 +242,8 @@ class Part {
 function namedProgram(title: string) {
   if (/\bpulse\b/i.test(title)) return programs[0][1];
   if (/\bbells?\b/i.test(title)) return programs[0][2];
-  if (/\bpluck\b/i.test(title)) return programs[4][1];
-  if (/\bbrass\b/i.test(title)) return programs[4][2];
+  if (/\bpluck\b/i.test(title)) return programs[synthLane][1];
+  if (/\bbrass\b/i.test(title)) return programs[synthLane][2];
 }
 
 // Program families take priority over arbitrary track names.
@@ -246,21 +252,21 @@ function destination(
   program: number | undefined,
   title: string,
 ) {
-  if (channel === drumChannel) return drums;
+  if (channel === drumChannel) return drumLane;
   if (program === undefined) {
-    if (/\b(drums?|kit|percussion)\b/i.test(title)) return drums;
+    if (/\b(drums?|kit|percussion)\b/i.test(title)) return drumLane;
     if (/\b(bass|sub)\b/i.test(title)) return 2;
     if (/\b(pads?|strings?)\b/i.test(title)) return 1;
-    if (/\b(lead|synth)\b/i.test(title)) return 4;
+    if (/\b(lead|synth)\b/i.test(title)) return synthLane;
     return 0;
   }
   if (program >= 112)
     throw Error("Use a melodic MIDI program or channel 10 drums.");
   if (program >= 32 && program < 40) return 2;
-  if (program === 45) return 4;
+  if (program === 45) return synthLane;
   if ((program >= 40 && program < 56) || (program >= 88 && program < 96))
     return 1;
-  return program >= 56 ? 4 : 0;
+  return program >= 56 ? synthLane : 0;
 }
 
 export function readMidi(bytes: Uint8Array): Score {
@@ -350,6 +356,6 @@ export function readMidi(bytes: Uint8Array): Score {
   if (score.bpm < 40 || score.bpm > 220)
     throw Error("Use a MIDI tempo between 40 and 220 BPM.");
   score.bars = Math.max(1, Math.ceil(end / (division * 4)));
-  score.tracks[drums].sort((a, b) => a[0] - b[0]);
+  score.tracks[drumLane].sort(byTime);
   return validate(score);
 }

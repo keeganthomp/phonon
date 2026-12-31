@@ -1,7 +1,6 @@
 import { isMap, invalid } from "./command.ts";
 import { toolRules, runTool, isTool, editLimit } from "./tools.ts";
 import {
-  type Score,
   dry,
   validate,
   kit,
@@ -11,6 +10,9 @@ import {
   steps,
   occupiedBars,
   hasMusic,
+  maxEvents,
+  synthLane,
+  type Score,
 } from "./score.ts";
 
 // Increment when an older tab cannot safely apply a new score or reply.
@@ -59,7 +61,7 @@ function laneIndex(key: string) {
 function expand(value: unknown, previous: unknown[]) {
   // A full array from an older model must leave the Synth part untouched.
   if (Array.isArray(value))
-    return value.length === 4 ? [...value, previous[4]] : value;
+    return value.length === 4 ? [...value, previous[synthLane]] : value;
   if (!isMap(value)) invalid();
   const lanes = previous.slice();
   for (const [index, replacement] of Object.entries(value))
@@ -95,7 +97,7 @@ export function arrange(before: Score, result: Score, period?: number) {
     for (let offset = span; offset < end; offset += span)
       for (const [at, ...rest] of notes) {
         if (at + offset >= end) continue;
-        if (lane.length >= 128)
+        if (lane.length >= maxEvents)
           throw Error("That pattern is too dense. No changes applied.");
         lane.push([at + offset, ...rest]);
       }
@@ -145,7 +147,7 @@ export function applyPatch(score: Score, raw: unknown): Score {
     if (Object.hasOwn(patch, key))
       Object.assign(next, { [key]: expand(patch[key], score[key]) });
   const result = validate(next, score);
-  if (patch.synth !== undefined && !result.tracks[4].length)
+  if (patch.synth !== undefined && !result.tracks[synthLane].length)
     throw Error("Synth has no notes. Name the part to move to Synth.");
 
   let period: number | undefined;

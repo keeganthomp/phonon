@@ -6,3 +6,8 @@ export const colors = [
   "#F6A174",
   "#F28FB1",
 ] as const;
+
+// The page's own colors, for canvases. They match the variables in base.css.
+export const paper = "#f3f1ea";
+export const ground = "#0b0b0a";
+export const red = "#ff532b";

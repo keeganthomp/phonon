@@ -1,6 +1,7 @@
 import type { Motion } from "./art.ts";
 import { micLevel } from "../audio/audio.ts";
 import { colors } from "./palette.ts";
+import { drumLane } from "../score/score.ts";
 
 export const lanes = colors.length,
   strands = Math.ceil(88 / lanes),
@@ -81,7 +82,7 @@ export class Weave {
         this.level[k],
         v,
         dt,
-        v > this.level[k] ? 0.036 : k === 3 ? 0.105 : 0.23,
+        v > this.level[k] ? 0.036 : k === drumLane ? 0.105 : 0.23,
       );
       this.opacity[k] = approach(
         this.opacity[k],

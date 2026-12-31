@@ -1,7 +1,18 @@
 import { reducedMotion } from "../ui/motion.ts";
-import { maxNotes, moved, pitchOf, replace, resized, rowOf } from "./edit.ts";
-import { colors } from "../art/palette.ts";
-import { clamp, noteName, steps, type Note, type Score } from "../score/score.ts";
+import { moved, pitchOf, replace, resized, rowOf } from "./edit.ts";
+import { colors, ground, paper, red } from "../art/palette.ts";
+import {
+  clamp,
+  noteName,
+  steps,
+  drumLane,
+  kit,
+  maxEvents,
+  maxPitch,
+  minPitch,
+  type Note,
+  type Score,
+} from "../score/score.ts";
 
 type Actions = {
   score: () => Score;
@@ -58,7 +69,7 @@ const sharps = [1, 3, 6, 8, 10];
 const ease = (dt: number, seconds: number) => 1 - Math.exp(-dt / seconds);
 // A drum hit has no length to edit. Draw every one the same size.
 const shown = (lane: number, note: Note) =>
-  lane === 3 ? 0.78 : Math.max(0.3, note[2] * 0.95);
+  lane === drumLane ? 0.78 : Math.max(0.3, note[2] * 0.95);
 
 export function createEditor(host: HTMLElement, actions: Actions) {
   const canvas = document.createElement("canvas");
@@ -100,14 +111,18 @@ export function createEditor(host: HTMLElement, actions: Actions) {
   function clampView() {
     aim.span = clamp(aim.span, Math.min(8, total()), total());
     aim.x = clamp(aim.x, 0, total() - aim.span);
-    if (lane !== 3)
-      aim.mid = clamp(aim.mid, 21 + aim.rows / 2 - 1, 108 - aim.rows / 2 + 1);
+    if (lane !== drumLane)
+      aim.mid = clamp(
+        aim.mid,
+        minPitch + aim.rows / 2 - 1,
+        maxPitch - aim.rows / 2 + 1,
+      );
   }
   // Frame the part when it opens. Afterwards move only as far as needed, so a
   // note stays under the finger that placed it.
   function fit(whole: boolean) {
-    if (lane === 3) {
-      aim.rows = 7;
+    if (lane === drumLane) {
+      aim.rows = kit.length;
       aim.mid = 3;
       return;
     }
@@ -155,7 +170,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
   function select(note?: Note) {
     if (selected === note) return;
     selected = note;
-    if (note && lane !== 3) lastLength = note[2];
+    if (note && lane !== drumLane) lastLength = note[2];
     actions.select(note);
     wake();
   }
@@ -244,7 +259,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     wake();
   }
 
-  const thickness = () => clamp(sy() * 0.76, 6, lane === 3 ? 30 : 22);
+  const thickness = () => clamp(sy() * 0.76, 6, lane === drumLane ? 30 : 22);
   const tone = (n: Note) => 0.45 + 0.55 * (n[3] ?? 1);
 
   function hit(x: number, y: number, touch: boolean) {
@@ -264,7 +279,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
       if (c >= cost) continue;
       cost = c;
       const grip = Math.min(touch ? 16 : 9, (right - left) * 0.3);
-      best = { note, edge: lane !== 3 && x > right - grip };
+      best = { note, edge: lane !== drumLane && x > right - grip };
     }
     return best;
   }
@@ -353,7 +368,8 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     if (drag.kind === "seek") seek(x);
     if (target) {
       // Drums toggle on tap, so hold their sound until the gesture is clear.
-      if (lane !== 3 && !actions.playing()) actions.audition(target.note[1]);
+      if (lane !== drumLane && !actions.playing())
+        actions.audition(target.note[1]);
       select(target.note);
     }
     wake();
@@ -416,7 +432,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
         drag.view.x - (x - drag.x) / sx(),
         total() - view.span,
       );
-      if (lane !== 3) {
+      if (lane !== drumLane) {
         aim.mid = drag.view.mid + (y - drag.y) / sy();
         const free = aim.x;
         clampView();
@@ -461,7 +477,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     if (d.from) {
       const again = lastTap.note === d.from && now - lastTap.t < 340;
       lastTap = { note: d.from, t: now };
-      if (lane === 3 || again) remove(d.from);
+      if (lane === drumLane || again) remove(d.from);
       return;
     }
     if (d.x < gutter) {
@@ -469,12 +485,12 @@ export function createEditor(host: HTMLElement, actions: Actions) {
       return;
     }
     if (now - d.started > 500) return select();
-    if (notes.length >= maxNotes)
-      return actions.message(`This track is full at ${maxNotes} notes`);
+    if (notes.length >= maxEvents)
+      return actions.message(`This track is full at ${maxEvents} notes`);
     const at = Math.floor(stepAt(d.x));
     if (at < 0 || at >= total()) return;
     const pitch = pitchOf(lane, rowAt(d.y));
-    const length = lane === 3 ? 0.5 : Math.min(lastLength, total() - at);
+    const length = lane === drumLane ? 0.5 : Math.min(lastLength, total() - at);
     const note: Note = [at, pitch, length, 0.8];
     change(undefined, note);
     actions.commit();
@@ -526,7 +542,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     } else {
       const across = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
       aim.x += (across * unit) / sx();
-      if (!e.shiftKey && lane !== 3) aim.mid -= (e.deltaY * unit) / sy();
+      if (!e.shiftKey && lane !== drumLane) aim.mid -= (e.deltaY * unit) / sy();
     }
     clampView();
     wake();
@@ -568,14 +584,14 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     }
     const from = selected;
     const to =
-      e.shiftKey && x && lane !== 3
+      e.shiftKey && x && lane !== drumLane
         ? resized(actions.score(), from, x)
         : moved(
             actions.score(),
             lane,
             from,
             x,
-            y * (e.shiftKey && lane !== 3 ? 12 : 1),
+            y * (e.shiftKey && lane !== drumLane ? 12 : 1),
           );
     // Never swallow another note while stepping across it.
     if (
@@ -628,7 +644,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
             : 0;
       const x = drag.freeX ? push(drag.atX, gutter, width, 34) : 0;
       const y =
-        lane !== 3 && drag.freeY ? push(drag.atY, ruler, height, 20) : 0;
+        lane !== drumLane && drag.freeY ? push(drag.atY, ruler, height, 20) : 0;
       const before = [aim.x, aim.mid];
       aim.x += (x * dt * 420) / sx();
       aim.mid -= y * dt * 13;
@@ -695,7 +711,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
       bar(
         px(cell.x),
         py(cell.y),
-        (lane === 3 ? 0.78 : lastLength * 0.95) * sw,
+        (lane === drumLane ? 0.78 : lastLength * 0.95) * sw,
         h,
       );
     }
@@ -753,7 +769,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
 
     const hx = px(head);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = "#ff532b";
+    ctx.fillStyle = red;
     ctx.fillRect(hx - 0.5, 10, 1, height - 10);
     ctx.beginPath();
     ctx.moveTo(hx - 5, 8);
@@ -794,21 +810,21 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     const chosen = s.note === selected;
     if (chosen) {
       ctx.globalAlpha = s.alpha;
-      ctx.strokeStyle = "#f3f1ea";
+      ctx.strokeStyle = paper;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.roundRect(x - 2.5, y - tall / 2 - 2.5, w + 5, tall + 5, 6);
       ctx.stroke();
-      if (lane !== 3 && w > 18) {
-        ctx.fillStyle = "#0b0b0a";
+      if (lane !== drumLane && w > 18) {
+        ctx.fillStyle = ground;
         ctx.globalAlpha = 0.5;
         ctx.fillRect(x + w - 6, y - tall / 4, 1.5, tall / 2);
       }
     }
     const text = noteName(lane, s.note[1]);
-    if (lane !== 3 && tall >= 13 && w > 34) {
+    if (lane !== drumLane && tall >= 13 && w > 34) {
       ctx.globalAlpha = 0.72 * s.alpha;
-      ctx.fillStyle = "#0b0b0a";
+      ctx.fillStyle = ground;
       ctx.fillText(text, x + 6, y + 0.5);
     }
     if (s.lift > 0.02) {
@@ -817,9 +833,9 @@ export function createEditor(host: HTMLElement, actions: Actions) {
       const ty = up < ruler + 6 ? y + tall / 2 + 16 : up;
       const wide = ctx.measureText(text).width + 14;
       ctx.globalAlpha = 0.94 * s.lift;
-      ctx.fillStyle = "#f3f1ea";
+      ctx.fillStyle = paper;
       bar(x, ty, wide, 19);
-      ctx.fillStyle = "#0b0b0a";
+      ctx.fillStyle = ground;
       ctx.fillText(text, x + 7, ty + 0.5);
     }
   }
@@ -831,7 +847,7 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     for (let r = Math.ceil(top - view.rows - 0.5); r <= top + 0.5; r++) {
       const y = py(r) - sh / 2;
       const dark =
-        lane === 3 ? r % 2 !== 0 : sharps.includes(((r % 12) + 12) % 12);
+        lane === drumLane ? r % 2 !== 0 : sharps.includes(((r % 12) + 12) % 12);
       if (!dark || y + sh < ruler) continue;
       ctx.globalAlpha = 0.026;
       ctx.fillRect(
@@ -870,18 +886,28 @@ export function createEditor(host: HTMLElement, actions: Actions) {
     ctx.font = "10px Plex, monospace";
     ctx.textBaseline = "middle";
     for (let r = Math.ceil(top - view.rows); r <= top; r++) {
-      if (lane === 3 ? r < 0 || r > 6 : r < 21 || r > 108) continue;
+      if (
+        lane === drumLane
+          ? r < 0 || r >= kit.length
+          : r < minPitch || r > maxPitch
+      )
+        continue;
       const note = ((r % 12) + 12) % 12;
       const mine = r === current;
-      if (lane !== 3 && !mine && note && (sharps.includes(note) || sh < 13))
+      if (
+        lane !== drumLane &&
+        !mine &&
+        note &&
+        (sharps.includes(note) || sh < 13)
+      )
         continue;
       const y = py(r);
       if (y < ruler + 4 || y > height - 4) continue;
       let text = noteName(lane, pitchOf(lane, r));
       if (gutter < 50)
         text = text.replace("closed", "cl").replace("open", "op");
-      ctx.globalAlpha = mine ? 1 : lane === 3 || !note ? 0.62 : 0.34;
-      ctx.fillStyle = mine ? color : "#f3f1ea";
+      ctx.globalAlpha = mine ? 1 : lane === drumLane || !note ? 0.62 : 0.34;
+      ctx.fillStyle = mine ? color : paper;
       ctx.fillText(text, 0, y + 0.5, gutter - 6);
     }
     ctx.globalAlpha = 1;

@@ -32,8 +32,12 @@ export const maxEvents = 128;
 export const minLength = 0.1;
 export const minBpm = 40;
 export const maxBpm = 220;
+export const minPitch = 21;
+export const maxPitch = 108;
+export const maxLevel = 1.5;
 export const toSteps = (ms: number, bpm: number) => (ms * bpm) / 15000;
 export const toMs = (step: number, bpm: number) => (15000 * step) / bpm;
+export const toSeconds = (step: number, bpm: number) => (step * 15) / bpm;
 export const synthNames = ["Lead", "Pluck", "Brass"];
 const synthLevel = 0.73;
 export const kit = [
@@ -74,7 +78,8 @@ export function pitchScale(lane: number, notes: Note[]) {
   const scale = 64 / Math.max(12, high - low);
   return (pitch: number) => 43 + (center - pitch) * scale;
 }
-export const hasMusic = (p: Score) => p.tracks.some((t) => t.length > 0);
+export const hasMusic = (p: Pick<Score, "tracks">) =>
+  p.tracks.some((t) => t.length > 0);
 export const steps = (p: Score) => p.bars * barSteps;
 export const activeLanes = ({ tracks }: Pick<Score, "tracks">) =>
   tracks.flatMap((notes, i) => (notes.length ? [i] : []));
@@ -177,7 +182,7 @@ function checkLane(notes: unknown, lane: number, bars: number) {
       throw reject("has a note outside the loop");
     if (
       !Number.isInteger(pitch) ||
-      !within(pitch, drums ? 1 : 21, drums ? kit.length : 108)
+      !within(pitch, drums ? 1 : minPitch, drums ? kit.length : maxPitch)
     )
       throw reject(
         drums ? "has an unknown kit sound" : "has an out-of-range pitch",
@@ -207,7 +212,7 @@ export function validate(value: unknown, previous?: Score): Score {
     !isIndex(style, keyNames.length) ||
     !isIndex(synth, synthNames.length) ||
     !isMixer(levels) ||
-    !levels.every((level) => within(level, 0, 1.5)) ||
+    !levels.every((level) => within(level, 0, maxLevel)) ||
     !isMixer(tracks)
   )
     throw fail();

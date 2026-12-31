@@ -5,6 +5,9 @@ import {
   maxEvents,
   names,
   validate,
+  minPitch,
+  maxPitch,
+  maxSteps,
   type Note,
   type Score,
 } from "./score.ts";
@@ -13,7 +16,7 @@ import { invalid, isMap } from "./command.ts";
 
 export const adjustRules = `For precise edits use only {"adjust":{"lane":0,"notes":[3],"transpose":-1}} (third note down a semitone). Select notes by 1-based time order (ties in listed order) OR match every occurrence of a pitch/drum ID. Set pitch to a new ID, shift by signed steps, multiply velocity by gain. Pitched only: transpose by semitones instead of pitch, stretch multiplies length. Example {"adjust":{"lane":3,"match":2,"shift":0.1,"gain":0.8}}.`;
 // The pitches a note may use, shared with the schemas for whole parts.
-export const midi = range(21, 108, "integer");
+export const midi = range(minPitch, maxPitch, "integer");
 export const drum = choice(kit.map((_, i) => i + 1));
 export const anyPitch = { anyOf: [drum, midi] };
 
@@ -37,11 +40,11 @@ export function adjustSchema(
       },
       match: pitch,
       pitch,
-      shift: range(-128, 128),
+      shift: range(-maxSteps, maxSteps),
       gain: range(0.01, 4),
       ...(pitched && {
         transpose: range(-87, 87, "integer"),
-        stretch: range(0.01, 128),
+        stretch: range(0.01, maxSteps),
       }),
     },
     "lane",
@@ -69,7 +72,7 @@ export function applyAdjust(score: Score, change: unknown) {
       (!Number.isInteger(transpose) || pitch !== undefined)) ||
     (lane === drumLane && (transpose !== undefined || stretch !== undefined)) ||
     (gain !== undefined && (gain < 0.01 || gain > 4)) ||
-    (stretch !== undefined && (stretch < 0.01 || stretch > 128))
+    (stretch !== undefined && (stretch < 0.01 || stretch > maxSteps))
   )
     invalid();
   // Resolve every selector before shifting events past one another.
