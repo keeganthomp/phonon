@@ -157,7 +157,7 @@ impl Voice {
             (Rim, 0.115, 0.3),
         ];
         // Low keys sit to the left, as they do from the player's seat.
-        let keyboard = ((60. - note.pitch) / 100.).clamp(-0.3, 0.3);
+        let keyboard = ((60. - note.pitch) / 140.).clamp(-0.2, 0.2);
         let (instrument, release, pan) = match lane {
             0 => (Keys(style as u8), 0.24, keyboard),
             PADS => (Pad, 0.46, 0.),
@@ -288,7 +288,7 @@ impl Voice {
                 * sine(self.drift.wrapping_mul(n).wrapping_add(QUARTER)),
         };
         let partial = |n| layer(n, self.width);
-        let root = layer(1, 0.5 * self.width);
+        let root = layer(1, 0.7 * self.width);
         let bright = self.brightness;
         let tone = match self.instrument {
             Pad => {

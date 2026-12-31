@@ -33,7 +33,7 @@ impl HallTimes {
 }
 
 // Eight cross-fed lines. Each ear sums them with its own signs, so the tail
-// arrives from every direction at once.
+// arrives from every direction at once. The ears feed separate halves.
 pub(super) struct Hall {
     lines: [Line<7680>; HALL],
     damped: [f32; HALL],
@@ -80,20 +80,21 @@ impl Hall {
         let shared = sum * 2. / HALL as f32;
         for (i, line) in self.lines.iter_mut().enumerate() {
             let returned = times.feedback[i] * (self.damped[i] - shared);
-            line.write(sent[i & 1] + returned, times.length[i]);
+            line.write(sent[i / 4] + returned, times.length[i]);
         }
         output
     }
 }
 
-// How much of each track reaches the walls. Bass stays dry and centered.
-const SENDS: [f32; LANES] = [0.8, 0.55, 0., 0.7, 0.85];
+// How much of each track reaches the walls. Bass stays dry and centered. An
+// echo under a held note pulls it toward one ear, so drums get the most.
+const SENDS: [f32; LANES] = [0.5, 0.35, 0., 0.9, 0.5];
 const WALLS: [(f32, f32); 5] = [
-    (7.3, 0.36),
-    (12.9, -0.31),
-    (19.7, 0.27),
-    (28.1, -0.21),
-    (37.9, 0.16),
+    (7.3, 0.23),
+    (12.9, -0.2),
+    (19.7, 0.17),
+    (28.1, -0.13),
+    (37.9, 0.1),
 ];
 
 // Short echoes that reach the two ears with opposite polarity. They widen

@@ -7,8 +7,16 @@ class Music extends AudioWorkletProcessor {
       this.e.grid(),
       this.e.grid_len(),
     );
-    this.audio = new Float32Array(this.e.memory.buffer, this.e.output(), 4096);
-    this.quantum = this.audio.subarray(0, 128);
+    // The engine writes the whole left channel, then the whole right.
+    this.audio = [0, 1].map(
+      (ear) =>
+        new Float32Array(
+          this.e.memory.buffer,
+          this.e.output() + ear * 4096 * 4,
+          4096,
+        ),
+    );
+    this.quantum = this.audio.map((audio) => audio.subarray(0, 128));
     this.rate = sampleRate;
     this.fadeStep = 250 / this.rate;
     this.meterPeriod = this.rate / 60;
@@ -18,8 +26,8 @@ class Music extends AudioWorkletProcessor {
     this.meter = new Float64Array(lanes + 1);
     this.peaks = new Float32Array(this.e.memory.buffer, this.e.peaks(), lanes);
     this.fade = 0;
-    this.last = 0;
-    this.offset = 0;
+    this.last = [0, 0];
+    this.offset = [0, 0];
     this.port.onmessage = ({ data: d }) => {
       if (d === false) {
         this.sent = false;
@@ -29,7 +37,7 @@ class Music extends AudioWorkletProcessor {
       this.e.synth(d.p.synth);
       if (d.seek !== undefined) {
         this.e.seek(d.seek);
-        this.offset = this.last;
+        this.offset = this.last.slice();
         this.fade = 0;
         this.meter.fill(0);
         this.count = this.meterPeriod;
@@ -46,62 +54,72 @@ class Music extends AudioWorkletProcessor {
       this.port.postMessage(true);
     };
   }
-  process(_, outputs) {
+  process(_, [ears]) {
     if (!this.play || !this.p) {
-      if (this.last !== 0) {
-        const out = outputs[0][0];
-        for (let i = 0; i < out.length; i++)
-          out[i] = this.last * (1 - (i + 1) / out.length);
-        this.last = 0;
+      for (let ear = 0; ear < ears.length; ear++) {
+        const out = ears[ear],
+          last = this.last[ear];
+        if (last !== 0)
+          for (let i = 0; i < out.length; i++)
+            out[i] = last * (1 - (i + 1) / out.length);
       }
+      this.last.fill(0);
+      this.offset.fill(0);
       this.fade = 0;
-      this.offset = 0;
       return true;
     }
-    const out = outputs[0][0],
+    const size = ears[0].length,
       p = this.p;
     // Stop on the audio thread even if the UI is stalled or a meter message
     // is outstanding. Fade across blocks, never into the next downbeat.
     const left = this.loop ? Infinity : this.e.remaining(this.rate, p.bpm);
-    const frames = Math.min(left, out.length);
+    const frames = Math.min(left, size);
     const clock = this.e.render(frames, this.rate, p.bpm, p.style);
     const initialFade = this.fade;
-    if (
-      this.fade === 1 &&
-      out.length === this.quantum.length &&
-      (left - frames) * this.fadeStep >= 1
-    )
-      out.set(this.quantum);
-    else
+    const steady =
+      initialFade === 1 &&
+      size === this.quantum[0].length &&
+      (left - frames) * this.fadeStep >= 1;
+    for (let ear = 0; ear < ears.length; ear++) {
+      const out = ears[ear],
+        audio = this.audio[ear],
+        offset = this.offset[ear];
+      if (steady) {
+        out.set(this.quantum[ear]);
+        continue;
+      }
+      let fade = initialFade;
       for (let i = 0; i < frames; i++) {
-        this.fade += this.fadeStep;
-        if (this.fade > 1) this.fade = 1;
+        fade += this.fadeStep;
+        if (fade > 1) fade = 1;
         out[i] =
-          (this.audio[i] * this.fade + this.offset * (1 - this.fade)) *
+          (audio[i] * fade + offset * (1 - fade)) *
           Math.min(1, (left - i - 1) * this.fadeStep);
       }
+      this.fade = fade;
+    }
     if (this.probe) {
       // Measure once, within the first pass. A fading previous note cannot
       // qualify by itself: the fresh signal must also reach -60 dBFS.
       const end = Math.min(this.probe, frames);
       this.probe -= end;
       for (let i = 0; i < end; i++) {
-        if (Math.abs(out[i]) < 0.001) continue;
         const gain = Math.min(1, initialFade + (i + 1) * this.fadeStep);
-        if (Math.abs(this.audio[i]) * gain < 0.001) continue;
+        if (!this.audible(ears, i, gain)) continue;
         this.probe = 0;
         this.port.postMessage((currentFrame + i) / this.rate);
         break;
       }
     }
-    if (left <= out.length) {
-      out.fill(0, frames);
-      this.last = 0;
+    if (left <= size) {
+      for (let ear = 0; ear < ears.length; ear++) ears[ear].fill(0, frames);
+      this.last.fill(0);
       this.play = false;
       this.port.postMessage(null);
       return true;
     }
-    this.last = out[out.length - 1];
+    for (let ear = 0; ear < ears.length; ear++)
+      this.last[ear] = ears[ear][size - 1];
     for (let k = 0; k < this.peaks.length; k++)
       if (this.peaks[k] > this.meter[k + 1]) this.meter[k + 1] = this.peaks[k];
     // Follow elapsed audio time, even at high rates or variable block sizes.
@@ -114,6 +132,16 @@ class Music extends AudioWorkletProcessor {
       this.meter.fill(0);
     }
     return true;
+  }
+  // Whether a fresh sound reaches either ear at this frame.
+  audible(ears, i, gain) {
+    for (let ear = 0; ear < ears.length; ear++)
+      if (
+        Math.abs(ears[ear][i]) >= 0.001 &&
+        Math.abs(this.audio[ear][i]) * gain >= 0.001
+      )
+        return true;
+    return false;
   }
 }
 registerProcessor("music", Music);

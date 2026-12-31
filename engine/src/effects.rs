@@ -27,7 +27,7 @@ impl Times {
             ms: sr.min(96000.) * 0.001,
             bass: pole(150., sr),
             air: pole(6000., sr),
-            wall: pole(260., sr),
+            wall: pole(520., sr),
             attack: 1. / (1. + sr * 0.008),
             release: 1. / (1. + sr * 0.110),
             delay: (250. * sr.min(96000.) * 0.001) as usize,
@@ -240,8 +240,8 @@ impl Effects {
             // The echo enters on the left and bounces between the ears.
             let [left, right] = &mut self.echo;
             let taps = [left.read(), right.read()];
-            left.write(0.5 * (frame[0] + frame[1]) + 0.35 * taps[1], times.delay);
-            right.write(0.6 * taps[0], times.delay);
+            left.write(0.5 * (frame[0] + frame[1]) + 0.26 * taps[1], times.delay);
+            right.write(0.8 * taps[0], times.delay);
             for (ear, x) in output.iter_mut().enumerate() {
                 *x += delay * (0.7 * taps[ear] + 0.25 * taps[1 - ear]);
             }

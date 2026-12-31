@@ -5,7 +5,7 @@ import { frameCount, renderWave } from "../src/audio/render.ts";
 import { emptyScore } from "../src/score/score.ts";
 import { audioClip, pcmWave, validAudio } from "../src/listen/wave.ts";
 
-test("PCM output declares mono 16-bit little-endian data at the export rate", () => {
+test("PCM output declares its channels as 16-bit little-endian data at the export rate", () => {
   const d = pcmWave(960, 48000);
   assert.equal(d.byteLength, 44 + 1920);
   assert.equal(d.getUint32(4, true), d.byteLength - 8);
@@ -14,6 +14,12 @@ test("PCM output declares mono 16-bit little-endian data at the export rate", ()
   assert.equal(d.getUint32(28, true), 96000);
   assert.equal(d.getUint16(34, true), 16);
   assert.equal(d.getUint32(40, true), 1920);
+  const stereo = pcmWave(960, 48000, 2);
+  assert.equal(stereo.byteLength, 44 + 3840);
+  assert.equal(stereo.getUint16(22, true), 2);
+  assert.equal(stereo.getUint32(28, true), 192000);
+  assert.equal(stereo.getUint16(32, true), 4);
+  assert.equal(stereo.getUint32(40, true), 3840);
 });
 
 test("review WAVs preserve partial blocks and isolate consecutive takes", async () => {
@@ -23,9 +29,9 @@ test("review WAVs preserve partial blocks and isolate consecutive takes", async 
   const wav = renderWave(mod, score);
   const pcm = new Int16Array(await wav.arrayBuffer(), 44);
   assert.equal(wav.type, "audio/wav");
-  assert.equal(pcm.length, frameCount(score, 48000));
+  assert.equal(pcm.length, 2 * frameCount(score, 48000));
   assert.ok(pcm.subarray(-480).some((sample) => sample !== 0));
-  assert.ok(Math.abs(pcm.at(-1)) <= 32767 / 480);
+  for (const last of pcm.subarray(-2)) assert.ok(Math.abs(last) <= 32767 / 480);
 
   score.tracks[1] = [];
   const next = renderWave(mod, score);

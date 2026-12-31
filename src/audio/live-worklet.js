@@ -4,7 +4,15 @@ class Live extends AudioWorkletProcessor {
   constructor(o) {
     super();
     this.e = new WebAssembly.Instance(o.processorOptions.mod).exports;
-    this.audio = new Float32Array(this.e.memory.buffer, this.e.output(), 4096);
+    // The engine writes the whole left channel, then the whole right.
+    this.audio = [0, 1].map(
+      (ear) =>
+        new Float32Array(
+          this.e.memory.buffer,
+          this.e.output() + ear * 4096 * 4,
+          4096,
+        ),
+    );
     this.bpm = 96;
     this.style = 0;
     // The engine learns its sample rate from its first block.
@@ -21,14 +29,18 @@ class Live extends AudioWorkletProcessor {
       }
     };
   }
-  process([input], [[out]]) {
-    const loop = input[0];
-    this.e.render(out.length, sampleRate, this.bpm, this.style);
-    for (let i = 0; i < out.length; i++) {
-      const played = this.audio[i];
-      const under = loop ? loop[i] : 0;
-      // Round off only what the player adds, so an untouched loop stays exact.
-      out[i] = played ? under + knee(under + played) - knee(under) : under;
+  process([input], [ears]) {
+    this.e.render(ears[0].length, sampleRate, this.bpm, this.style);
+    for (let ear = 0; ear < ears.length; ear++) {
+      const out = ears[ear],
+        audio = this.audio[ear],
+        loop = input[ear];
+      for (let i = 0; i < out.length; i++) {
+        const played = audio[i];
+        const under = loop ? loop[i] : 0;
+        // Round off only what the player adds, so an untouched loop stays exact.
+        out[i] = played ? under + knee(under + played) - knee(under) : under;
+      }
     }
     return true;
   }

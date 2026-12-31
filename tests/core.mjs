@@ -3,7 +3,7 @@ import { agent } from "../src/model/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { grid, mix, reuseLanes } from "../src/audio/schedule.ts";
-import { demo } from "./fixture.js";
+import { demo, roomTail } from "./fixture.js";
 import { emptyScore, validate } from "../src/score/score.ts";
 import { applyPatch } from "../src/score/patch.ts";
 import { readFileSync } from "node:fs";
@@ -72,10 +72,12 @@ test("WASM preserves two hits in a step and their accents across blocks and loop
   ];
   const take = render(hits, 128);
   assert.equal(take.findIndex(Boolean), 256);
-  assert.equal(
-    take.findIndex((x, i) => i >= 3250 && x !== 0),
-    3584,
-  );
+  const second = (audio, first) => {
+    const alone = render([first], 128);
+    return audio.map((x, i) => x - alone[i]);
+  };
+  const accent = second(take, hits[1]);
+  assert.equal(accent.findIndex(Boolean), 3584);
   assert.deepEqual(take, render(hits, 4096));
   assert.deepEqual(
     take,
@@ -95,7 +97,7 @@ test("WASM preserves two hits in a step and their accents across blocks and loop
     ],
     128,
   );
-  const ratio = take[3584] / full[3584];
+  const ratio = accent[3584] / second(full, hits[1])[3584];
   assert.ok(ratio >= 0.25 && ratio < 0.28);
 });
 
@@ -191,12 +193,12 @@ function hat(fx = {}) {
 test("dry bypass, quarter-second delay, diffuse room and low-pass are independent per track", () => {
   const samples = (fx) => engine(hat(fx)).render(24000);
   const dry = samples();
-  assert.equal(dry.subarray(3000).some(Boolean), false);
+  assert.equal(dry.subarray(6000).some(Boolean), false);
   const delay = samples({ delay: 1 });
   assert.deepEqual(delay.subarray(0, 12000), dry.subarray(0, 12000));
   assert.ok(delay[12000] !== 0);
   const room = samples({ reverb: 1 });
-  assert.ok(room.subarray(3000, 12000).some(Boolean));
+  assert.ok(room.subarray(6000, 12000).some(Boolean));
   const filtered = samples({ filter: 1 });
   assert.ok(Math.abs(filtered[0]) < Math.abs(dry[0]) / 10);
   const other = hat();
@@ -210,7 +212,7 @@ test("dry bypass, quarter-second delay, diffuse room and low-pass are independen
 test("filter and room feedback settle to exact silence after a short hit", () => {
   const { render } = engine(hat({ filter: 0.9, reverb: 0.8 }));
   const samples = render(8 * 48000, 4096);
-  assert.ok(samples.subarray(3000, 12000).some(Boolean));
+  assert.ok(samples.subarray(6000, 12000).some(Boolean));
   assert.equal(samples.subarray(-48000).some(Boolean), false);
 });
 
@@ -227,6 +229,8 @@ test("seek, mute, replace and bypass discard old tails before effects are re-ena
       if (reset === "bypass") update({ ...p, effects: emptyScore().effects });
       update(p);
     }
+    // Only a seek also silences the reflections. Edits let them ring out.
+    if (reset !== "seek") render(roomTail());
     assert.equal(render(24000).some(Boolean), false, reset);
   }
 });
@@ -309,7 +313,7 @@ test("drum timbres are distinct and the closed hat chokes an open hat", () => {
   assert.equal(signatures.size, 7);
   assert.ok(
     drums([[0, 5, 1]])
-      .subarray(9600)
+      .subarray(12000)
       .some(Boolean),
   );
   assert.ok(
@@ -317,7 +321,7 @@ test("drum timbres are distinct and the closed hat chokes an open hat", () => {
       [0, 5, 1],
       [1, 3, 1],
     ])
-      .subarray(9600)
+      .subarray(12000)
       .some(Boolean),
   );
 });

@@ -7,7 +7,6 @@ mod stereo;
 mod voice;
 
 use effects::{Effects, Knobs, Times, DRY};
-
 use space::Room;
 use std::f32::consts::TAU;
 use stereo::Frame;
@@ -456,10 +455,8 @@ impl Engine {
             self.gains[k] = gain;
             self.peaks[k] = peak;
         }
-        for (i, ([left, right], sent)) in mix.into_iter().zip(sent).enumerate() {
-            if i == clocks.len() {
-                break;
-            }
+        let frames = mix.into_iter().zip(sent).take(clocks.len());
+        for (i, ([left, right], sent)) in frames.enumerate() {
             let walls = self.room.process(sent, times);
             self.out[0][offset + i] = limit(left + walls);
             self.out[1][offset + i] = limit(right - walls);

@@ -1,4 +1,4 @@
-import { renderLoop, frameCount } from "./render.ts";
+import { renderMono } from "./render.ts";
 import RenderWorker from "./render.worker.ts?worker&inline";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
@@ -23,7 +23,7 @@ export async function init(cb: (meter: Float64Array | null) => void) {
       ctx.audioWorklet.addModule(script(js)),
       ctx.audioWorklet.addModule(script(liveJs)),
     ]).then(([mod]) => {
-      const options = { outputChannelCount: [1], processorOptions: { mod } };
+      const options = { outputChannelCount: [2], processorOptions: { mod } };
       const node = new AudioWorkletNode(ctx, "music", options);
       hands = new AudioWorkletNode(ctx, "live", options);
       output = schedule((message) => node.port.postMessage(message));
@@ -106,9 +106,7 @@ export function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 export async function sample(p: Score, rate: number) {
-  const samples = new Float32Array(frameCount(p, rate));
-  renderLoop(await mod, p, rate, (block, i) => samples.set(block, i));
-  return samples;
+  return renderMono(await mod, p, rate);
 }
 
 // Deliver the current take as soon as it's ready, then reuse the worker for
