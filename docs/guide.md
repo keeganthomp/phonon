@@ -17,9 +17,9 @@ A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, 
 
 **Choosing the track.** Leave **Auto** on, or tap a track under the mic to pin it.
 
-**Without a model**, Phonon measures the take in your browser and writes the loop itself. A hum goes to the first free track of Keys, Synth and Pads, or to Bass if it is low. Mouth drums become kick, snare and hat. It doesn't understand words.
+**Without an audio model**, Phonon measures the take in your browser and writes the loop itself. A hum goes to the first free track of Keys, Synth and Pads, or to Bass if it is low. Mouth drums become kick, snare and hat, and it [mixes some of them up](benchmark.md#beatboxing-without-a-model). It doesn't understand words.
 
-**With an audio model** connected, the model hears the whole recording. It can fix shaky pitch and timing, fill in missed notes, choose the sound and follow spoken directions such as “make that a pluck”. The first take in an empty project can also get one quiet backing part. Say “just the melody” to leave it out.
+**With an audio model**, the model hears the whole recording. It can fix shaky pitch and timing, fill in missed notes, choose the sound and follow spoken directions such as “make that a pluck”. The first time you press Talk, Phonon says who receives each phrase. The first take in an empty project can also get one quiet backing part. Say “just the melody” to leave it out.
 
 **Long rests.** A pause ends a phrase, so record music with long silences from the menu beside Talk. That records until you press Stop. The same menu imports an audio file, up to its first 52 seconds.
 
@@ -27,7 +27,7 @@ A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, 
 
 **Review take** plays your recording next to the result.
 
-- **Try again** repeats the take, with a written correction or another track if you add one.
+- **Try again** repeats the take. You can pick another track first or, with an audio model, write a correction.
 - **Retry closer to my take** follows your notes literally. **Shape it into a loop** switches back.
 - **Hear previous** and **Use previous** go back to the result before a retry.
 - **Forget recording** deletes the recording.
@@ -64,13 +64,17 @@ Notes move in whole sixteenths and keep their own offset from the grid, so a loo
 
 ## Ask for an edit
 
-With a model connected, type a request or say it in Talk with Auto on:
+Press **Connect a model**, paste a Gemini or OpenAI key and press **Connect**. Phonon picks a model for you. Press its name to choose another. Then type a request or say it in Talk with Auto on. Speaking needs an audio model.
+
+For example:
 
 - “Start a house beat”
 - “Lower the third note a semitone”
 - “Move every snare a little later”
 - “Make that a pluck”
 - “Keep bars two and three, humanize the keys by 8 ms and add a little chorus to them”
+
+The suggestions under the prompt work with one tap. Without a model, they stick to edits Phonon can make itself, such as **Start a house beat** or **Double the loop**.
 
 **Tools** has more examples under Arrange, MIDI and Effects. Each tap adds to your draft. Send it when it's ready.
 
@@ -88,7 +92,7 @@ Each track has twelve effects: high-pass, bass boost, air boost, drive, compress
 
 Tap the project name to rename it, start a new one, or open a `.phonon` or MIDI file. MIDI files can be format 0 or 1, up to eight bars of 4/4 at one tempo. The [MIDI and mixing notes](logic-parity.md#practical-limits) list the other limits.
 
-Playing, editing by hand and files never need a model.
+Files never need a model.
 
 ## Shortcuts
 
@@ -125,7 +129,7 @@ Letter positions follow a US keyboard.
 
 ## Check and compare models
 
-**Quick start → Check model** tries a model without touching your project or mic. Once your project has notes, find Quick start inside **Tools**. **Test edit** asks for a tempo change and checks that nothing else moved. With an audio model, the other tests send a two-second hum, melody or beat, and count the notes that come back within 80 ms of where they should be.
+Once a model is connected, **Quick start → Check model** tries it without touching your project or mic. Once your project has notes, find Quick start inside **Tools**. **Test edit** asks for a tempo change and checks that nothing else moved. With an audio model, the other tests send a two-second hum, melody or beat, and count the notes that come back within 80 ms of where they should be.
 
 **Review take → Compare models** plays one take through each audio model on the providers you've connected. **Run** sends the recording, **Hear** replays the result and **Use** keeps it. Your selected model doesn't change.
 

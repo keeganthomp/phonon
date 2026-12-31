@@ -6,7 +6,7 @@ Phonon is a Solid app, a small server that talks to model providers, and a Rust 
 | --- | --- |
 | `src/score/` | The score, its limits and every pure edit: tools, MIDI, effects, parts |
 | `src/listen/` | Measuring a recording, and following the voice live |
-| `src/model/` | Prompts, requests, model replies and model checks |
+| `src/model/` | Prompts, requests, saved connections, model replies and checks, and on-device takes |
 | `src/audio/` | The engine's worklets, playback queue and export |
 | `src/studio/` | The app: session state, playback, capture, history and the main view |
 | `src/editor/` | Hands-on note, mixer and tempo editing |
@@ -21,7 +21,7 @@ Phonon is a Solid app, a small server that talks to model providers, and a Rust 
 
 1. `studio/capture.ts` opens the mic. `listen/phrase.ts` decides where a phrase starts and ends, and `listen/live.ts` draws notes as they are sung.
 2. `listen/listen.ts` measures the finished phrase in a worker: attacks (`attacks.ts`), pitch (`pitch.ts`) and held notes (`notes.ts`). `pulse.ts` suggests a tempo.
-3. The server sends the recording, the measurements and the score to the chosen model. The model picks the notes, beat and instrument.
+3. With an audio model, the server sends it the recording, the measurements and the score, and it picks the notes, beat and instrument. Without one, `model/ear.ts` does that in the browser, and `listen/drums.ts` names the mouth drums. Both answer in the same format.
 4. `model/performance.ts` reads the reply. `model/shape.ts` validates a composed loop, `score/part.ts` places it in the arrangement and `score/patch.ts` validates edits.
 5. `studio/studio.ts` records one undo step and plays the result. A reply that fails any check leaves the score as it was.
 

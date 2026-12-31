@@ -23,7 +23,8 @@ Open [localhost:5173](http://localhost:5173). There is no `.env` file to fill in
 
 1. Press **Play example** to hear a finished four-bar loop, or **K** to play the keyboard yourself.
 2. Press **Talk**, allow the microphone and hum. Pause, and your take becomes a loop. Wear headphones to keep playback out of the mic.
-3. For typed requests, spoken directions and closer listening, press **Connect a model** and paste a [Gemini](https://aistudio.google.com/apikey) or [OpenAI](https://platform.openai.com/api-keys) key. Provider charges may apply.
+
+None of that needs a key. To ask for changes in words, press **Connect a model** and paste a [Gemini](https://aistudio.google.com/apikey) or [OpenAI](https://platform.openai.com/api-keys) key. The provider may charge you.
 
 The [guide](docs/guide.md) covers everything else.
 

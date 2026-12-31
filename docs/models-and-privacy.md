@@ -1,6 +1,6 @@
 # Models and privacy
 
-Phonon works without a model. Connecting one adds typed requests, spoken directions and closer listening. You bring your own API key, and the provider bills you.
+Phonon works without a model. Connecting one lets you ask for changes in words, and an audio model also listens to your takes. You bring your own API key, and the provider bills you.
 
 | Provider | Typed requests | Recordings |
 | --- | --- | --- |
@@ -10,9 +10,9 @@ Phonon works without a model. Connecting one adds typed requests, spoken directi
 
 ## What gets sent
 
-- **No model connected:** nothing. Recordings are measured in your browser.
+- **No model connected:** nothing. Your browser turns takes into loops itself. It does the same when the selected model only reads text.
 - **A typed request:** your text and the score.
-- **A take:** the recording as 16 kHz mono WAV, its measured timing, pitch and strength, and the score. Talk sends each phrase when you pause. Imported audio goes the same way.
+- **A take, with an audio model:** the recording as 16 kHz mono WAV, its measured timing, pitch and strength, and the score. Talk sends each phrase when you pause. Imported audio goes the same way.
 - **A retry in Review:** the same recording, with the score from before the take. A written correction also sends the last result.
 
 Gemini and OpenAI requests go through Phonon's own server, which passes them to the provider and stores nothing. With `npm run dev`, that server runs on your computer. Custom endpoints are called straight from the browser, so only use one you trust, with a temporary key. Canceling can't recall what was already sent.
@@ -28,7 +28,7 @@ MIDI and project files are read in the browser. If you later ask a model for an 
 | Your Gemini or OpenAI connection | Browser storage, as a ticket only the server can decrypt | Eight hours, or **Disconnect** |
 | A custom endpoint | Browser storage, only if it has no key | You forget it |
 
-Your API key is never written to browser storage or project files. While a connection lasts, anyone using the same browser profile and signed in to the same studio can use it. Restarting the dev server ends its connections.
+Your API key is never written to browser storage or project files. While a connection lasts, anyone using the same browser profile and signed in to the same studio can use it. Restarting the dev server ends its connections. When a connection ends, your last take stays in Review and you can retry it without a model.
 
 ## When a provider fails
 
@@ -49,4 +49,4 @@ Every reply passes the same score checks before it plays.
 
 Don't expose the worker directly. It trusts that header.
 
-`npm run build` makes a single HTML file with no server. It supports only custom endpoints.
+`npm run build` makes a single HTML file with no server. Talk still works there, but the only models it can use are custom endpoints.

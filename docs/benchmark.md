@@ -1,6 +1,6 @@
 # Accuracy
 
-Two checks measure how well Phonon hears notes. `npm run accuracy` needs [no recordings](#synthetic-check). `npm run benchmark` uses real singing.
+Two commands measure how well Phonon hears notes. `npm run accuracy` needs [no recordings](#synthetic-check). `npm run benchmark` uses real singing. [Beatboxing](#beatboxing-without-a-model) was scored separately.
 
 ## Singing benchmark
 
