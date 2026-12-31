@@ -49,6 +49,7 @@ The [guide](docs/guide.md) covers everything else.
 | `npm run site` | Builds the app and its server as one worker, `build/worker/index.js` |
 | `npm run accuracy` | Scores note detection on [generated takes](docs/benchmark.md#synthetic-check) |
 | `npm run benchmark -- <folder>` | Scores note detection on [real singing](docs/benchmark.md) |
+| `npm run beatbox -- <folder>` | Scores drum names on [real beatboxing](docs/benchmark.md#beatboxing-without-a-model) |
 | `npm run desktop` | Opens an experimental macOS app. It also needs Xcode's command line tools. |
 
 To format your changes, run `npx prettier --write src server tests scripts` and `cargo fmt --manifest-path engine/Cargo.toml`.
@@ -58,7 +59,7 @@ To format your changes, run `npx prettier --write src server tests scripts` and 
 - [Guide](docs/guide.md): every feature and shortcut
 - [Models and privacy](docs/models-and-privacy.md): what is sent where, keys, provider errors and hosting
 - [Architecture](docs/architecture.md): how the code fits together and where to add things
-- [Accuracy](docs/benchmark.md): how well Phonon hears notes, and how to measure it
+- [Accuracy](docs/benchmark.md): how well Phonon hears notes and drums, and how to measure it
 - [MIDI and mixing](docs/logic-parity.md): limits, a comparison with Logic and the backlog
 
 [MIT](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

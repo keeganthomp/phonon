@@ -5,3 +5,4 @@ target
 src-tauri/gen
 src-tauri/icons
 package-lock.json
+src/listen/drum-weights.json

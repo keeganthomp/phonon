@@ -82,9 +82,22 @@ function read({ target, hits, tones }: Phrase) {
   return sung < 0.45 * (last - first[0]) ? performed([], hits) : reading;
 }
 
+// Name the drums of a beat. An attack that only ends the sound before it would
+// add a drum nobody made and blur the beat, so it is left out.
+function perceive(take: Phrase, audio: string) {
+  const { events, pitched } = read(take);
+  if (pitched || !events.length) return { events, sounds: [], pitched };
+  const named = drumSounds(readClip(audio), events as Hit[]);
+  return {
+    events: events.filter((_, i) => named[i]),
+    sounds: named.filter(Boolean),
+    pitched,
+  };
+}
+
 export function hear(score: Score, take: Phrase, audio: string): Reply {
   const { target, shape } = take;
-  const { events, pitched } = read(take);
+  const { events, sounds, pitched } = perceive(take, audio);
   if (!events.length) return {};
   const sung = pitched ? (events as Tone[]) : [];
   const heard = sung.map((tone) => tone[1]);
@@ -94,11 +107,7 @@ export function hear(score: Score, take: Phrase, audio: string): Reply {
       : pitched
         ? melodyLane(heard, score)
         : drumLane;
-  const pitches = !pitched
-    ? drumSounds(readClip(audio), events as Hit[])
-    : lead === bassLane
-      ? toBass(heard)
-      : heard;
+  const pitches = !pitched ? sounds : lead === bassLane ? toBass(heard) : heard;
 
   const tempo = hasMusic(score) ? score.bpm : undefined;
   const last = events.at(-1)!;
@@ -148,7 +157,7 @@ function closer(
     ([, name]) => destinations[name] === lead,
   )!;
   const all: (Hit | Tone)[] = lead === drumLane ? take.hits : take.tones;
-  // Quiet blips that carry no beat stay out.
+  // Blips that carry no beat stay out.
   const labels = all.map((event) => pitches[events.indexOf(event)] ?? 0);
   return { timing, [instrument]: labels };
 }
