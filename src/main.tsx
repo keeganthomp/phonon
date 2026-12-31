@@ -15,6 +15,7 @@ import {
 } from "./score.ts";
 import { I } from "./Icon";
 import { Dialogs } from "./Dialogs";
+import { glide } from "./motion.ts";
 import { Mute, Tempo, TrackName, Volume } from "./Mix";
 import "./style.css";
 function App() {
@@ -57,6 +58,20 @@ function App() {
   const length = createMemo(() => steps(p()));
   // Deleting the last note keeps the editor, and the layout, where they are.
   const empty = createMemo(() => !hasMusic(p()) && editing() === undefined);
+  const welcoming = createMemo(
+    () => empty() && !listening() && !working() && !capture.review(),
+  );
+  // Everything that moves the stage and controls.
+  const layout = createMemo(() =>
+    editing() !== undefined
+      ? "editing"
+      : welcoming()
+        ? "welcome"
+        : empty()
+          ? "empty"
+          : "loop",
+  );
+  glide(layout, () => [refs.art, ...Array.from(refs.desk.children)]);
   const stepAt = (e: PointerEvent | MouseEvent, el: Element) => {
     const b = el.getBoundingClientRect();
     return Math.min(
@@ -106,6 +121,7 @@ function App() {
         recording: !!rec(),
         running: playing(),
         empty: empty(),
+        welcoming: welcoming(),
         voicing: active() || working(),
         editing: editing() !== undefined,
       }}
@@ -262,12 +278,10 @@ function App() {
           refs.desk = el;
         }}
       >
-        <Show when={empty() && !listening() && !working() && !capture.review()}>
-          <div class="welcome">
-            <h1>Hum, sing or beatbox</h1>
-            <p>Tap Talk and pause to hear your loop.</p>
-          </div>
-        </Show>
+        <div class="welcome">
+          <h1>Hum, sing or beatbox</h1>
+          <p>Tap Talk and pause to hear your loop.</p>
+        </div>
         <div class="transport">
           <div class="tempo">
             <Tempo studio={studio} /> <em /> 4/4

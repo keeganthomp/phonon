@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { renderWaves } from "./audio";
 import { modelName } from "./catalog.ts";
 import { I } from "./Icon";
@@ -63,6 +63,8 @@ export function Review(props: { studio: Studio }) {
         if (!signal.aborted) report("Couldn’t render this preview.");
       });
   }
+  // Go quiet as soon as the panel starts to close.
+  createEffect(() => props.studio.popup() || audio.pause());
   onCleanup(() => {
     controller.abort();
     audio.pause();
