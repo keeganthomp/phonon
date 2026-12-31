@@ -15,7 +15,7 @@ Phonon is a five-part, 4/4 loop studio. Its useful handoff to Logic is an editab
 
 ## Practical limits
 
-- Use one tempo from 40 to 220 BPM and up to eight bars. Import accepts PPQ timing, up to 1 MiB, 64 chunks and 16,384 events. Each of the five instrument lanes holds 128 notes. The engine plays up to 64 voices.
+- Use one tempo from 40 to 220 BPM and up to eight bars. Import accepts PPQ timing, up to 1 MiB, 64 tracks and 16,384 events. Each of the five instrument lanes holds 128 notes. The engine plays up to 64 voices.
 - The seven kit voices map to GM percussion. The instrument programs are approximations. Combine parts targeting the same pitched lane before importing. MIDI exports include muted parts. Mixer levels and effects stay in the project.
 - Import folds sustain (CC64) into note lengths. Other control changes, aftertouch and SysEx are ignored. Flatten pitch bends before importing. Gates shorter than one tenth of a sixteenth step are raised to that minimum. Export ends a gate at the next strike of the same key or the loop boundary, whichever comes first.
 - Whole-loop edits round up to complete bars. A single-part trim brings that selection to beat one and leaves the other parts in place. A held note crossing a cut is split. Ripple deletion joins the surviving halves. Drum hits follow their start times. If an edit would leave a fragment below the gate minimum, the entire edit is rejected.
@@ -38,5 +38,5 @@ Phonon is a five-part, 4/4 loop studio. Its useful handoff to Logic is an editab
 | P0 | Device and interchange tests | Run the Logic round trip above, verify real browser audio deadlines on iPhone and desktop, and measure first sound separately from inference. |
 | P1 | Mix control | Add pan and width, parametric EQ, adjustable dynamics, tempo-synced delay, shared returns, sidechain ducking, meters and automation. Compare live and rendered stereo channels and check latency compensation. |
 | P1 | Longer arrangements | Separate arrangement length from audio buffers. Support repeatable clips, tempo maps, meter changes and stem export. Verify memory stays bounded as the timeline grows. |
-| P1 | MIDI performance | Retain controller and pitch-bend events, add hardware input and output, and test pedal retriggers, channel pressure and clock drift. |
+| P1 | MIDI performance | Retain controller and pitch-bend events, add hardware output, and test pedal retriggers, channel pressure and clock drift. |
 | P2 | Extensible instruments and processing | Add sample instruments and a versioned, bypassable effect graph. Evaluate Audio Unit hosting on desktop, including plug-in isolation and missing plug-in recovery. |

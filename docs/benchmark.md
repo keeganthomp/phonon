@@ -1,9 +1,13 @@
-# Singing benchmark
+# Accuracy
 
-Run with Node 24 or later. Extract Vocadito outside the repository and point the script at the directory containing `Audio` and `Annotations`. The default command runs offline, even if provider keys are set.
+Two checks measure how well Phonon hears notes. `npm run accuracy` needs [no recordings](#synthetic-check). `npm run benchmark` uses real singing.
+
+## Singing benchmark
+
+Download [Vocadito](https://zenodo.org/records/5578807) and extract it outside the repository. Point the script at the folder that contains `Audio` and `Annotations`. This runs offline, even if provider keys are set.
 
 ```sh
-node scripts/benchmark.ts /path/to/vocadito
+npm run benchmark -- /path/to/vocadito
 ```
 
 The runner takes the first eight seconds of files `vocadito_1.wav` through `vocadito_40.wav` in numeric order. This fits eight bars at Phonon’s maximum tempo. It expects the original mono 44.1 kHz PCM16 files and both sets of note CSVs under `Annotations/Notes`. Use `--limit N` for the first N clips.
@@ -13,7 +17,7 @@ The runner takes the first eight seconds of files `vocadito_1.wav` through `voca
 **This sends audio to providers and can incur charges.** Only use recordings you have permission to share. Supply `OPENAI_API_KEY` or `GEMINI_API_KEY` through the environment. Keep keys and recordings out of Git and shell history. Select each model explicitly. A remote run requires `--send` and a limit from 1 to 40.
 
 ```sh
-node scripts/benchmark.ts /path/to/vocadito --send --limit 2 \
+npm run benchmark -- /path/to/vocadito --send --limit 2 \
   --model gpt-6.3-astra --model gpt-audio-1.5 --model gemini-3.5-flash-lite
 ```
 
