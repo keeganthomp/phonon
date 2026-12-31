@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyPatch } from "../src/patch.ts";
-import { dry, emptyScore, readScore, validate } from "../src/score.ts";
+import { applyPatch } from "../src/score/patch.ts";
+import { dry, emptyScore, readScore, validate } from "../src/score/score.ts";
 import { demo } from "./fixture.js";
 
 test("partial edits preserve untouched lanes, snapshot and mix", () => {
@@ -262,7 +262,7 @@ test("bad patterns fail atomically, including collisions after float32 conversio
 });
 
 test("short loops survive loading and extension without mutating the source", async () => {
-  const { reuseLanes } = await import("../src/schedule.ts");
+  const { reuseLanes } = await import("../src/audio/schedule.ts");
   const { bars, ...legacy } = demo();
   assert.equal(readScore(legacy).bars, 8);
   const first = applyPatch(emptyScore(), {

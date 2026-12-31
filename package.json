@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "engine": "cargo build --locked --release --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown && cp engine/target/wasm32-unknown-unknown/release/phonon_core.wasm src/core.wasm",
+    "engine": "cargo build --locked --release --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown && cp engine/target/wasm32-unknown-unknown/release/phonon_core.wasm src/audio/core.wasm",
     "icon": "tauri icon mark.svg -p 128 -o src-tauri/icons",
     "dev": "npm run engine && vite",
     "desktop": "tauri dev",

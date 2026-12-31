@@ -1,10 +1,10 @@
 // Repeatable local check with known answers. No recordings, keys or network.
-import { interpretReply } from "../src/performance.ts";
-import { measure, type Tone } from "../src/listen.ts";
-import { emptyScore, toMs, toSteps } from "../src/score.ts";
-import type { Phrase } from "../src/take.ts";
-import { timingReference } from "../src/timing.ts";
-import { tunedTones } from "../src/tuning.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { measure, type Tone } from "../src/listen/listen.ts";
+import { emptyScore, toMs, toSteps } from "../src/score/score.ts";
+import type { Phrase } from "../src/model/take.ts";
+import { timingReference } from "../src/listen/timing.ts";
+import { tunedTones } from "../src/listen/tuning.ts";
 
 const rate = 16000;
 

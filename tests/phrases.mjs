@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { measure } from "../src/listen.ts";
-import { sectionCue } from "../src/instructions.ts";
-import { interpretReply } from "../src/performance.ts";
-import { validTake } from "../src/take.ts";
-import { emptyScore } from "../src/score.ts";
+import { measure } from "../src/listen/listen.ts";
+import { sectionCue } from "../src/model/instructions.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { validTake } from "../src/model/take.ts";
+import { emptyScore } from "../src/score/score.ts";
 
 function wave(sr, seconds, sample) {
   return Float32Array.from({ length: Math.round(sr * seconds) }, (_, i) =>

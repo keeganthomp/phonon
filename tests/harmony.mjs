@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expandGuide, recordingContext } from "../server/guide.ts";
-import { harmonyCue } from "../src/harmony.ts";
-import { emptyScore, validate } from "../src/score.ts";
+import { harmonyCue } from "../src/listen/harmony.ts";
+import { emptyScore, validate } from "../src/score/score.ts";
 
 const take = {
   target: "Auto",

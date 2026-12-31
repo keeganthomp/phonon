@@ -1,4 +1,4 @@
-import { isMap } from "../src/command.ts";
+import { isMap } from "../src/score/command.ts";
 import { fail } from "./failure.ts";
 import {
   joinText,

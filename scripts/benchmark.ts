@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError } from "../server/failure.ts";
 import { complete } from "../server/providers.ts";
-import { comparisonIds, type Vendor } from "../src/catalog.ts";
-import { measure } from "../src/listen.ts";
-import { takeInstructions } from "../src/instructions.ts";
-import { interpretReply } from "../src/performance.ts";
-import { validTake, type Phrase } from "../src/take.ts";
-import { byTime, drumLane, emptyScore, toMs, trackName } from "../src/score.ts";
-import { audioClip, pcmWave } from "../src/wave.ts";
+import { comparisonIds, type Vendor } from "../src/model/catalog.ts";
+import { measure } from "../src/listen/listen.ts";
+import { takeInstructions } from "../src/model/instructions.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { validTake, type Phrase } from "../src/model/take.ts";
+import { byTime, drumLane, emptyScore, toMs, trackName } from "../src/score/score.ts";
+import { audioClip, pcmWave } from "../src/listen/wave.ts";
 
 const rate = 44100;
 const seconds = 8; // Fits eight bars even at 220 bpm.

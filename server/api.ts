@@ -1,11 +1,11 @@
-import { audioCapable, type Vendor } from "../src/catalog.ts";
-import { isMap } from "../src/command.ts";
-import type { EditInput, Previous, TakeInput } from "../src/context.ts";
-import { takeInstructions } from "../src/instructions.ts";
-import { instructions, protocolVersion } from "../src/patch.ts";
-import { validate, type Score } from "../src/score.ts";
-import { validTake } from "../src/take.ts";
-import { validAudio } from "../src/wave.ts";
+import { audioCapable, type Vendor } from "../src/model/catalog.ts";
+import { isMap } from "../src/score/command.ts";
+import type { EditInput, Previous, TakeInput } from "../src/model/context.ts";
+import { takeInstructions } from "../src/model/instructions.ts";
+import { instructions, protocolVersion } from "../src/score/patch.ts";
+import { validate, type Score } from "../src/score/score.ts";
+import { validTake } from "../src/model/take.ts";
+import { validAudio } from "../src/listen/wave.ts";
 import { ApiError, fail } from "./failure.ts";
 import { complete, listModels } from "./providers.ts";
 

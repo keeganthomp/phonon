@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyPatch, instructions } from "../src/patch.ts";
-import { editLimit, editTools } from "../src/tools.ts";
-import { dry, emptyScore, readScore } from "../src/score.ts";
-import { changes, reuseLanes } from "../src/schedule.ts";
-import { effectIds, processors } from "../src/effects.ts";
+import { applyPatch, instructions } from "../src/score/patch.ts";
+import { editLimit, editTools } from "../src/score/tools.ts";
+import { dry, emptyScore, readScore } from "../src/score/score.ts";
+import { changes, reuseLanes } from "../src/audio/schedule.ts";
+import { effectIds, processors } from "../src/score/effects.ts";
 import { responseSchema } from "../server/schema.ts";
 import { demo } from "./fixture.js";
 

@@ -3,9 +3,9 @@ import {
   flashLite,
   helium,
   type Vendor,
-} from "../src/catalog.ts";
-import { modelText, type ModelInput } from "../src/context.ts";
-import { parseReply } from "../src/patch.ts";
+} from "../src/model/catalog.ts";
+import { modelText, type ModelInput } from "../src/model/context.ts";
+import { parseReply } from "../src/score/patch.ts";
 import { fail } from "./failure.ts";
 import { gemini } from "./gemini.ts";
 import { expandGuide, recordingContext } from "./guide.ts";

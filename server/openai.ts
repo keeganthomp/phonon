@@ -1,5 +1,5 @@
-import { chatAudioModel } from "../src/catalog.ts";
-import { isMap } from "../src/command.ts";
+import { chatAudioModel } from "../src/model/catalog.ts";
+import { isMap } from "../src/score/command.ts";
 import { fail } from "./failure.ts";
 import {
   joinText,

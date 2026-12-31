@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { outputTime, schedule } from "../src/schedule.ts";
-import { emptyScore } from "../src/score.ts";
+import { outputTime, schedule } from "../src/audio/schedule.ts";
+import { emptyScore } from "../src/score/score.ts";
 import { worklet } from "./fixture.js";
 
 function phrase(step = 0) {

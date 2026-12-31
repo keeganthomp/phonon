@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { frameCount, renderWave } from "../src/render.ts";
-import { emptyScore } from "../src/score.ts";
-import { audioClip, pcmWave, validAudio } from "../src/wave.ts";
+import { frameCount, renderWave } from "../src/audio/render.ts";
+import { emptyScore } from "../src/score/score.ts";
+import { audioClip, pcmWave, validAudio } from "../src/listen/wave.ts";
 
 test("PCM output declares mono 16-bit little-endian data at the export rate", () => {
   const d = pcmWave(960, 48000);
@@ -17,7 +17,7 @@ test("PCM output declares mono 16-bit little-endian data at the export rate", ()
 });
 
 test("review WAVs preserve partial blocks and isolate consecutive takes", async () => {
-  const mod = new WebAssembly.Module(readFileSync("src/core.wasm"));
+  const mod = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
   const score = { ...emptyScore(), bpm: 119.9, bars: 1 };
   score.tracks[1] = [[0, 60, 16]];
   const wav = renderWave(mod, score);

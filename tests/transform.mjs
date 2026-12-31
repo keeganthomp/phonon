@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyScore } from "../src/score.ts";
+import { emptyScore } from "../src/score/score.ts";
 import {
   applyTransform,
   transformRules,
   transformSchema,
-} from "../src/transform.ts";
+} from "../src/score/transform.ts";
 
 function session(notes, drums = []) {
   const score = emptyScore();

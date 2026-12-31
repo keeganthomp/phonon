@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { listModels, complete } from "../server/providers.ts";
-import { emptyScore } from "../src/score.ts";
+import { emptyScore } from "../src/score/score.ts";
 
 const key = "dummy-key",
   prompt = "Return a JSON score patch",
@@ -166,7 +166,7 @@ test("errors, truncation and malformed results cannot leak upstream response dat
 });
 
 test("changing models does not discard other connections or send a new request", async (t) => {
-  const { createModels, customEndpoint } = await import("../src/models.ts");
+  const { createModels, customEndpoint } = await import("../src/model/models.ts");
   t.mock.method(globalThis, "fetch", () =>
     assert.fail("unexpected network access"),
   );

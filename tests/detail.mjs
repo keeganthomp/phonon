@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Detail } from "../src/detail.ts";
+import { Detail } from "../src/art/detail.ts";
 
 const run = (detail, ms, frames) => {
   let changes = 0;

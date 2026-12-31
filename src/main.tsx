@@ -1,10 +1,10 @@
-import { effectIds, processors } from "./effects.ts";
+import { effectIds, processors } from "./score/effects.ts";
 import { render } from "solid-js/web";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
-import { createStudio } from "./studio";
-import { colors } from "./palette";
-import { modelName } from "./catalog.ts";
-import { Targets } from "./Targets";
+import { createStudio } from "./studio/studio.ts";
+import { colors } from "./art/palette.ts";
+import { modelName } from "./model/catalog.ts";
+import { Targets } from "./ui/Targets.tsx";
 import {
   names,
   noteName,
@@ -12,12 +12,12 @@ import {
   hasMusic,
   pitchScale,
   trackName,
-} from "./score.ts";
-import { I } from "./Icon";
-import { Dialogs } from "./Dialogs";
-import { Keyboard } from "./Keyboard";
-import { glide } from "./motion.ts";
-import { Mute, Tempo, TrackName, Volume } from "./Mix";
+} from "./score/score.ts";
+import { I } from "./ui/Icon.tsx";
+import { Dialogs } from "./dialogs/Dialogs.tsx";
+import { Keyboard } from "./keyboard/Keyboard.tsx";
+import { glide } from "./ui/motion.ts";
+import { Mute, Tempo, TrackName, Volume } from "./editor/Mix.tsx";
 import "./style.css";
 function App() {
   const studio = createStudio();

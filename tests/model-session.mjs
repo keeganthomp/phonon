@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { expandGuide } from "../server/guide.ts";
 import { api } from "../server/api.ts";
 import { responseSchema } from "../server/schema.ts";
-import { flashLite } from "../src/catalog.ts";
-import { modelText } from "../src/context.ts";
+import { flashLite } from "../src/model/catalog.ts";
+import { modelText } from "../src/model/context.ts";
 import {
   agent,
   connect,
@@ -12,13 +12,13 @@ import {
   lastLimit,
   ModelLimit,
   retryModel,
-} from "../src/models.ts";
-import { audioClip } from "../src/wave.ts";
-import { takeInstructions } from "../src/instructions.ts";
-import { interpretReply } from "../src/performance.ts";
-import { protocolVersion } from "../src/patch.ts";
+} from "../src/model/models.ts";
+import { audioClip } from "../src/listen/wave.ts";
+import { takeInstructions } from "../src/model/instructions.ts";
+import { interpretReply } from "../src/model/performance.ts";
+import { protocolVersion } from "../src/score/patch.ts";
 import { demo } from "./fixture.js";
-import { emptyScore } from "../src/score.ts";
+import { emptyScore } from "../src/score/score.ts";
 
 const key = "test-only-provider-key";
 const ids = { openai: "gpt-6.3-astra", gemini: "gemini-helium" };
@@ -363,7 +363,7 @@ test("outdated tabs get a refresh instruction before credentials or music leave 
 });
 
 test("Helium edits go from prompt through the session to a playable layered loop in one generation", async (t) => {
-  const { emptyScore } = await import("../src/score.ts");
+  const { emptyScore } = await import("../src/score/score.ts");
   const pattern = {
     tracks: {
       3: [
@@ -627,7 +627,7 @@ for (const vendor of Object.keys(ids))
       " first take omits default BPM and loop length and supplies timing evidence",
     async (t) => {
       const state = studio(t, labels);
-      const { emptyScore } = await import("../src/score.ts");
+      const { emptyScore } = await import("../src/score/score.ts");
       const before = emptyScore();
       const p = await select(vendor);
       const phrase = {

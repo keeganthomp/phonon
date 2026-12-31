@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { measure } from "../src/listen.ts";
-import { swungHum } from "../src/model-check.ts";
-import { PhraseGate } from "../src/phrase.ts";
+import { measure } from "../src/listen/listen.ts";
+import { swungHum } from "../src/model/model-check.ts";
+import { PhraseGate } from "../src/listen/phrase.ts";
 
 test("quiet bass entrances survive startup while 50/60 Hz hum and hiss stay out", () => {
   for (const rate of [8000, 16000, 44100, 48000, 96000]) {

@@ -2,19 +2,18 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { createRoot, createSignal } from "solid-js/dist/solid.js";
-import { emptyScore } from "../src/score.ts";
-import { applyPatch } from "../src/patch.ts";
-import { flashLite } from "../src/catalog.ts";
-import { reuseLanes } from "../src/schedule.ts";
+import { emptyScore } from "../src/score/score.ts";
+import { applyPatch } from "../src/score/patch.ts";
+import { flashLite } from "../src/model/catalog.ts";
+import { reuseLanes } from "../src/audio/schedule.ts";
 
 // Use the browser's reactive runtime with an injectable microphone.
 const hooks = registerHooks({
   resolve(id, context, next) {
+    const file = id.split("/").at(-1);
     if (id === "solid-js") return next("solid-js/dist/solid.js", context);
-    if (id === "./capture" || id === "./palette")
-      return next(id + ".ts", context);
     const source =
-      id === "./audio"
+      file === "audio.ts"
         ? `export let push;
            export function openMic(auto, packet) {
              push = packet;
@@ -27,11 +26,11 @@ const hooks = registerHooks({
            export const live = { sound() {}, strike() {}, lift() {} };
            export function outputDelay() { return 0; }
            export function micLevel() { return 0; }`
-        : id === "./art"
+        : file === "art.ts"
           ? "export function sculpture() { return () => {}; }"
-          : id === "./trail.ts"
+          : file === "trail.ts"
             ? "export function createTrail() { return { draw() {}, dispose() {} }; }"
-            : id === "./transcribe.worker?worker&inline"
+            : file === "transcribe.worker.ts?worker&inline"
               ? `export let readCount=0, latest, tones=[];
             export function hear(next) { tones=next; }
             let wait;
@@ -59,10 +58,10 @@ const hooks = registerHooks({
     return next(id, context);
   },
 });
-const { createCapture } = await import("../src/capture.ts");
-const { createStudio } = await import("../src/studio.ts");
-const mic = await import("./audio");
-const worker = await import("./transcribe.worker?worker&inline");
+const { createCapture } = await import("../src/studio/capture.ts");
+const { createStudio } = await import("../src/studio/studio.ts");
+const mic = await import("audio.ts");
+const worker = await import("transcribe.worker.ts?worker&inline");
 hooks.deregister();
 globalThis.window = globalThis.document = new EventTarget();
 

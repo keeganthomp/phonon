@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLatencyMeter } from "../src/latency.ts";
+import { createLatencyMeter } from "../src/model/latency.ts";
 
 test("latency ignores stale timestamps and retains bounded same-model percentiles", () => {
   const measure = createLatencyMeter();

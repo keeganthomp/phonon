@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { withLane } from "../src/edit.ts";
-import { readMessage } from "../src/midi-input.ts";
-import { place, trimLoop } from "../src/overdub.ts";
+import { withLane } from "../src/editor/edit.ts";
+import { readMessage } from "../src/keyboard/midi-input.ts";
+import { place, trimLoop } from "../src/keyboard/overdub.ts";
 import {
   codeFor,
   drumPads,
@@ -13,11 +13,11 @@ import {
   pitchFor,
   touch,
   whites,
-} from "../src/piano.ts";
-import { createRecorder } from "../src/recorder.ts";
-import { liveMix } from "../src/schedule.ts";
-import { drumLane, emptyScore, hasMusic, validate } from "../src/score.ts";
-import { soundOf, sounds, withClick, withSound } from "../src/sounds.ts";
+} from "../src/keyboard/piano.ts";
+import { createRecorder } from "../src/keyboard/recorder.ts";
+import { liveMix } from "../src/audio/schedule.ts";
+import { drumLane, emptyScore, hasMusic, validate } from "../src/score/score.ts";
+import { soundOf, sounds, withClick, withSound } from "../src/keyboard/sounds.ts";
 
 const score = { ...emptyScore(), bars: 2, bpm: 150 };
 const play = (at, length, options = {}) =>
@@ -225,7 +225,7 @@ test("an overdub keeps the loop length and the notes already there", async () =>
 
 test("the engine sounds a struck key in the next block and holds it", async () => {
   const core = await WebAssembly.compile(
-    await readFile(new URL("../src/core.wasm", import.meta.url)),
+    await readFile(new URL("../src/audio/core.wasm", import.meta.url)),
   );
   const { exports: e } = new WebAssembly.Instance(core);
   const block = new Float32Array(e.memory.buffer, e.output(), 128);
