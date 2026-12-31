@@ -19,6 +19,8 @@ export type Motion = {
   playing: () => boolean;
   recording: () => string;
   busy: () => string;
+  // Behind the note editor, where a finger needs the frame more.
+  resting: () => boolean;
   peaks: Float32Array;
   changed: Float64Array;
   frame: (now: number, level: Float32Array) => void;
@@ -385,6 +387,8 @@ export function sculpture(el: HTMLDivElement, state: Motion) {
     last = 0,
     id = 0,
     slow = 0,
+    beat = 0,
+    rested = false,
     budget = 1.75,
     movingUntil = 0,
     dirty = true,
@@ -446,16 +450,21 @@ export function sculpture(el: HTMLDivElement, state: Motion) {
         slow = 0;
       }
     }
-    if (!reduced || !idle) {
+    if (rested !== state.resting()) {
+      rested = !rested;
+      dirty = true;
+    }
+    const rest = rested && !dirty && beat++ % 2 > 0;
+    if ((!reduced || !idle) && !rest) {
       if (dirty)
         renderer.size(
           Math.max(1, el.clientWidth),
           Math.max(1, el.clientHeight),
-          Math.min(devicePixelRatio, budget),
+          Math.min(devicePixelRatio, rested ? 0.8 : budget),
         );
       weave.compute(
         state,
-        Math.min(reduced ? 0.08 : 0.044, elapsed * 0.001),
+        Math.min(reduced ? 0.08 : 0.044, elapsed * (rested ? 0.002 : 0.001)),
         reduced,
         renderer.step,
       );

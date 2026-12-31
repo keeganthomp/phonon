@@ -8,17 +8,28 @@ import {
   retryModel,
   type Provider,
 } from "./models.ts";
-import { batch, createSignal as sig, onCleanup, onMount } from "solid-js";
+import {
+  batch,
+  createEffect,
+  createSignal as sig,
+  on,
+  onCleanup,
+  onMount,
+} from "solid-js";
 import {
   emptyScore,
   readScore,
   names,
+  noteName,
   trackName,
   hasMusic,
   steps,
+  type Note,
   type Score,
 } from "./score.ts";
-import { init, update, micLevel, outputDelay } from "./audio";
+import { audition, init, update, micLevel, outputDelay } from "./audio";
+import { setLevel, setTempo, withLane } from "./edit.ts";
+import { createEditor } from "./editor.ts";
 import type { OnSound } from "./latency.ts";
 import { createCapture } from "./capture";
 import { destinations, type Take, type Target } from "./performance.ts";
@@ -43,12 +54,16 @@ function mono(buffer: AudioBuffer) {
 }
 
 export function createStudio() {
-  let saved: { score: Score; name: string } | null,
+  let saved: { score: Score; name: string; faders?: unknown } | null,
     sampled = 0,
     started = false;
   try {
     const parsed = JSON.parse(localStorage.phonon);
-    saved = { score: readScore(parsed.score), name: String(parsed.name) };
+    saved = {
+      score: readScore(parsed.score),
+      name: String(parsed.name),
+      faders: parsed.faders,
+    };
   } catch {
     saved = null;
   }
@@ -76,6 +91,8 @@ export function createStudio() {
     file: HTMLInputElement;
     music: HTMLDivElement;
     head: HTMLDivElement;
+    desk: HTMLElement;
+    window?: HTMLElement;
   };
   let timer: number;
   let run = 0;
@@ -148,6 +165,7 @@ export function createStudio() {
       localStorage.phonon = JSON.stringify({
         score: original?.score ?? p(),
         name: original?.project?.name ?? title(),
+        faders,
       });
     } catch {
       message("Local storage unavailable. Export a project to save.");
@@ -171,6 +189,7 @@ export function createStudio() {
     onSound?: OnSound,
   ) =>
     batch(() => {
+      commit();
       const before = p();
       // History already holds immutable scores with their exact lane identities
       // and follow-up focus. Rebuilding them would break both associations.
@@ -248,7 +267,187 @@ export function createStudio() {
     });
   }
   function travel(back: boolean) {
+    if (held) return;
+    nudged = 0;
     if (!locked() && !capture.active()) moveHistory(back);
+  }
+
+  // Hands-on edits. A gesture plays and draws as it moves, and leaves one
+  // undo step however far it travels.
+  let held: Score | undefined,
+    nudged = 0;
+  function preview(score: Score) {
+    if (sessionLocked()) return;
+    held ??= p();
+    if (held.bpm !== score.bpm || p().bpm !== score.bpm) run++;
+    set(score);
+    syncAudio();
+  }
+  function commit(lane?: number, nudge = false) {
+    if (!held) return;
+    const base = held;
+    held = undefined;
+    const score = reuseLanes(base, p());
+    const now = performance.now();
+    batch(() => {
+      set(score);
+      if (score === base) return;
+      const last = lane ?? focus(base);
+      if (last !== undefined && score.tracks[last].length)
+        recent.set(score, last);
+      // A run of key presses is one move.
+      if (!nudge || now - nudged > 700)
+        U([...undo().slice(-49), { score: base }]);
+      nudged = nudge ? now : 0;
+      R([]);
+      if (!hasMusic(score) && playing()) {
+        play(false);
+        jump();
+      } else syncAudio();
+      save();
+    });
+  }
+  function revert() {
+    if (!held) return;
+    if (held.bpm !== p().bpm) run++;
+    set(held);
+    held = undefined;
+    syncAudio();
+  }
+  // A muted track is stored at zero. Remember where its fader was.
+  const initial = saved?.faders;
+  const faders = emptyScore().levels.map((level, i) => {
+    const last = Array.isArray(initial) ? initial[i] : undefined;
+    return typeof last === "number" && last > 0 && last <= 1.5 ? last : level;
+  });
+  createEffect(() =>
+    p().levels.forEach((level, i) => {
+      if (level) faders[i] = level;
+    }),
+  );
+  function mute(lane: number) {
+    if (sessionLocked() || held) return;
+    preview(setLevel(p(), lane, p().levels[lane] ? 0 : faders[lane]));
+    commit();
+  }
+  const fade = (lane: number, level: number) =>
+    preview(setLevel(p(), lane, level));
+  const tempo = (bpm: number) => preview(setTempo(p(), bpm));
+
+  // The editor keeps drawing while it fades, after "editing" has cleared.
+  const [editing, setEditing] = sig<number>();
+  const [editorLane, setEditorLane] = sig<number>();
+  const [chosen, setChosen] = sig<Note>();
+  let editor: ReturnType<typeof createEditor> | undefined,
+    openAt: number | undefined,
+    leaving = 0;
+  // The stage grows as the prompts step aside. Lay out once, then slide the
+  // desk from where it was, so nothing reflows while it moves.
+  function slide(change: () => void) {
+    const { desk, art } = refs;
+    const tall = art.clientHeight;
+    const top = desk.getBoundingClientRect().top;
+    change();
+    for (const a of desk.getAnimations()) if (a.id === "slide") a.cancel();
+    const from = top - desk.getBoundingClientRect().top;
+    if (!from || reducedMotion?.matches) return;
+    const glide = {
+      id: "slide",
+      duration: 420,
+      easing: "cubic-bezier(.2,.8,.2,1)",
+    };
+    desk.animate(
+      [{ transform: `translateY(${from}px)` }, { transform: "none" }],
+      glide,
+    );
+    for (const a of art.getAnimations()) if (a.id === "slide") a.cancel();
+    art.animate(
+      [
+        {
+          transformOrigin: "top",
+          transform: `scaleY(${tall / art.clientHeight})`,
+        },
+        { transformOrigin: "top", transform: "none" },
+      ],
+      glide,
+    );
+  }
+  function edit(lane: number, at?: number) {
+    if (sessionLocked()) return;
+    // Unlock audio in this tap, so the first note can be heard.
+    void prepare().catch(() => {});
+    clearTimeout(leaving);
+    if (editing() === lane) {
+      if (at !== undefined) editor?.center(at);
+      return;
+    }
+    openAt = at;
+    say("");
+    const show = () =>
+      batch(() => {
+        setEditing(lane);
+        setEditorLane(lane);
+      });
+    if (editing() === undefined) slide(show);
+    else show();
+  }
+  function closeEditor() {
+    if (editing() === undefined) return;
+    commit();
+    slide(() => setEditing(undefined));
+    leaving = window.setTimeout(() => setEditorLane(undefined), 200);
+  }
+  function mountEditor(host: HTMLElement) {
+    onMount(() => {
+      let shownX = -1,
+        shownSpan = -1;
+      const made = (editor = createEditor(host, {
+        score: p,
+        playing,
+        playhead,
+        locked: sessionLocked,
+        preview: (notes) => preview(withLane(p(), editorLane()!, notes)),
+        commit: (nudge) => commit(editorLane(), nudge),
+        revert,
+        audition: (pitch) => void audition(p(), editorLane()!, pitch),
+        seek: (step) => {
+          if (step !== Math.floor(pos()) || playing()) jump(step);
+        },
+        message,
+        select: setChosen,
+        view(from, span) {
+          if (!refs.window || (from === shownX && span === shownSpan)) return;
+          shownX = from;
+          shownSpan = span;
+          const all = steps(p());
+          refs.window.style.transform = `translateX(${(100 * from) / all}%) scaleX(${span / all})`;
+        },
+      }));
+      createEffect(() => {
+        const lane = editorLane();
+        if (lane === undefined) return;
+        made.sync(p().tracks[lane], lane, openAt);
+        openAt = undefined;
+      });
+      createEffect(on([playing, pos], () => made.wake()));
+      onCleanup(() => {
+        made.dispose();
+        editor = undefined;
+      });
+    });
+  }
+  const chosenName = () => {
+    const note = chosen(),
+      lane = editorLane();
+    if (!note || lane === undefined) return "";
+    const beat = Math.floor((note[0] % 16) / 4) + 1;
+    return `${noteName(lane, note[1])}, bar ${Math.floor(note[0] / 16) + 1}, beat ${beat}`;
+  };
+  function playhead() {
+    const elapsed = playing()
+      ? Math.max(0, Math.min(35, performance.now() - sampled))
+      : 0;
+    return Math.min(steps(p()), pos() + (elapsed * p().bpm) / 15000);
   }
   function syncAudio(at?: number, onSound?: OnSound) {
     update(p(), playing(), at, loop(), onSound);
@@ -440,6 +639,10 @@ export function createStudio() {
     !!busy() || capture.working() || capture.opening() || capture.manual();
   const sessionLocked = () => locked() || capture.automatic();
   const finish = capture.finish;
+  // The voice needs the stage.
+  createEffect(() => {
+    if (rec() || capture.opening()) closeEditor();
+  });
   function loadSession(score: Score, name: string) {
     open("");
     capture.discard();
@@ -461,7 +664,7 @@ export function createStudio() {
         started = true;
         loadSession(score, glint.name);
         setExample(p());
-        message("Tap a track name to edit it");
+        message("Tap a track to edit its notes");
       });
     } catch (e) {
       error(e);
@@ -571,6 +774,7 @@ export function createStudio() {
       playing,
       recording: capture.recording,
       busy: () => busy() || (capture.working() ? "Interpreting" : ""),
+      resting: () => editing() !== undefined,
       peaks,
       changed,
       frame(now, levels) {
@@ -591,12 +795,7 @@ export function createStudio() {
               "scaleY(" + (0.09 + history[i] * 0.91) + ")";
         }
         if (!width) return;
-        const elapsed = playing()
-          ? Math.max(0, Math.min(35, now - sampled))
-          : 0;
-        const end = steps(p());
-        const step = Math.min(end, pos() + (elapsed * p().bpm) / 15000);
-        const x = (width * step) / end;
+        const x = (width * playhead()) / steps(p());
         if (x !== lastX) {
           head.style.transform = "translate3d(" + x + "px,0,0)";
           lastX = x;
@@ -620,6 +819,7 @@ export function createStudio() {
       window.onkeydown = null;
 
       clearTimeout(timer);
+      clearTimeout(leaving);
     });
     window.onkeydown = (e) => {
       if (
@@ -633,11 +833,21 @@ export function createStudio() {
         open(popup() ? "" : "Model");
         return;
       }
+      if (
+        editing() !== undefined &&
+        !popup() &&
+        (e.target as HTMLElement).tagName !== "INPUT" &&
+        editor?.key(e)
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape") {
         if (popup()) open("");
         else if (pendingEdit()) pendingEdit()!.abort();
         else if (rec() || capture.opening() || capture.working())
           capture.cancel();
+        else closeEditor();
       }
       if ((e.target as HTMLElement).tagName === "INPUT" || popup()) return;
       if (
@@ -738,6 +948,19 @@ export function createStudio() {
     inExample,
     redoExample: () => !!example() && redo().at(-1)?.score === example(),
     toolLane,
+    editing,
+    editorLane,
+    edit,
+    closeEditor,
+    mountEditor,
+    removeNote: () => editor?.remove(),
+    chosen,
+    chosenName,
+    mute,
+    fade,
+    tempo,
+    commit,
+    revert,
     requestAudio,
     talk,
     selectModel,
