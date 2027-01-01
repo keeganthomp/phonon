@@ -35,6 +35,7 @@ class Music extends AudioWorkletProcessor {
       }
       this.e.bars(d.p.bars);
       this.e.synth(d.p.synth);
+      this.e.finish(...d.master);
       if (d.seek !== undefined) {
         this.e.seek(d.seek);
         this.offset = this.last.slice();

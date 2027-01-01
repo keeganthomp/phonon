@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyScore } from "../src/score/score.ts";
 import { applyPatch } from "../src/score/patch.ts";
 import { auditionEdit } from "../src/audio/schedule.ts";
-import { roomTail, worklet } from "./fixture.js";
+import { rawScore, roomTail, worklet } from "./fixture.js";
 
 function render(node, frames) {
   const out = new Float32Array(frames);
@@ -18,7 +17,7 @@ test("one-shot playback stops on the audio thread, even with a stalled UI", () =
     [44100, 113],
     [96000, 97.25],
   ]) {
-    const score = { ...emptyScore(), bars: 1, bpm };
+    const score = { ...rawScore(), bars: 1, bpm };
     score.tracks[1] = [[0, 60, 16]];
     score.tracks[3] = [[0, 1, 1]];
     const frames = Math.floor((sr * 240) / bpm);
@@ -49,7 +48,7 @@ test("one-shot playback stops on the audio thread, even with a stalled UI", () =
 });
 
 test("a future edit preserves the held key and a removal releases it in 4 ms", () => {
-  const score = emptyScore();
+  const score = rawScore();
   const held = [0, 60, 8],
     future = [9, 72, 4];
   score.tracks[0] = [held, future];
@@ -90,7 +89,7 @@ function editAtTwo(score, next = score, seek) {
 }
 
 test("a new pitch or instrument joins a held note for its remaining time", () => {
-  const p = { ...emptyScore(), bpm: 180 };
+  const p = { ...rawScore(), bpm: 180 };
   p.tracks[0] = [
     [0, 60, 5],
     [112, 65, 4],
@@ -112,7 +111,7 @@ test("a new pitch or instrument joins a held note for its remaining time", () =>
 });
 
 test("changing a held note's length preserves its attack, phase and release", () => {
-  const p = { ...emptyScore(), bpm: 180 };
+  const p = { ...rawScore(), bpm: 180 };
   p.tracks[4] = [[0, 69, 4]];
   for (const stretch of [0.75, 1.5]) {
     const next = applyPatch(p, { adjust: { lane: 4, notes: [1], stretch } });
@@ -121,7 +120,7 @@ test("changing a held note's length preserves its attack, phase and release", ()
 });
 
 test("live edits never revive a drum, a superseded key or a skipped attack", () => {
-  const p = { ...emptyScore(), bpm: 180 };
+  const p = { ...rawScore(), bpm: 180 };
   p.tracks[4] = [
     [0, 69, 8],
     [0.25, 69, 0.25],
@@ -135,13 +134,15 @@ test("live edits never revive a drum, a superseded key or a skipped attack", () 
       ],
     },
   });
-  assert.ok(!editAtTwo(p, future).some(Boolean));
+  const released = editAtTwo(p, future).subarray(roomTail(49152));
+  assert.ok(!released.some(Boolean));
   const shifted = applyPatch(p, { tracks: { 4: [[0, 68, 8]] } });
-  assert.ok(!editAtTwo(p, shifted, 3).some(Boolean));
+  // A seek fades whatever was sounding over 4 ms.
+  assert.ok(!editAtTwo(p, shifted, 3).subarray(256).some(Boolean));
 });
 
 test("a sustained pad survives more than 64 short hits when voices are free", () => {
-  const score = { ...emptyScore(), bpm: 120 };
+  const score = { ...rawScore(), bpm: 120 };
   score.tracks[1] = [[0, 60, 128]];
   function ending() {
     const { node, queue } = worklet();
@@ -158,7 +159,7 @@ test("repeated attacks preserve accents without choking a chord or the pad under
   // At 120 BPM, a sixteenth is 27.5 cycles of A3 and 55 cycles of A4.
   // An overlapping oscillator cancels one attack and doubles the other.
   function attack(lane, pitch, repeat, harmony) {
-    const score = { ...emptyScore(), bpm: 120 };
+    const score = { ...rawScore(), bpm: 120 };
     if (harmony === "chord") score.tracks[lane].push([0, pitch + 7, 4]);
     if (harmony === "pad") score.tracks[1].push([0, pitch, 4]);
     if (repeat) score.tracks[lane].push([0, pitch, 1]);
@@ -181,7 +182,7 @@ test("repeated attacks preserve accents without choking a chord or the pad under
 
 test("a live tempo change retimes only the remaining sustain", () => {
   function held(length, bpm) {
-    const score = { ...emptyScore(), bpm: 120 };
+    const score = { ...rawScore(), bpm: 120 };
     score.tracks[4] = [[0, 60, length]];
     const { node, queue } = worklet();
     queue.submit(score, true, 0);

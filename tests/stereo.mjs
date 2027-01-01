@@ -3,10 +3,9 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 import { frameCount, renderLoop } from "../src/audio/render.ts";
-import { liveMix } from "../src/audio/schedule.ts";
+import { liveMix, master } from "../src/audio/schedule.ts";
 import { effectIds, processors } from "../src/score/effects.ts";
-import { emptyScore } from "../src/score/score.ts";
-import { demo, worklet } from "./fixture.js";
+import { demo, rawScore, worklet } from "./fixture.js";
 
 const mod = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
 const names = ["keys", "pads", "bass", "drums", "synth"];
@@ -26,7 +25,7 @@ function measure(score) {
   return energy;
 }
 function solo(lane, notes, effects = {}) {
-  const score = { ...emptyScore(), bars: 2, bpm: 120 };
+  const score = { ...rawScore(), bars: 2, bpm: 120 };
   score.tracks[lane] = notes;
   Object.assign(score.effects[lane], effects);
   return score;
@@ -136,9 +135,16 @@ test("a played note sounds in stereo in its first block, over an untouched loop"
   });
   const node = new Live({ processorOptions: { mod } });
   const send = (data) => node.port.onmessage({ data });
-  const score = emptyScore();
+  const score = rawScore();
   const { bpm, style, synth } = score;
-  send({ type: "sound", bpm, style, synth, mix: liveMix(score) });
+  send({
+    type: "sound",
+    bpm,
+    style,
+    synth,
+    mix: liveMix(score),
+    master: master(score),
+  });
   const loop = [0.3, -0.2].map((level) => new Float32Array(128).fill(level));
   const ears = [new Float32Array(128), new Float32Array(128)];
   node.process([loop], [ears]);

@@ -70,6 +70,8 @@ export function changeSound(r: Review, current: Score) {
   )
     return;
   const base = draft(r.base);
+  // A finish belongs to the whole loop, whichever reading of the take stays.
+  base.finish = current.finish;
   // A moved overdub must not resurrect the notes it replaced on retry.
   if (moved) {
     base.tracks[from] = current.tracks[from];

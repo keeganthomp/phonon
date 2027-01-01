@@ -2,8 +2,8 @@ import { effectIds, processors } from "../src/score/effects.ts";
 import { agent } from "../src/model/models.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { grid, mix, reuseLanes } from "../src/audio/schedule.ts";
-import { demo, roomTail } from "./fixture.js";
+import { grid, master, mix, reuseLanes } from "../src/audio/schedule.ts";
+import { demo, rawScore, roomTail } from "./fixture.js";
 import { emptyScore, validate } from "../src/score/score.ts";
 import { applyPatch } from "../src/score/patch.ts";
 import { readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ function engine(score) {
   function update(p) {
     e.bars(p.bars);
     e.synth(p.synth);
+    e.finish(...master(p));
     data.set(grid(p));
     mix(p, previous).forEach((lane, i) => e.lane(i, ...lane));
     previous = p;
@@ -183,24 +184,38 @@ test("editing one lane shares untouched lanes and leaves the undo snapshot intac
   assert.deepEqual(p, snapshot);
 });
 
+// How much of one frequency a sound holds.
+function magnitude(audio, hz) {
+  let x = 0,
+    y = 0;
+  for (let i = 0; i < audio.length; i++) {
+    const phase = (2 * Math.PI * hz * i) / 48000;
+    x += audio[i] * Math.cos(phase);
+    y += audio[i] * Math.sin(phase);
+  }
+  return Math.hypot(x, y);
+}
+
 function hat(fx = {}) {
-  const p = emptyScore();
+  const p = rawScore();
   p.tracks[3] = [[0, 3, 1]];
   Object.assign(p.effects[3], fx);
   return p;
 }
 
-test("dry bypass, quarter-second delay, diffuse room and low-pass are independent per track", () => {
+test("dry bypass, a dotted-eighth echo, diffuse room and low-pass are independent per track", () => {
   const samples = (fx) => engine(hat(fx)).render(24000);
   const dry = samples();
   assert.equal(dry.subarray(6000).some(Boolean), false);
   const delay = samples({ delay: 1 });
-  assert.deepEqual(delay.subarray(0, 12000), dry.subarray(0, 12000));
-  assert.ok(delay[12000] !== 0);
+  // Three sixteenths at 96 BPM.
+  assert.deepEqual(delay.subarray(0, 22500), dry.subarray(0, 22500));
+  assert.ok(delay[22501] !== 0);
   const room = samples({ reverb: 1 });
   assert.ok(room.subarray(6000, 12000).some(Boolean));
   const filtered = samples({ filter: 1 });
-  assert.ok(Math.abs(filtered[0]) < Math.abs(dry[0]) / 10);
+  const top = (x) => x.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  assert.ok(top(filtered) < top(dry) / 10);
   const other = hat();
   other.tracks[0] = [[32, 72, 1]];
   other.effects[0] = { delay: 1, reverb: 1, filter: 1 };
@@ -226,7 +241,7 @@ test("seek, mute, replace and bypass discard old tails before effects are re-ena
       if (reset === "mute") update(applyPatch(p, { levels: { 3: 0 } }));
       if (reset === "replace")
         update(applyPatch(p, { tracks: { 3: [[73, 3, 1]] } }));
-      if (reset === "bypass") update({ ...p, effects: emptyScore().effects });
+      if (reset === "bypass") update({ ...p, effects: rawScore().effects });
       update(p);
     }
     // Only a seek also silences the reflections. Edits let them ring out.
@@ -236,7 +251,7 @@ test("seek, mute, replace and bypass discard old tails before effects are re-ena
 });
 
 test("three dry synth voices sound distinct and leave the original lanes unchanged", () => {
-  const p = applyPatch(emptyScore(), { tracks: { 4: [[0, 57, 4]] } });
+  const p = applyPatch(rawScore(), { tracks: { 4: [[0, 57, 4]] } });
   assert.deepEqual(p.effects[4], { delay: 0, reverb: 0, filter: 0 });
   const song = demo();
   const original = engine(song).render(9600);
@@ -254,18 +269,17 @@ test("three dry synth voices sound distinct and leave the original lanes unchang
 });
 
 test("pads play the requested pitch alone", () => {
-  const p = emptyScore();
+  const p = rawScore();
   p.tracks[1] = [[0, 69, 12]];
-  const signal = engine(p).render(24000).subarray(12000);
-  let crossings = 0;
-  for (let i = 1; i < signal.length; i++)
-    if (signal[i - 1] < 0 && signal[i] >= 0) crossings++;
-  assert.ok(Math.abs(crossings - 110) <= 1);
+  const signal = engine(p).render(48000).subarray(12000);
+  const level = (pitch) => magnitude(signal, 440 * 2 ** ((pitch - 69) / 12));
+  for (let pitch = 45; pitch < 81; pitch++)
+    if (pitch !== 69) assert.ok(level(pitch) < level(69) / 30, `${pitch}`);
 });
 
 test("short loops wrap on the downbeat without firing events outside the loop", () => {
   for (const bars of [1, 2, 3, 4, 8]) {
-    const p = { ...emptyScore(), bars, bpm: 120, style: 1 };
+    const p = { ...rawScore(), bars, bpm: 120, style: 1 };
     p.tracks[0] = [[0, 69, 1]];
     const frames = bars * 96000;
     const { render } = engine(p);
@@ -274,7 +288,7 @@ test("short loops wrap on the downbeat without firing events outside the loop", 
     assert.deepEqual(audio.subarray(frames), audio.subarray(0, 128));
   }
   // The event just past the loop must stay silent even if a sample straddles it.
-  const p = { ...emptyScore(), bars: 1 };
+  const p = { ...rawScore(), bars: 1 };
   p.tracks[0] = [[16, 60, 1]];
   const { e, render } = engine(p);
   e.seek(15.99999);
@@ -282,7 +296,7 @@ test("short loops wrap on the downbeat without firing events outside the loop", 
 });
 
 test("shortening a playing loop returns the clock and voices to a clean downbeat", () => {
-  const p = emptyScore();
+  const p = rawScore();
   p.tracks[0] = [
     [0, 52, 1],
     [32, 67, 16],
@@ -297,7 +311,7 @@ test("shortening a playing loop returns the clock and voices to a clean downbeat
 
 test("drum timbres are distinct and the closed hat chokes an open hat", () => {
   function drums(notes, block = 128) {
-    const p = { ...emptyScore(), bpm: 120 };
+    const p = { ...rawScore(), bpm: 120 };
     p.tracks[3] = notes;
     return engine(p).render(24000, block);
   }
@@ -328,22 +342,12 @@ test("drum timbres are distinct and the closed hat chokes an open hat", () => {
 
 test("bass projects above the fundamental and key accents change timbre", () => {
   const ratio = (lane, pitch, velocity, harmonic) => {
-    const p = emptyScore();
+    const p = rawScore();
     p.tracks[lane] = [[0, pitch, 4, velocity]];
     const audio = engine(p).render(9600);
-    const hz = 440 * 2 ** ((pitch - 69) / 12);
     // 200 ms includes whole periods of the test notes, 55 Hz and 220 Hz.
-    const magnitude = (f) => {
-      let x = 0,
-        y = 0;
-      for (let i = 0; i < audio.length; i++) {
-        const phase = (2 * Math.PI * f * i) / 48000;
-        x += audio[i] * Math.cos(phase);
-        y += audio[i] * Math.sin(phase);
-      }
-      return Math.hypot(x, y);
-    };
-    return magnitude(hz * harmonic) / magnitude(hz);
+    const hz = 440 * 2 ** ((pitch - 69) / 12);
+    return magnitude(audio, hz * harmonic) / magnitude(audio, hz);
   };
   assert.ok(ratio(2, 33, 1, 3) > 0.16);
   assert.ok(ratio(0, 57, 1, 2) > 1.7 * ratio(0, 57, 0.2, 2));

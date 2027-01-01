@@ -3,7 +3,7 @@ import RenderWorker from "./render.worker.ts?worker&inline";
 import file from "./core.wasm?url";
 import js from "./worklet.js?raw";
 import liveJs from "./live-worklet.js?raw";
-import { liveMix, outputTime, schedule } from "./schedule.ts";
+import { liveMix, master, outputTime, schedule } from "./schedule.ts";
 import type { OnSound } from "../model/latency.ts";
 import type { Score } from "../score/score.ts";
 const mod = fetch(file)
@@ -54,7 +54,7 @@ type LiveMessage =
       steps: number;
     }
   | { type: "lift"; lane: number; pitch: number }
-  | ({ type: "sound"; mix: number[][] } & Pick<
+  | ({ type: "sound"; mix: number[][]; master: number[] } & Pick<
       Score,
       "bpm" | "style" | "synth"
     >);
@@ -63,7 +63,14 @@ const tell = (message: LiveMessage) => hands?.port.postMessage(message);
 export const live = {
   sound(p: Score) {
     const { bpm, style, synth } = p;
-    tell({ type: "sound", bpm, style, synth, mix: liveMix(p) });
+    tell({
+      type: "sound",
+      bpm,
+      style,
+      synth,
+      mix: liveMix(p),
+      master: master(p),
+    });
   },
   // Without a length, a note sustains until its key lifts.
   strike(lane: number, pitch: number, velocity: number, steps = Infinity) {

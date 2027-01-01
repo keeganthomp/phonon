@@ -1,5 +1,5 @@
 import { createEffect } from "solid-js";
-import { setLevel, setTempo } from "./edit.ts";
+import { setFinish, setLevel, setTempo } from "./edit.ts";
 import { reuseLanes } from "../audio/schedule.ts";
 import { emptyScore, maxLevel, type Score } from "../score/score.ts";
 
@@ -77,6 +77,12 @@ export function createGestures(session: Session, savedFaders?: unknown) {
       if (base) return;
       fade(lane, score().levels[lane] ? 0 : faders[lane]);
       commit();
+    },
+    finish(index: number) {
+      if (base) return;
+      preview(setFinish(score(), index));
+      // Trying a few in a row is one choice.
+      commit({ nudge: true });
     },
     tempo: (bpm: number) => preview(setTempo(score(), bpm)),
   };

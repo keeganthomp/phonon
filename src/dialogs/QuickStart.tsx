@@ -24,7 +24,10 @@ export function QuickStart(props: { studio: Studio }) {
         To hear a more literal version of your last recording, choose Review
         take.
       </p>
-      <p>Takes start dry. Add effects later by naming the track.</p>
+      <p>
+        Every loop is mixed for you. Switch its finish above the ribbon, or add
+        effects by naming a track.
+      </p>
       <Show when={hasMusic(score())}>
         <button onclick={() => open("Tools")}>Browse editing tools</button>
       </Show>

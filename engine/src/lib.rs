@@ -2,36 +2,23 @@
 
 mod delay;
 mod effects;
+mod filter;
+mod kit;
+mod master;
+mod noise;
+mod oscillator;
 mod space;
 mod stereo;
+mod tones;
 mod voice;
 
 use effects::{Effects, Knobs, Times, DRY};
+use master::{Finish, Master};
+use noise::{Bands, Noise};
 use space::Room;
 use std::f32::consts::TAU;
 use stereo::Frame;
-use voice::{Bands, Noise, Voice};
-
-// A Q0.32 cycle uses 12 bits for the table and 20 for interpolation.
-// Precompute each slope per phase unit so every partial needs just
-// two adjacent loads, a multiply and an add in the render loop.
-const SEGMENT: u32 = 1 << 20;
-static SINE: [[f32; 2]; 4096] = {
-    let table: [f32; 4097] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
-    let mut segments = [[0.; 2]; 4096];
-    let mut i = 0;
-    while i < segments.len() {
-        segments[i] = [table[i], (table[i + 1] - table[i]) / SEGMENT as f32];
-        i += 1;
-    }
-    segments
-};
-
-#[inline(always)]
-fn sine(phase: u32) -> f32 {
-    let [value, slope] = SINE[(phase / SEGMENT) as usize];
-    value + slope * (phase % SEGMENT) as f32
-}
+use voice::Voice;
 
 // Packed by schedule.ts. Zero pitch marks padding at the end of a lane.
 #[repr(C)]
@@ -66,6 +53,7 @@ impl Event {
 
 const PADS: usize = 1;
 const DRUMS: usize = 3;
+const KICK: f32 = 1.;
 const LANES: usize = 5;
 const QUANTUM: usize = 128;
 const BLOCK: usize = 4096;
@@ -73,17 +61,6 @@ type Lane = [Event; 128];
 type Grid = [Lane; LANES];
 // Each track's left and right channels for one quantum.
 type Levels = [[[f32; QUANTUM]; 2]; LANES];
-
-// A smooth knee keeps stacked accents inside the export range.
-fn limit(mix: f32) -> f32 {
-    let level = mix / (1. + 0.42 * mix.abs());
-    let over = level.abs() - 0.8;
-    if over > 0. {
-        (0.8 + over / (1. + 5. * over)).copysign(level)
-    } else {
-        level
-    }
-}
 
 pub struct Engine {
     grid: Grid,
@@ -102,6 +79,7 @@ pub struct Engine {
     noise: Noise,
     effects: [Effects; LANES],
     room: Room,
+    master: Master,
     peaks: [f32; LANES],
     gains: [f32; LANES],
     targets: [f32; LANES],
@@ -135,6 +113,7 @@ impl Engine {
             noise: Noise::EMPTY,
             effects: [const { Effects::new() }; LANES],
             room: Room::new(),
+            master: Master::new(),
             peaks: [0.; LANES],
             gains: [0.; LANES],
             targets: [0.; LANES],
@@ -160,6 +139,7 @@ impl Engine {
             effects.clear();
         }
         self.room.clear();
+        self.master.clear();
         self.next = 0;
         self.mix_ready = false;
         self.clock = if (0.0..self.loop_steps()).contains(&pos) {
@@ -181,6 +161,14 @@ impl Engine {
     // Latch the sound on each note-on so a patch change cannot click mid-note.
     pub fn synth(&mut self, value: u32) {
         self.synth = value;
+    }
+
+    // Set the finish of the whole mix. A playing mix glides to it.
+    pub fn finish(&mut self, finish: Finish) {
+        self.master.set(finish);
+        if !self.mix_ready {
+            self.master.clear();
+        }
     }
 
     pub fn lane(
@@ -351,6 +339,10 @@ impl Engine {
             self.style,
             self.synth,
         );
+        if lane == DRUMS && event.pitch == KICK {
+            self.master
+                .kick(event.velocity * self.targets[lane].min(1.));
+        }
         let closed_hat = lane == DRUMS && event.pitch == 3.;
         // Two oscillators on the same key can cancel the next attack.
         // Taper struck notes, but let pads swell from their current sound.
@@ -420,7 +412,14 @@ impl Engine {
 
     // Process one lane at a time so dry lanes can bypass the rack even
     // when a neighboring instrument is fading or running effects.
-    fn mix_lanes(&mut self, levels: &Levels, clocks: &[f64], offset: usize, times: &Times) {
+    fn mix_lanes(
+        &mut self,
+        levels: &Levels,
+        clocks: &[f64],
+        dips: &[f32],
+        offset: usize,
+        times: &Times,
+    ) {
         let slew = 150. * self.dt;
         let mut mix = [[0.; 2]; QUANTUM];
         let mut sent = [0.; QUANTUM];
@@ -434,7 +433,8 @@ impl Engine {
             }
             let mut peak = self.peaks[k];
             let send = 0.5 * Room::send(k);
-            for (i, &at) in clocks.iter().enumerate() {
+            let yields = self.master.yields(k);
+            for (i, (&at, dip)) in clocks.iter().zip(dips).enumerate() {
                 let mut frame = [left[i], right[i]];
                 if process {
                     let delta = target - gain;
@@ -443,6 +443,7 @@ impl Engine {
                     }
                     frame = effects.process(frame, times, at);
                 }
+                let gain = gain * (1. - yields * dip);
                 for (x, value) in mix[i].iter_mut().zip(frame) {
                     let value = value * gain;
                     if value.abs() > peak {
@@ -458,8 +459,9 @@ impl Engine {
         let frames = mix.into_iter().zip(sent).take(clocks.len());
         for (i, ([left, right], sent)) in frames.enumerate() {
             let walls = self.room.process(sent, times);
-            self.out[0][offset + i] = limit(left + walls);
-            self.out[1][offset + i] = limit(right - walls);
+            let [left, right] = self.master.process([left + walls, right - walls], times);
+            self.out[0][offset + i] = left;
+            self.out[1][offset + i] = right;
         }
     }
 
@@ -485,7 +487,7 @@ impl Engine {
         }
         let phase_step = bpm as f64 / (15. * sr as f64);
         let steps = self.loop_steps();
-        let times = Times::new(sr);
+        let times = Times::new(sr, sec, self.master.space());
         let bands = Noise::bands(sr);
         // Resync once per block so seeks and lane patches need no cursor updates.
         // Each sample consumes [clock, end), including either side of a loop wrap.
@@ -501,6 +503,7 @@ impl Engine {
         let mut next = self.clock;
         let mut noise = [Bands::default(); QUANTUM];
         let mut clocks = [0.; QUANTUM];
+        let mut dips = [0.; QUANTUM];
         for offset in (0..n).step_by(QUANTUM) {
             let len = (n - offset).min(QUANTUM);
             let mut levels = [[[0.; QUANTUM]; 2]; LANES];
@@ -527,9 +530,10 @@ impl Engine {
                     }
                 }
                 noise[i] = self.noise.tick(bands);
+                dips[i] = self.master.dip(dt, sec);
             }
             self.mix_voices(&mut levels, start, &noise[start..len]);
-            self.mix_lanes(&levels, &clocks[..len], offset, &times);
+            self.mix_lanes(&levels, &clocks[..len], &dips[..len], offset, &times);
         }
     }
 }
@@ -579,6 +583,18 @@ mod wasm {
         ]
         .map(|x| if x.is_finite() { x.clamp(0., 1.) } else { 0. });
         e.configure(index, level, knobs, replaced);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn finish(duck: f32, glue: f32, tape: f32, space: f32, lift: f32) {
+        let e = &mut *std::ptr::addr_of_mut!(E);
+        e.finish(Finish {
+            duck,
+            glue,
+            tape,
+            space,
+            lift,
+        });
     }
 
     // Play outside the grid. Infinite steps sustain until the key lifts.
@@ -661,16 +677,6 @@ mod tests {
     }
 
     #[test]
-    fn sine_accuracy() {
-        for p in (0..u32::MAX).step_by(65537) {
-            assert!(
-                (sine(p) - ((p as f64) * std::f64::consts::TAU / 4294967296.).sin() as f32).abs()
-                    < 0.000001
-            );
-        }
-    }
-
-    #[test]
     fn synth_and_keys_have_independent_sounds_and_meters() {
         let mut e = engine();
         let mut play = |lane: usize, keys, synth| {
@@ -734,7 +740,8 @@ mod tests {
             e.lift(lane, 61.);
             assert!(peak(&mut e, 200) > 0.05, "only its own key lets go");
             e.lift(lane, 60.);
-            assert_eq!(peak(&mut e, 200), 0.);
+            peak(&mut e, 300);
+            assert_eq!(peak(&mut e, 1), 0.);
         }
     }
 

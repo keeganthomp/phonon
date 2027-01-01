@@ -9,7 +9,7 @@ A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, 
 ## Talk
 
 1. Press **Talk** and hum, sing or beatbox, one voice at a time. Your notes appear as you make them. This is a rough preview.
-2. Pause, or press **Send now**. The take becomes a loop on one track, with no effects. An earlier part on that track is replaced.
+2. Pause, or press **Send now**. The take becomes a loop on one track, already mixed. An earlier part on that track is replaced.
 3. Keep going. When you see **Ready for next take**, you can record the next part while the last one is still being worked out. They are added in order.
 4. Press **Stop** to close the mic. Takes already submitted still finish.
 
@@ -80,7 +80,19 @@ The suggestions under the prompt work with one tap. Without a model, they stick 
 
 One request can chain up to six region, note, MIDI and effect edits. They run in order, and one Undo reverses them all. If one fails, nothing changes. **Cancel edit** or Escape drops a request and puts your text back.
 
-Each track has twelve effects: high-pass, bass boost, air boost, drive, compression, bitcrusher, chorus, flanger, tremolo, delay, reverb and low-pass.
+**Finish.** The names above the ribbon mix the whole loop. Tap one while it plays:
+
+| Finish | Sound |
+| --- | --- |
+| Studio | Polished and balanced. Every loop starts here. |
+| Dream | Long halls and soft echoes |
+| Tape | Warm, worn and close |
+| Club | Loud and deep, and the other parts dip under each kick |
+| Raw | The instruments alone |
+
+A finish keeps your notes, levels and effects, and one Undo takes it back. With a model you can also ask, as in “make it dreamy”.
+
+Each track also has twelve effects of its own, on top of the finish: high-pass, bass boost, air boost, drive, compression, bitcrusher, chorus, flanger, tremolo, delay, reverb and low-pass.
 
 ## Files
 

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { rawFinish } from "../src/score/finish.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { withLane } from "../src/editor/edit.ts";
@@ -247,12 +248,14 @@ test("the engine sounds a struck key in the next block and holds it", async () =
     }
     return top;
   };
-  liveMix(score).forEach((lane, i) => e.lane(i, ...lane));
+  liveMix({ ...score, finish: rawFinish }).forEach((lane, i) =>
+    e.lane(i, ...lane),
+  );
   assert.equal(peak(1), 0);
   e.strike(1, 60, 0.8, Infinity);
   assert.ok(peak(1) > 0);
   assert.ok(peak(4000) > 0.05);
   e.lift(1, 60);
-  peak(200);
+  peak(300);
   assert.equal(peak(1), 0);
 });

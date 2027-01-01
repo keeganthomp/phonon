@@ -39,15 +39,18 @@ A model can return shorthand instead of full notes, such as only the pitches whe
 
 `engine/` renders 64 preallocated voices in an AudioWorklet and allocates nothing while it plays. Playback and export run the same code.
 
-- `voice.rs` has the instruments: keys, pads, bass, synth and seven drum sounds.
+- `voice.rs` has the life of a note. `tones.rs` has the pitched instruments and `kit.rs` the seven drums, built from `oscillator.rs`, `filter.rs` and `noise.rs`.
+- `master.rs` mixes the whole loop: room for the kick, compression, tape and the limiter. `src/score/finish.ts` has the settings of each finish and the effects it lends each track.
 - `stereo.rs` splits every sound into a shared center and a difference between the ears, so the loop holds up on one speaker.
 - `effects.rs` has each track's twelve effects. A track with none on skips them.
-- `space.rs` has the early reflections every loop gets, and the reverb hall each track can add.
+- `space.rs` has the early reflections every loop gets, and the reverb hall each track can send to.
 - `src/audio/schedule.ts` sends only the changed tracks to the audio thread, and merges updates that arrive faster than it can take them.
 
 ## Adding things
 
 **A score tool.** Write a pure function from score and command to score, with its parsing and validation beside it. Register it in `src/score/tools.ts` with its model instructions and schema. Typed and spoken requests share that registry. Return a new score that shares its unchanged tracks. Test single commands, ordered edits, a failed step and both input routes. Never run code from a model.
+
+**A finish.** Add an entry to `src/score/finish.ts`. The picker, the model instructions and the schema follow from it. Compare it with the others at a matched loudness.
 
 **A MIDI operation.** Add its arguments and implementation to `src/score/transform.ts`. The instructions and schema follow from that entry.
 

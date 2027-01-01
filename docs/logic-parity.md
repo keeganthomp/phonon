@@ -11,7 +11,7 @@ Phonon is a five-part, 4/4 loop studio. Its useful handoff to Logic is an editab
 | [Groove templates](https://support.apple.com/en-jo/guide/logicpro/lgcp3fe6a76e/mac) | Transfer timing from the strongest attack in the matching grid slot of another part. Missing slots keep their timing. | Reusable templates, extracting feel from recorded audio, independent accent and timing weights. |
 | [MIDI processing](https://support.apple.com/en-ph/guide/logicpro/lgcef1c11e8f/mac) | Render note changes into the score, including seeded humanization, gate, legato, scale fitting, interval harmony and four arpeggiator directions. Undo the entire request at once. | Live reorderable MIDI effects, per-note expression and editable chord voicings. |
 | [Time edits](https://support.apple.com/en-za/guide/logicpro/lgcp21e2cb21/10.7/mac/11.0) | Cut with a gap, delete and close, trim, duplicate, overwrite by copying, insert silence. Operates on interpreted notes. | Source audio clips with slip, split, fades, crossfades, stretch and take comping. |
-| [Mix and sound design](https://support.apple.com/guide/logicpro/effects-overview-lgcea77399b4/10.7/mac/11.0) | Twelve amount controls per part in a fixed stereo chain. Each instrument has its own width and position. Playback and WAV rendering use the same Rust code. | Pan and width controls, user routing, band controls, automation, external plug-ins and sidechains. |
+| [Mix and sound design](https://support.apple.com/guide/logicpro/effects-overview-lgcea77399b4/10.7/mac/11.0) | Five finishes for the whole mix, with ducking under the kick, over twelve amount controls per part in a fixed stereo chain. Echoes follow the tempo. Each instrument has its own width and position. Playback and WAV rendering use the same Rust code. | Pan and width controls, user routing, band controls, automation and external plug-ins. |
 
 ## Practical limits
 
@@ -19,7 +19,7 @@ Phonon is a five-part, 4/4 loop studio. Its useful handoff to Logic is an editab
 - The seven kit voices map to GM percussion. The instrument programs are approximations. Combine parts targeting the same pitched lane before importing. MIDI exports include muted parts. Mixer levels and effects stay in the project.
 - Import folds sustain (CC64) into note lengths. Other control changes, aftertouch and SysEx are ignored. Flatten pitch bends before importing. Gates shorter than one tenth of a sixteenth step are raised to that minimum. Export ends a gate at the next strike of the same key or the loop boundary, whichever comes first.
 - Whole-loop edits round up to complete bars. A single-part trim brings that selection to beat one and leaves the other parts in place. A held note crossing a cut is split. Ripple deletion joins the surviving halves. Drum hits follow their start times. If an edit would leave a fragment below the gate minimum, the entire edit is rejected.
-- Recorded takes always start dry, with only short early reflections shared by the whole mix. All effects start bypassed. High-pass, bass and air shelves, drive, compression, bitcrushing, chorus, flanging and tremolo feed a parallel ping-pong delay and stereo hall, followed by low-pass. The time buffers support rates through 96 kHz. Above that, the time-based taps shorten.
+- Recorded takes add no effects of their own. The finish mixes them, and Raw leaves only short early reflections. High-pass, bass and air shelves, drive, compression, bitcrushing, chorus, flanging and tremolo feed a parallel ping-pong delay and stereo hall, followed by low-pass. The time buffers support rates through 96 kHz. Above that, the time-based taps shorten.
 
 ## Checks to repeat
 
@@ -36,7 +36,7 @@ Phonon is a five-part, 4/4 loop studio. Its useful handoff to Logic is an editab
 | P0 | Reversible note and region edits | Apply any transform to a bar range or note subset. Compare original and processed playback at the same playhead position. Restore the exact source after save and reload. |
 | P0 | Audio regions | Preserve source audio locally by opt-in. Split, trim, slip and crossfade without altering the source. Test edits at nonzero crossings for discontinuities. |
 | P0 | Device and interchange tests | Run the Logic round trip above, verify real browser audio deadlines on iPhone and desktop, and measure first sound separately from inference. |
-| P1 | Mix control | Add pan and width, parametric EQ, adjustable dynamics, tempo-synced delay, shared returns, sidechain ducking, meters and automation. Compare live and rendered stereo channels and check latency compensation. |
+| P1 | Mix control | Add pan and width, parametric EQ, adjustable dynamics, shared returns, meters and automation. Compare live and rendered stereo channels and check latency compensation. |
 | P1 | Longer arrangements | Separate arrangement length from audio buffers. Support repeatable clips, tempo maps, meter changes and stem export. Verify memory stays bounded as the timeline grows. |
 | P1 | MIDI performance | Retain controller and pitch-bend events, add hardware output, and test pedal retriggers, channel pressure and clock drift. |
 | P2 | Extensible instruments and processing | Add sample instruments and a versioned, bypassable effect graph. Evaluate Audio Unit hosting on desktop, including plug-in isolation and missing plug-in recovery. |

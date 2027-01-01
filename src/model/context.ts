@@ -4,7 +4,7 @@ import type { Phrase } from "./take.ts";
 
 // What a request carries, for a typed edit or for a recording.
 export type EditInput = { score: Score; request: string; focus?: number };
-export type Previous = Omit<Part, "levels" | "effects" | "shift">;
+export type Previous = Omit<Part, "levels" | "effects" | "finish" | "shift">;
 export type TakeInput = {
   score: Score;
   take: Phrase;

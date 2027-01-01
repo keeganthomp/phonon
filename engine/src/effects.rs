@@ -1,8 +1,9 @@
 //! Fixed-memory stereo inserts and parallel ambience sends for one track.
 
 use super::delay::{flush_tail, low, pole, Line};
+use super::oscillator::sine;
 use super::space::{Hall, HallTimes};
-use super::{sine, Frame, TAU};
+use super::{Frame, TAU};
 
 pub(super) type Knobs = [f32; 12];
 pub(super) const DRY: Knobs = [0.; 12];
@@ -16,12 +17,17 @@ pub(super) struct Times {
     pub(super) wall: f32,
     attack: f32,
     release: f32,
-    delay: usize,
+    pub(super) grip: f32,
+    pub(super) let_go: f32,
+    pub(super) glide: f32,
+    echo: f32,
+    echo_dark: f32,
+    echo_thin: f32,
     hall: HallTimes,
 }
 
 impl Times {
-    pub(super) fn new(sr: f32) -> Self {
+    pub(super) fn new(sr: f32, step_seconds: f32, space: f32) -> Self {
         Self {
             sr,
             ms: sr.min(96000.) * 0.001,
@@ -30,10 +36,41 @@ impl Times {
             wall: pole(520., sr),
             attack: 1. / (1. + sr * 0.008),
             release: 1. / (1. + sr * 0.110),
-            delay: (250. * sr.min(96000.) * 0.001) as usize,
-            hall: HallTimes::new(sr),
+            grip: 1. / (1. + sr * 0.014),
+            let_go: 1. / (1. + sr * 0.18),
+            glide: 1. / (1. + sr * 0.03),
+            echo: echo_seconds(step_seconds) * sr.min(96000.),
+            echo_dark: pole(3800., sr),
+            echo_thin: pole(220., sr),
+            hall: HallTimes::new(sr, space),
         }
     }
+}
+
+// Echoes land on the beat: a dotted eighth, or the longest simpler division
+// that fits half a second.
+fn echo_seconds(step: f32) -> f32 {
+    [3., 2., 1.5]
+        .map(|steps| steps * step)
+        .into_iter()
+        .find(|seconds| *seconds <= 0.5)
+        .unwrap_or(step)
+        .min(0.5)
+}
+
+// Integrate x/sqrt(1+g²x²) between adjacent samples to reduce aliasing.
+// Rationalizing the difference avoids a 0/0 at DC. A nominal level of 0.15
+// passes unchanged.
+pub(super) fn saturate(frame: Frame, previous: &mut Frame, g: f32, amount: f32) -> Frame {
+    let norm = |v: f32| (1. + (g * v).powi(2)).sqrt();
+    let nominal = norm(0.15);
+    let mut output = frame;
+    for (x, previous) in output.iter_mut().zip(previous) {
+        let saturated = nominal * (*x + *previous) / (norm(*x) + norm(*previous));
+        *previous = *x;
+        *x += amount * (saturated - *x);
+    }
+    output
 }
 
 pub(super) struct Effects {
@@ -49,7 +86,10 @@ pub(super) struct Effects {
     chorus: [Line<2048>; 2],
     flanger: [Line<512>; 2],
     low: Frame,
-    echo: [Line<24000>; 2],
+    echo: [Line<65536>; 2],
+    echo_time: f32,
+    echo_dark: Frame,
+    echo_thin: Frame,
     hall: Hall,
 }
 
@@ -69,6 +109,9 @@ impl Effects {
             flanger: [const { Line::new() }; 2],
             low: [0.; 2],
             echo: [const { Line::new() }; 2],
+            echo_time: 0.,
+            echo_dark: [0.; 2],
+            echo_thin: [0.; 2],
             hall: Hall::new(),
         }
     }
@@ -91,6 +134,9 @@ impl Effects {
             settings;
         if delay == 0. {
             self.echo.iter_mut().for_each(Line::clear);
+            self.echo_time = 0.;
+            self.echo_dark = [0.; 2];
+            self.echo_thin = [0.; 2];
         }
         if reverb == 0. {
             self.hall.clear();
@@ -175,16 +221,7 @@ impl Effects {
         }
 
         if drive > 0. {
-            // Integrate x/sqrt(1+g²x²) between adjacent samples to reduce
-            // aliasing. Rationalizing the difference avoids a 0/0 at DC.
-            let g = 14. * drive;
-            let norm = |v: f32| (1. + (g * v).powi(2)).sqrt();
-            let nominal = norm(0.15);
-            for (x, previous) in frame.iter_mut().zip(&mut self.previous) {
-                let saturated = nominal * (*x + *previous) / (norm(*x) + norm(*previous));
-                *previous = *x;
-                *x += drive * (saturated - *x);
-            }
+            frame = saturate(frame, &mut self.previous, 14. * drive, drive);
         }
         if compressor > 0. {
             // RMS detector, soft knee near -19 dBFS and a 4:1 asymptote.
@@ -237,11 +274,22 @@ impl Effects {
         // Two independent sends followed by the original low-pass.
         let mut output = frame;
         if delay > 0. {
-            // The echo enters on the left and bounces between the ears.
-            let [left, right] = &mut self.echo;
-            let taps = [left.read(), right.read()];
-            left.write(0.5 * (frame[0] + frame[1]) + 0.26 * taps[1], times.delay);
-            right.write(0.8 * taps[0], times.delay);
+            // Glide to a new tempo like a tape head, without a click.
+            let apart = times.echo - self.echo_time;
+            if self.echo_time == 0. || apart.abs() < 0.01 {
+                self.echo_time = times.echo;
+            } else {
+                self.echo_time += apart * times.glide;
+            }
+            // The echo enters on the left and bounces between the ears. Each
+            // bounce loses some top and bottom, so repeats sink behind the part.
+            let taps = [0, 1].map(|ear| {
+                let tap = self.echo[ear].tap(self.echo_time);
+                let warm = low(&mut self.echo_dark[ear], tap, times.echo_dark);
+                warm - low(&mut self.echo_thin[ear], warm, times.echo_thin)
+            });
+            self.echo[0].push(0.5 * (frame[0] + frame[1]) + 0.42 * taps[1]);
+            self.echo[1].push(0.85 * taps[0]);
             for (ear, x) in output.iter_mut().enumerate() {
                 *x += delay * (0.7 * taps[ear] + 0.25 * taps[1 - ear]);
             }
@@ -267,6 +315,9 @@ impl Effects {
 mod tests {
     use super::*;
 
+    // A sixteenth at 120 BPM.
+    const STEP: f32 = 0.125;
+
     // Feed both ears the same signal and listen on the left.
     fn left(fx: &mut Effects, x: f32, times: &Times, clock: f64) -> f32 {
         fx.process([x; 2], times, clock)[0]
@@ -281,7 +332,7 @@ mod tests {
     #[test]
     fn equalizers_isolate_the_intended_bands_at_each_rate() {
         for sr in [44100., 48000., 96000.] {
-            let times = Times::new(sr);
+            let times = Times::new(sr, STEP, 0.);
             let gain = |slot, hz: f32| {
                 let mut fx = Effects::new();
                 fx.set(solo(slot), 0);
@@ -305,7 +356,7 @@ mod tests {
 
     #[test]
     fn drive_matches_nominal_level_and_compressor_recovers_after_peaks() {
-        let times = Times::new(48000.);
+        let times = Times::new(48000., STEP, 0.);
         let mut fx = Effects::new();
         fx.set(solo(6), 0);
         for level in [-0.15, 0.15] {
@@ -330,14 +381,14 @@ mod tests {
     #[test]
     fn modulation_follows_transport_and_fractional_delay_times() {
         let mut fx = Effects::new();
-        let times = Times::new(48000.);
+        let times = Times::new(48000., STEP, 0.);
         fx.set(solo(10), 0);
         for step in 0..128 {
             let gain = left(&mut fx, 1., &times, step as f64);
             assert!((gain - (1 - step % 2) as f32).abs() < 1e-6);
         }
         for sr in [44100., 48000., 96000.] {
-            let times = Times::new(sr);
+            let times = Times::new(sr, STEP, 0.);
             for (slot, ms, gain) in [(8, 13., 0.48), (9, 5.05, 0.4)] {
                 fx.clear();
                 fx.set(solo(slot), 0);
@@ -356,7 +407,7 @@ mod tests {
 
     #[test]
     fn live_edits_crossfade_from_crushed_to_modulated() {
-        let times = Times::new(48000.);
+        let times = Times::new(48000., STEP, 0.);
         let mut fx = Effects::new();
         fx.set(solo(11), 0);
         assert_eq!(
@@ -378,7 +429,7 @@ mod tests {
     fn stacked_effects_stay_finite_and_bypass_cannot_replay_old_samples() {
         let mut fx = Effects::new();
         for rate in [8000., 44100., 96000., 192000.] {
-            let times = Times::new(rate);
+            let times = Times::new(rate, STEP, 0.);
             let wet = [1.; DRY.len()];
             fx.set(wet, 0);
             for i in 0..30000 {
