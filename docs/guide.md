@@ -1,6 +1,6 @@
 # Guide
 
-[Talk](#talk) · [Review a take](#review-a-take) · [Play it yourself](#play-it-yourself) · [Edit by hand](#edit-by-hand) · [Ask for an edit](#ask-for-an-edit) · [Files](#files) · [Shortcuts](#shortcuts) · [Check and compare models](#check-and-compare-models)
+[Talk](#talk) · [Bring in the band](#bring-in-the-band) · [Review a take](#review-a-take) · [Play it yourself](#play-it-yourself) · [Edit by hand](#edit-by-hand) · [Ask for an edit](#ask-for-an-edit) · [Files](#files) · [Shortcuts](#shortcuts) · [Check and compare models](#check-and-compare-models)
 
 A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, Bass, Drums and Synth. Each track holds up to 128 notes. The browser saves your latest project as you work.
 
@@ -22,6 +22,17 @@ A project is one loop of up to eight bars in 4/4, with five tracks: Keys, Pads, 
 **With an audio model**, the model hears the whole recording. It can fix shaky pitch and timing, fill in missed notes, choose the sound and follow spoken directions such as “make that a pluck”. The first time you press Talk, Phonon says who receives each phrase. The first take in an empty project can also get one quiet backing part. Say “just the melody” to leave it out.
 
 **Long rests.** A pause ends a phrase, so record music with long silences from the menu beside Talk. That records until you press Stop. The same menu imports an audio file, up to its first 52 seconds.
+
+## Bring in the band
+
+Once your loop has a part, press **Bring in the band** in its empty tracks, or **B**. Phonon works out the key and chords of your tune and writes the missing parts: chords, bass, drums and a synth line that stays out of the tune's way. A drum fill leads in, and the band enters on the next bar without stopping the loop. This closes the mic.
+
+- It runs in your browser, with or without a model.
+- Your own parts keep every note. A loop of one or two bars repeats to fill four, so the chords have room to move.
+- **Try another band** keeps your parts and changes the groove, and sometimes the chords.
+- One Undo takes the band away again. Every part it adds is an ordinary track to edit, mute or replace.
+
+The chord names above the loop come from the notes, so they follow your edits.
 
 ## Review a take
 
@@ -100,6 +111,7 @@ Files never need a model.
 | --- | --- |
 | Space | Play or pause. While recording, stop. |
 | K | Open the keyboard |
+| B | Bring in the band, or try another |
 | / | Type a request |
 | ⌘K or Ctrl+K | Choose a model |
 | ⌘Z or Ctrl+Z | Undo. Add Shift to redo. |

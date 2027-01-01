@@ -46,7 +46,7 @@ export function App() {
             <span>Hum,</span> <span>sing</span> <span>or</span>{" "}
             <span>beatbox</span>
           </h1>
-          <p>Tap Talk and pause to hear your loop.</p>
+          <p>Tap Talk, hum a few notes, then bring in the band.</p>
         </div>
         <Transport studio={studio} />
         <Roll studio={studio} />

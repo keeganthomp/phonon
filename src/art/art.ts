@@ -13,6 +13,9 @@ export type Motion = {
   resting: () => boolean;
   peaks: Float32Array;
   changed: Float64Array;
+  // Tracks about to come in, and when some last did.
+  waiting: () => number[];
+  dropped: () => number;
   frame: (now: number, level: Float32Array) => void;
 };
 export function sculpture(el: HTMLElement, state: Motion) {

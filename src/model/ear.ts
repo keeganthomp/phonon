@@ -33,7 +33,8 @@ const middle = (values: number[]) =>
 function melodyLane(pitches: number[], { tracks }: Score) {
   const free = (lane: number) => !tracks[lane].length;
   if (middle(pitches) < bassTop && free(bassLane)) return bassLane;
-  return melodyLanes.find(free) ?? melodyLanes[0];
+  // A full loop keeps its first tune. The newest line gives way.
+  return melodyLanes.find(free) ?? destinations.Synth;
 }
 
 // Drop a tune sung in a comfortable range by whole octaves.
