@@ -145,19 +145,30 @@ function Listening(props: { studio: Studio }) {
 }
 
 function Suggestions(props: { studio: Studio }) {
-  const { locked, provider, recover, retryChoice, score, tryIdea } =
+  const { band, locked, provider, recover, retryChoice, score, tryIdea } =
     props.studio;
   return (
     <Show
       when={retryChoice()}
       fallback={
-        <For each={suggest(score(), !!provider())}>
-          {(idea) => (
-            <button disabled={locked()} onclick={() => tryIdea(idea)}>
-              {idea.text}
+        <>
+          <Show when={band.again()}>
+            <button
+              class="again"
+              disabled={locked() || band.waiting().length > 0}
+              onclick={band.invite}
+            >
+              Try another band
             </button>
-          )}
-        </For>
+          </Show>
+          <For each={suggest(score(), !!provider())}>
+            {(idea) => (
+              <button disabled={locked()} onclick={() => tryIdea(idea)}>
+                {idea.text}
+              </button>
+            )}
+          </For>
+        </>
       }
     >
       {(choice) => (

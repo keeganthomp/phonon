@@ -38,6 +38,7 @@ import {
   type Score,
 } from "../score/score.ts";
 import { count, reason } from "../ui/text.ts";
+import { createBand } from "./band.ts";
 import { createCapture } from "./capture.ts";
 import { createDisplay, type DisplayRefs } from "./display.ts";
 import { createHistory, type Snapshot } from "./history.ts";
@@ -245,6 +246,8 @@ export function createStudio() {
       save();
       const at = performance.now();
       next.tracks.forEach((notes, i) => {
+        // A part waiting for its bar lights up when it comes in.
+        if (band.waiting().includes(i)) return;
         if (laneChanged(before, next, i) || before.bpm !== next.bpm)
           display.touch(i, at, notes.length > 0, !before.tracks[i].length);
       });
@@ -420,6 +423,21 @@ export function createStudio() {
     !!busy() || capture.working() || capture.opening() || capture.manual();
   const sessionLocked = () => locked() || capture.automatic();
 
+  const band = createBand({
+    score,
+    player,
+    locked: () => locked() || capture.active() || gestures.active(),
+    finish() {
+      if (capture.automatic()) capture.finish();
+      say("");
+      stage.close();
+    },
+    apply: (next) => capture.edit(() => apply(next, "edit", focus(score()))),
+    drop: display.drop,
+    message,
+    error,
+  });
+
   // After a usage limit, the other model that could read the same recording.
   const retryChoice = () => {
     const clip = capture.review();
@@ -547,6 +565,7 @@ export function createStudio() {
       playhead: player.playhead,
       trace: capture.live,
       target: capture.target,
+      waiting: band.waiting,
       micLevel() {
         if (capture.automatic()) return capture.queued() ? 0 : micLevel();
       },
@@ -598,6 +617,7 @@ export function createStudio() {
     locked,
     sessionLocked,
     capture,
+    band,
     talk,
     start,
     retryChoice,

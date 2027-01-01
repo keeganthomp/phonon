@@ -14,7 +14,7 @@ export type DisplayRefs = {
   // The mic's level strip, on show while Talk listens.
   bars?: HTMLElement;
 };
-type View = Omit<Motion, "changed" | "frame"> & {
+type View = Omit<Motion, "changed" | "dropped" | "frame"> & {
   playhead: () => number;
   trace: LiveTrace;
   target: () => Target;
@@ -31,6 +31,7 @@ export function createDisplay() {
   const lanes: HTMLElement[] = [],
     meters: HTMLElement[] = [],
     changed = new Float64Array(names.length);
+  let dropped = 0;
 
   function drawLevels(strip: HTMLElement, history: Float32Array) {
     for (let i = 0; i < history.length; i++)
@@ -38,23 +39,30 @@ export function createDisplay() {
         "scaleY(" + (0.09 + history[i] * 0.91) + ")";
   }
 
+  // Light a track that just changed.
+  function touch(lane: number, at: number, filled: boolean, added: boolean) {
+    changed[lane] = at;
+    if (reducedMotion() || !filled) return;
+    const el = lanes[lane];
+    for (const animation of el.getAnimations())
+      if (animation.id === flash.id) animation.cancel();
+    el.animate(
+      { backgroundColor: [colors[lane] + "45", "transparent"] },
+      flash,
+    );
+    // Draw a new part in from the left.
+    if (added)
+      el.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, flash);
+  }
+
   return {
     lanes,
     meters,
-    // Light a track that just changed.
-    touch(lane: number, at: number, filled: boolean, added: boolean) {
-      changed[lane] = at;
-      if (reducedMotion() || !filled) return;
-      const el = lanes[lane];
-      for (const animation of el.getAnimations())
-        if (animation.id === flash.id) animation.cancel();
-      el.animate(
-        { backgroundColor: [colors[lane] + "45", "transparent"] },
-        flash,
-      );
-      // Draw a new part in from the left.
-      if (added)
-        el.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, flash);
+    touch,
+    // New parts all land on one bar, and the ribbon swells with them.
+    drop(lanes: number[]) {
+      dropped = performance.now();
+      for (const lane of lanes) touch(lane, dropped, true, true);
     },
     mount(refs: DisplayRefs, view: View) {
       const { music, head, art } = refs;
@@ -69,6 +77,7 @@ export function createDisplay() {
       const dispose = sculpture(art, {
         ...view,
         changed,
+        dropped: () => dropped,
         frame(now, levels) {
           const lane = view.target();
           const color = lane === "Auto" ? paper : colors[destinations[lane]];
@@ -85,7 +94,7 @@ export function createDisplay() {
             drawLevels(refs.bars, history);
           }
           const at = view.playing() ? view.playhead() : undefined;
-          lights.draw(now, view.score(), lanes, at);
+          lights.draw(now, view.score(), lanes, at, view.waiting());
           if (!width) return;
           const x = (width * view.playhead()) / steps(view.score());
           if (x !== lastX) {

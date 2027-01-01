@@ -152,6 +152,10 @@
   border: 1px solid var(--line);
   border-radius: 99px;
 }
+.examples .again {
+  color: var(--paper);
+  border-color: var(--edge);
+}
 .options {
   padding: 0 7px;
   color: var(--dim);

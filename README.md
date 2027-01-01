@@ -1,6 +1,8 @@
 # phonon
 
-Hum a melody, beatbox a rhythm, play the keys or ask for an edit. Phonon turns it into a loop of one to eight bars, played by a Rust synthesizer in your browser.
+Hum a melody, beatbox a rhythm, play the keys or ask for an edit. Phonon turns it into a loop of one to eight bars, and one tap brings in a band around it. A Rust synthesizer plays it all in your browser.
+
+![A hummed melody on Keys, with pads, bass, drums and a synth playing around it](docs/images/band.jpg)
 
 ## Run it locally
 
@@ -23,6 +25,8 @@ Open [localhost:5173](http://localhost:5173). There is no `.env` file to fill in
 
 1. Press **Play example** to hear a finished four-bar loop, or **K** to play the keyboard yourself.
 2. Press **Talk**, allow the microphone and hum. Pause, and your take becomes a loop. Wear headphones to keep playback out of the mic.
+
+3. Press **Bring in the band**. Chords, bass, drums and a synth come in around your melody on the next bar.
 
 None of that needs a key. To ask for changes in words, press **Connect a model** and paste a [Gemini](https://aistudio.google.com/apikey) or [OpenAI](https://platform.openai.com/api-keys) key. The provider may charge you.
 

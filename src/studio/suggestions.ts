@@ -1,27 +1,20 @@
+import { drums } from "../band/patterns.ts";
 import {
   barSteps,
   drumLane,
   hasMusic,
   maxBars,
   synthLane,
-  type Note,
   type Score,
 } from "../score/score.ts";
 
 // A prompt to tap. One with an edit also works without a model.
 export type Idea = { text: string; edit?: Record<string, unknown> };
 
-// One bar of drums: a row for each sound, a step for each character. Capitals
-// carry the accent.
-function pattern(rows: Record<number, string>) {
-  const accents: Record<string, number> = { X: 0.95, x: 0.7, o: 0.4 };
-  const notes = Object.entries(rows).flatMap(([id, row]) =>
-    Array.from(row).flatMap((mark, step): Note[] =>
-      mark in accents ? [[step, Number(id), 1, accents[mark]]] : [],
-    ),
-  );
-  return { tracks: { [drumLane]: notes }, repeat: barSteps };
-}
+const pattern = (rows: Record<number, string>) => ({
+  tracks: { [drumLane]: drums(rows) },
+  repeat: barSteps,
+});
 const house = pattern({
   1: "X...X...X...X...",
   3: "x.o.x.o.x.o.x.oo",
