@@ -63,6 +63,10 @@ export class Weave {
   input = 0;
   edit = -1;
   lastChange = 0;
+  // The ribbon draws in while new parts wait, then bursts open as they land.
+  gather = 0;
+  surge = 0;
+  lastDrop = 0;
   compute(m: Motion, dt: number, reduced: boolean, step: number) {
     const p = m.score(),
       rec = !!m.recording(),
@@ -78,6 +82,14 @@ export class Weave {
     const mixTime = this.ready ? dt : Infinity;
     this.ready = true;
     this.resting = approach(this.resting, empty ? 1 : 0, mixTime, 0.24);
+    const waiting = m.waiting();
+    this.gather = approach(this.gather, waiting.length ? 1 : 0, dt, 0.5);
+    this.surge *= Math.exp(-dt / 0.85);
+    if (m.dropped() > this.lastDrop) {
+      this.lastDrop = m.dropped();
+      this.surge = 1;
+      this.gather = 0;
+    }
     const quiet = this.resting * (1 - this.listening);
     const warmth = 0.32 * quiet + this.listening * (1 - 0.22 * this.input);
     const decay = Math.exp(-dt / 0.045);
@@ -92,7 +104,7 @@ export class Weave {
       );
       this.opacity[k] = approach(
         this.opacity[k],
-        p.levels[k] && p.tracks[k].length
+        p.levels[k] && p.tracks[k].length && !waiting.includes(k)
           ? Math.min(1, 0.43 + p.levels[k] * 0.5)
           : 0,
         mixTime,
@@ -132,6 +144,7 @@ export class Weave {
         quiet * 0.48 -
         0.41 * this.listening +
         0.34 * this.input * motion) *
+      (1 + motion * (0.5 * this.surge - 0.45 * this.gather)) *
       open;
     const twist = 0.82 + 0.24 * Math.sin(t * 0.61);
     const drive = 0.14 * Math.sin(0.84 * t);
@@ -154,7 +167,8 @@ export class Weave {
       const first = this.visible++ * strands;
       const tLane = this.flow[lane];
       const level = this.level[lane];
-      const crest = 0.86 + 0.86 * level + 0.38 * this.input;
+      const crest =
+        0.86 + 0.86 * level + 0.38 * this.input + 0.6 * motion * this.surge;
       const stretch = amplitude * (1 + live * 0.31 * level);
       const shift = live * (0.15 * Math.sin(tLane + lane) + 0.08 * level);
       const frequency = 7 + 8 * this.density[lane];

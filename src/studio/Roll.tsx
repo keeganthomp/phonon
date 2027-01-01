@@ -1,8 +1,11 @@
 import { createMemo, For, Show } from "solid-js";
+import { chordNames } from "../band/harmony.ts";
 import { colors } from "../art/palette.ts";
 import { Mute, TrackName } from "../editor/Mix.tsx";
+import { longestGap } from "../band/band.ts";
 import { effectIds, processors, type Rack } from "../score/effects.ts";
 import {
+  barSteps,
   clamp,
   drumLane,
   names,
@@ -20,6 +23,10 @@ export function Roll(props: { studio: Studio }) {
   const { editorLane } = stage;
   const length = createMemo(() => steps(score()));
   const columns = createMemo(() => (score().bars === 1 ? 4 : score().bars));
+  // A chord is named once it can be heard.
+  const chords = createMemo(() =>
+    props.studio.band.waiting().length ? [] : chordNames(score()),
+  );
   const stepAt = (e: MouseEvent, el: Element) => {
     const box = el.getBoundingClientRect();
     const step = (length() * (e.clientX - box.left)) / box.width;
@@ -39,6 +46,7 @@ export function Roll(props: { studio: Studio }) {
       >
         <div
           class="ruler"
+          classList={{ named: chords().length > 0, long: columns() > 4 }}
           onpointerdown={(e) => {
             if (e.button) return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -53,6 +61,16 @@ export function Roll(props: { studio: Studio }) {
           {Array.from({ length: columns() }, (_, i) => (
             <span>{i + 1}</span>
           ))}
+          <For each={chords()}>
+            {({ at, name }) => (
+              <b
+                classList={{ inner: at % barSteps > 0 }}
+                style={{ left: (100 * at) / length() + "%" }}
+              >
+                {name}
+              </b>
+            )}
+          </For>
         </div>
         <For each={names}>
           {(_, i) => (
@@ -64,6 +82,7 @@ export function Roll(props: { studio: Studio }) {
             />
           )}
         </For>
+        <Invite studio={props.studio} />
         <Show when={editorLane() !== undefined}>
           <div
             class="window"
@@ -77,6 +96,33 @@ export function Roll(props: { studio: Studio }) {
         </Show>
         <div class="head" ref={(el) => (refs.head = el)} />
       </div>
+    </div>
+  );
+}
+
+// Stands in the empty tracks it offers to fill. It keeps its place and its
+// players while it leaves.
+function Invite(props: { studio: Studio }) {
+  const { band, capture, locked, score } = props.studio;
+  const room = createMemo<number[]>(
+    (last) => (band.offered() ? longestGap(score()) : last),
+    [],
+  );
+  const shown = () => band.offered() && !capture.active() && !locked();
+  return (
+    <div
+      class="invite"
+      classList={{ away: !shown() }}
+      style={{ "--first": room()[0], "--rows": room().length }}
+    >
+      <button disabled={!shown()} onclick={band.invite}>
+        <span aria-hidden="true">
+          <For each={room()}>
+            {(lane) => <i style={{ background: colors[lane] }} />}
+          </For>
+        </span>
+        Bring in the band
+      </button>
     </div>
   );
 }
@@ -98,7 +144,9 @@ function Label(props: { studio: Studio; lane: number }) {
       style={{ "--track": colors[props.lane] }}
       classList={{
         muted: !score().levels[props.lane],
-        vacant: !score().tracks[props.lane].length,
+        vacant:
+          !score().tracks[props.lane].length ||
+          props.studio.band.waiting().includes(props.lane),
         open: stage.editing() === props.lane,
       }}
     >
@@ -129,7 +177,10 @@ function Lane(props: {
       ref={(el) => (display.lanes[props.lane] = el)}
       style={{ "--track": colors[props.lane] }}
       class="lane"
-      classList={{ muted: !score().levels[props.lane] }}
+      classList={{
+        muted: !score().levels[props.lane],
+        waiting: props.studio.band.waiting().includes(props.lane),
+      }}
       onclick={(e) => props.edit(e)}
     >
       <For each={notes()}>

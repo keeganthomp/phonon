@@ -196,6 +196,83 @@ main:not(.welcoming) .welcome {
 .lane.muted i {
   opacity: 0.13 !important;
 }
+.lane.waiting i {
+  opacity: 0.22 !important;
+}
+.ruler b {
+  position: absolute;
+  top: 0;
+  padding-left: 20px;
+  font-weight: 400;
+  color: var(--paper);
+  pointer-events: none;
+  animation: enter 0.5s var(--ease) backwards;
+}
+.ruler .inner {
+  padding-left: 6px;
+}
+/* The offer stands in the middle of the tracks it would fill. */
+.invite {
+  position: absolute;
+  z-index: 1;
+  inset: calc(23px + var(--first) * var(--h)) 0 auto;
+  height: calc(var(--rows) * var(--h));
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition:
+    opacity 0.3s 0.4s,
+    visibility 0.3s 0.4s;
+}
+.invite.away {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s;
+}
+.invite.away button {
+  transform: scale(0.9);
+}
+.invite button {
+  pointer-events: auto;
+  height: 48px;
+  padding: 0 22px 0 18px;
+  gap: 12px;
+  border-radius: 99px;
+  background: var(--paper);
+  color: #131312;
+  font-size: 15px;
+  font-weight: 540;
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--ground) 70%, transparent);
+}
+.invite button:disabled {
+  opacity: 1;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .invite button:hover {
+    background: #fff;
+  }
+}
+.invite span {
+  display: flex;
+  gap: 4px;
+}
+.invite i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  filter: saturate(1.5) brightness(0.86);
+  animation: breathe 0.9s ease-in-out infinite alternate;
+}
+.invite i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.invite i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.invite i:nth-child(4) {
+  animation-delay: 0.45s;
+}
 /* What the note editor is showing. */
 .window {
   position: absolute;
@@ -267,6 +344,17 @@ main:not(.welcoming) .welcome {
   }
   .ruler span {
     padding-left: 3px;
+  }
+  /* Chord names need the room more than bar numbers do. */
+  .named span {
+    color: transparent;
+  }
+  .ruler b,
+  .ruler .inner {
+    padding-left: 3px;
+  }
+  .long .inner {
+    display: none;
   }
 }
 @media (max-height: 630px) {

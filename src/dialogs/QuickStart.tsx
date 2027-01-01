@@ -18,6 +18,10 @@ export function QuickStart(props: { studio: Studio }) {
         of your mic.
       </p>
       <p>
+        Then press Bring in the band. Phonon finds chords that fit and adds
+        bass, drums and more around what you made.
+      </p>
+      <p>
         {provider()
           ? "Say or type “make that a synth lead” or “add a beat”."
           : "Phonon hears your takes on this device. Connect a model to ask for changes in words, like “make that a synth lead”."}{" "}

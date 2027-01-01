@@ -61,8 +61,14 @@ export function createLights(host: HTMLElement) {
   }
 
   // `rows` hold one element per note, in score order. `at` is the playhead, or
-  // undefined when nothing plays.
-  function follow(now: number, score: Score, rows: Element[], at?: number) {
+  // undefined when nothing plays. Tracks still waiting to come in stay dark.
+  function follow(
+    now: number,
+    score: Score,
+    rows: Element[],
+    at?: number,
+    waiting: number[] = [],
+  ) {
     if (score !== shown) {
       lit.clear();
       shown = score;
@@ -73,7 +79,7 @@ export function createLights(host: HTMLElement) {
       return;
     }
     score.tracks.forEach((notes, lane) => {
-      const audible = score.levels[lane] > 0;
+      const audible = score.levels[lane] > 0 && !waiting.includes(lane);
       notes.forEach(([from, , held], i) => {
         const note = rows[lane].children[i];
         const light = lit.get(note);
@@ -98,9 +104,15 @@ export function createLights(host: HTMLElement) {
   }
 
   return {
-    draw(now: number, score: Score, rows: Element[], at?: number) {
+    draw(
+      now: number,
+      score: Score,
+      rows: Element[],
+      at?: number,
+      waiting?: number[],
+    ) {
       if (!ctx || (at === undefined && !lit.size && !dirty)) return;
-      follow(now, score, rows, at);
+      follow(now, score, rows, at, waiting);
       if (!dirty) return;
       dirty = false;
       ctx.clearRect(0, 0, canvas.width, canvas.height);

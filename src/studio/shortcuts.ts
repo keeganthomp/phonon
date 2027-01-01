@@ -44,6 +44,9 @@ export function installShortcuts(studio: Studio) {
     } else if (e.key === "k" && !command && !recording) {
       e.preventDefault();
       instrument.open();
+    } else if (e.key === "b" && !command) {
+      e.preventDefault();
+      void studio.band.invite();
     } else if (e.key === "/" && !recording) {
       e.preventDefault();
       refs.input.focus();

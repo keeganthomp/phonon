@@ -5,6 +5,7 @@ Phonon is a Solid app, a small server that talks to model providers, and a Rust 
 | Folder | What lives there |
 | --- | --- |
 | `src/score/` | The score, its limits and every pure edit: tools, MIDI, effects, parts |
+| `src/band/` | The band: finding chords for a tune, writing the parts, and bringing them in on the bar |
 | `src/listen/` | Measuring a recording, and following the voice live |
 | `src/model/` | Prompts, requests, saved connections, model replies and checks, and on-device takes |
 | `src/audio/` | The engine's worklets, playback queue and export |
@@ -26,6 +27,12 @@ Phonon is a Solid app, a small server that talks to model providers, and a Rust 
 5. `studio/studio.ts` records one undo step and plays the result. A reply that fails any check leaves the score as it was.
 
 A model can return shorthand instead of full notes, such as only the pitches when the measured rhythm fits. `server/guide.ts` expands it into the same score format.
+
+## The band
+
+`band/harmony.ts` tries every key. For each half bar it scores how well each chord carries the notes sung over it, then finds the progression that fits best and moves well. `band/band.ts` writes each empty track from those chords and a groove in `patterns.ts` that suits the tempo. The same loop always gets the same band.
+
+`band/entrance.ts` plans how it comes in. The finished score is committed at once, as one undo step, and the player gets a stand-in for the current pass with the new parts silent until their bar. The engine times the entrance, so it lands on the sample. Seeking, stopping or editing drops the stand-in and plays the score as written. `studio/band.ts` runs this and tells the ribbon when to open.
 
 ## The studio
 
