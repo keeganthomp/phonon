@@ -1,6 +1,7 @@
 import { anyPitch, drum, midi } from "../src/score/adjust.ts";
 import type { ModelInput } from "../src/model/context.ts";
 import { rackSchema } from "../src/score/effects.ts";
+import { finishes } from "../src/score/finish.ts";
 import { object, range, choice } from "../src/score/schema.ts";
 import { editTools, editLimit } from "../src/score/tools.ts";
 import { periods, transportCommands } from "../src/score/patch.ts";
@@ -55,6 +56,7 @@ const synth = choice(synthNames.map((_, i) => i));
 const controls = {
   bars,
   bpm: tempo,
+  finish: choice(finishes.map((_, i) => i)),
   levels: object({ ...names.map(() => range(0, 1.5)) }),
 };
 const style = choice([0, 1, 2]);

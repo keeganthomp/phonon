@@ -79,6 +79,11 @@ export const setLevel = (score: Score, lane: number, level: number): Score => {
   return next;
 };
 
+export const setFinish = (score: Score, finish: number): Score => ({
+  ...score,
+  finish,
+});
+
 export const setTempo = (score: Score, bpm: number): Score => ({
   ...score,
   bpm: clamp(Math.round(bpm), minBpm, maxBpm),

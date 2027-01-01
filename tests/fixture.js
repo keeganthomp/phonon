@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { schedule } from "../src/audio/schedule.ts";
+import { rawFinish } from "../src/score/finish.ts";
 import { emptyScore } from "../src/score/score.ts";
 
 // Early reflections ring this long after the last voice stops.
 export const roomTail = (rate = 48000) => Math.ceil(rate * 0.055);
+
+// The engine on its own, with no finish over it.
+export const rawScore = () => ({ ...emptyScore(), finish: rawFinish });
 
 export function demo() {
   const score = emptyScore();

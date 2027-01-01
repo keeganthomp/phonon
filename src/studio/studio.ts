@@ -26,6 +26,7 @@ import {
   type Provider,
 } from "../model/models.ts";
 import type { Take, Target } from "../model/take.ts";
+import { finishes } from "../score/finish.ts";
 import { applyPatch } from "../score/patch.ts";
 import {
   activeLanes,
@@ -82,6 +83,7 @@ function describeEdit(before: Score, after: Score) {
   );
   return [
     changed.length > 2 ? changed.length + " tracks" : changed.join(" + "),
+    before.finish !== after.finish ? finishes[after.finish].name : "",
     before.bpm !== after.bpm ? after.bpm + " BPM" : "",
     before.bars !== after.bars ? count(after.bars, "bar") : "",
   ]
@@ -321,6 +323,14 @@ export function createStudio() {
     if (playing() !== shouldPlay) await toggle();
     if (command === "stop") jump();
     message(shouldPlay ? "Playing" : command === "stop" ? "Stopped" : "Paused");
+  }
+
+  // The sound of the whole loop. A take stays open to a second reading.
+  function finish(index: number) {
+    if (sessionLocked() || index === score().finish) return;
+    capture.edit(() => gestures.finish(index));
+    const { name, detail } = finishes[index];
+    message(`${name} · ${detail}`);
   }
 
   // A suggestion this device can carry out itself needs no model.
@@ -590,6 +600,7 @@ export function createStudio() {
     travel,
     player,
     toggle,
+    finish,
     playing,
     playhead: player.playhead,
     prompt,

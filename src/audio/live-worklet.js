@@ -25,6 +25,7 @@ class Live extends AudioWorkletProcessor {
         this.bpm = d.bpm;
         this.style = d.style;
         this.e.synth(d.synth);
+        this.e.finish(...d.master);
         for (let i = 0; i < d.mix.length; i++) this.e.lane(i, ...d.mix[i]);
       }
     };
@@ -45,9 +46,9 @@ class Live extends AudioWorkletProcessor {
     return true;
   }
 }
-// The engine's own output curve above 0.8.
+// The engine's own output curve above 0.7.
 function knee(x) {
-  const over = Math.abs(x) - 0.8;
-  return over > 0 ? Math.sign(x) * (0.8 + over / (1 + 5 * over)) : x;
+  const over = Math.abs(x) - 0.7;
+  return over > 0 ? Math.sign(x) * (0.7 + over / (1 + over / 0.3)) : x;
 }
 registerProcessor("live", Live);

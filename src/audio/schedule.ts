@@ -1,4 +1,5 @@
 import { effectIds } from "../score/effects.ts";
+import { finished, finishes } from "../score/finish.ts";
 import type { OnSound } from "../model/latency.ts";
 import {
   emptyScore,
@@ -38,7 +39,7 @@ export function grid(score: Score) {
 const inserts = effectIds.slice(3);
 // One lane's level and effects, in the order of the engine's arguments.
 function channel(score: Score, lane: number, level: number, replaced = false) {
-  const effects = score.effects[lane];
+  const effects = finished(score.finish, lane, score.effects[lane]);
   const { delay, reverb, filter } = effects;
   return [
     level,
@@ -58,6 +59,11 @@ export const mix = (score: Score, previous?: Score) =>
       !!previous && previous.tracks[i] !== notes,
     ),
   );
+// The settings of the whole mix, in the order of the engine's arguments.
+export function master(score: Score) {
+  const { duck, glue, tape, space, lift } = finishes[score.finish].master;
+  return [duck, glue, tape, space, lift];
+}
 // A player hears every sound, even on an empty or muted track.
 const { levels: openLevels } = emptyScore();
 export const liveMix = (score: Score) =>
@@ -126,6 +132,7 @@ export function reuseLanes(prev: Score, next: Score) {
     prev.bpm === next.bpm &&
     prev.style === next.style &&
     prev.synth === next.synth &&
+    prev.finish === next.finish &&
     tracks.every(
       (t, i) =>
         t === prev.tracks[i] &&
@@ -140,6 +147,7 @@ type State = { score: Score; play: boolean; seek?: number; loop: boolean };
 type Update = {
   patches: ReturnType<typeof changes>;
   mix: ReturnType<typeof mix>;
+  master: ReturnType<typeof master>;
   p: Pick<Score, "bpm" | "style" | "bars" | "synth">;
   play: boolean;
   seek?: number;
@@ -173,6 +181,7 @@ export function schedule(post: (message: Update) => void) {
     post({
       p: { bpm, style, bars, synth },
       mix: mix(score, previous),
+      master: master(score),
       play,
       seek,
       loop,

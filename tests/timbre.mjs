@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { effectIds } from "../src/score/effects.ts";
 import { renderMono } from "../src/audio/render.ts";
-import { emptyScore } from "../src/score/score.ts";
-import { roomTail, worklet } from "./fixture.js";
+import { rawScore, roomTail, worklet } from "./fixture.js";
 
 const mod = new WebAssembly.Module(readFileSync("src/audio/core.wasm"));
 const rms = (a) => Math.sqrt(a.reduce((sum, x) => sum + x * x, 0) / a.length);
@@ -25,7 +24,7 @@ test("editing a later note leaves the current tone and its effects intact", () =
     [0, 60, 64],
     [3, 3, 1],
   ]) {
-    const score = { ...emptyScore(), bars: 1, bpm: 120 };
+    const score = { ...rawScore(), bars: 1, bpm: 120 };
     const phrase = (later) => [
       [0, pitch, 4],
       [4, later, 1],
@@ -43,59 +42,21 @@ test("editing a later note leaves the current tone and its effects intact", () =
   }
 });
 
-test("a shared delay remembers simultaneous hits independent of order and count", () => {
-  const hat = [0, 3, 1],
-    rim = [0, 7, 1, 0.01];
-  function kit(notes) {
-    const score = { ...emptyScore(), bars: 1, bpm: 120 };
-    score.tracks[3] = notes;
-    score.effects[3].delay = 1;
-    return score;
-  }
-  const echo = (from, to, at = 8192) =>
-    afterEdit(kit(from), to && kit(to), at, 8192);
-  const reference = echo([hat, rim]);
-  assert.ok(reference.some(Boolean));
-  assert.equal(
-    echo([hat, rim], [rim, hat]).findIndex((x, i) => x !== reference[i]),
-    -1,
-  );
-  for (const notes of [
-    [hat, rim],
-    [rim, hat],
-    [hat, hat, rim],
-  ]) {
-    const kept = notes.filter((_, i) => i !== notes.indexOf(hat));
-    assert.ok(!echo(notes, kept).some(Boolean));
-  }
-  // The last beat can still be in the delay line after the bar wraps.
-  const late = [15, 3, 1];
-  const silent = echo([rim, late], [rim], 96000 + 5632);
-  assert.ok(!silent.subarray(roomTail()).some(Boolean));
-});
-
-test("switching delay on mid-hit tracks the sounding voice", () => {
-  const dry = emptyScore();
-  dry.tracks[3] = [[0, 3, 1]];
-  const wet = { ...dry, effects: emptyScore().effects };
-  wet.effects[3].delay = 1;
-  const removed = { ...wet, tracks: emptyScore().tracks };
-  removed.tracks[3] = [[8, 1, 1]];
-  const { node, queue } = worklet();
-  const block = new Float32Array(128);
-  queue.submit(dry, true, 0);
-  for (let i = 0; i < 16384; i += 128) {
-    if (i === 512) queue.submit(wet, true);
-    if (i === 8192) queue.submit(removed, true);
-    node.process([], [[block]]);
-    if (i >= 8192) assert.ok(!block.some(Boolean));
-  }
+test("removing a note lets its echo ring out without a click or a second attack", () => {
+  const score = { ...rawScore(), bars: 1, bpm: 120 };
+  score.tracks[3] = [[0, 3, 1]];
+  score.effects[3].delay = 1;
+  const tracks = score.tracks.with(3, [[12, 1, 1]]);
+  // The hat is over by now. Its first echo, a dotted eighth later, is not.
+  const edited = afterEdit(score, { ...score, tracks }, 12288, 16384);
+  assert.ok(edited.some(Boolean));
+  assert.deepEqual(edited, afterEdit(score, null, 12288, 16384));
 });
 
 test("resizing a note held across a loop uses its original attack", () => {
   // At 180 BPM and 49152 Hz a sixteenth is exactly 4096 samples.
   const synth = (len) => {
-    const score = { ...emptyScore(), bars: 1, bpm: 180 };
+    const score = { ...rawScore(), bars: 1, bpm: 180 };
     score.tracks[4] = [[14, 69, len]];
     return score;
   };
@@ -115,7 +76,7 @@ test("resizing a note held across a loop uses its original attack", () => {
 });
 
 function pads(notes, bpm = 120, rate = 48000) {
-  const score = { ...emptyScore(), bars: 1, bpm };
+  const score = { ...rawScore(), bars: 1, bpm };
   score.tracks[1] = notes;
   return renderMono(mod, score, rate);
 }

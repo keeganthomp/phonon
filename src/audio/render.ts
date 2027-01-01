@@ -1,4 +1,4 @@
-import { grid, mix } from "./schedule.ts";
+import { grid, master, mix } from "./schedule.ts";
 import type { Score } from "../score/score.ts";
 import { pcmWave } from "../listen/wave.ts";
 
@@ -10,6 +10,7 @@ type Engine = WebAssembly.Exports & {
   output: () => number;
   bars: (bars: number) => void;
   synth: (synth: number) => void;
+  finish: (...master: number[]) => void;
   lane: (lane: number, ...channel: number[]) => void;
   render: (frames: number, rate: number, bpm: number, style: number) => void;
 };
@@ -33,6 +34,7 @@ export function renderLoop(
   new Float32Array(e.memory.buffer, e.grid(), e.grid_len()).set(grid(p));
   e.bars(p.bars);
   e.synth(p.synth);
+  e.finish(...master(p));
   mix(p).forEach((lane, i) => e.lane(i, ...lane));
   const out = new Float32Array(e.memory.buffer, e.output(), 2 * blockSize);
   const length = frameCount(p, rate);

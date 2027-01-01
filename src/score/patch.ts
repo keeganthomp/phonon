@@ -1,5 +1,6 @@
 import { isMap, invalid } from "./command.ts";
 import { toolRules, runTool, isTool, editLimit } from "./tools.ts";
+import { finishes } from "./finish.ts";
 import {
   dry,
   validate,
@@ -16,7 +17,7 @@ import {
 } from "./score.ts";
 
 // Increment when an older tab cannot safely apply a new score or reply.
-export const protocolVersion = "8";
+export const protocolVersion = "9";
 export const periods = [16, 32, 64];
 export const transportCommands = [
   "play",
@@ -31,6 +32,7 @@ const indexed = (values: string[], start = 0) =>
   values.map((name, i) => `${i + start} ${name}`).join(", ");
 export const drumMap = indexed(kit, 1);
 export const patternRules = `Change only requested fields. bpm 40–220, levels 0–1.5. Index tracks, levels and effects by ${indexed(names)}. Example {"levels":{"1":0,"2":0.8}}.
+finish sets the mix of the whole loop: ${finishes.map(({ name, detail }, i) => `${i} ${name} (${detail.toLowerCase()})`).join(", ")}. Use it for an overall mood or sound, like "make it dreamy" → {"finish":1}.
 Keys style: 0 piano, 1 synth keys, 2 bells. Track 4 synth: ${indexed(synthNames)}.
 New patterns: replace only changed tracks with [start,pitch,length,velocity] in sixteenth steps (16 per bar). First loop sets bars 1–8. Keep later parts locked unless asked. 0≤start<bars*16, length 0.1–128, optional velocity >0 to 1. Preserve fractional starts and accents. Integer MIDI 21–108 or drums: ${drumMap}. Allow chords, no duplicate pitch at same start.
 For loops write shortest pattern once and repeat by step count 16, 32 or 64. Max 128 events per lane after tiling. Example {"bars":2,"tracks":{"3":[[0,1,1],[0,3,1],[4,2,1],[8,1,1],[12,2,1]]},"repeat":16}. Start dry.`;
@@ -48,6 +50,7 @@ const fields = new Set([
   "bpm",
   "style",
   "synth",
+  "finish",
   "levels",
   "tracks",
   "repeat",

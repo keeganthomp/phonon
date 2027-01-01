@@ -5,6 +5,7 @@ import { modelName } from "../model/catalog.ts";
 import { onDevice } from "../model/models.ts";
 import { trackName } from "../score/score.ts";
 import { I } from "../ui/Icon.tsx";
+import { Finishes } from "./Finishes.tsx";
 import type { Studio } from "./studio.ts";
 
 export function Stage(props: { studio: Studio }) {
@@ -21,6 +22,7 @@ export function Stage(props: { studio: Studio }) {
       >
         {empty() ? "Quick start" : "Tools"} <I n={empty() ? "help" : "tools"} />
       </button>
+      <Finishes studio={props.studio} />
       <Show when={stage.editorLane() !== undefined}>
         <Editor studio={props.studio} lane={stage.editorLane()!} />
       </Show>

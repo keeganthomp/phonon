@@ -1,5 +1,6 @@
 import { isIndex, isMap, within } from "./command.ts";
 import { dry, validRack } from "./effects.ts";
+import { finishes } from "./finish.ts";
 export { dry };
 export type Note = [
   step: number,
@@ -13,6 +14,7 @@ export type Score = {
   effects: ReturnType<typeof dry>[];
   style: number;
   synth: number;
+  finish: number;
   levels: number[];
   tracks: Note[][];
 };
@@ -115,6 +117,7 @@ export function emptyScore(): Score {
     bpm: 96,
     style: 0,
     synth: 0,
+    finish: 0,
     levels: [0.86, 0.68, 0.84, 0.79, synthLevel],
     tracks: names.map(() => []),
     effects: names.map(dry),
@@ -202,7 +205,17 @@ export function validate(value: unknown, previous?: Score): Score {
     Error("Check the tempo and mixer settings. No changes applied.");
   if (!isMap(score)) throw fail();
   // Sessions made before adjustable loops always spanned eight bars.
-  const { bars = maxBars, bpm, style, synth, effects, levels, tracks } = score;
+  // The ones made before finishes get the default.
+  const {
+    bars = maxBars,
+    bpm,
+    style,
+    synth,
+    finish = 0,
+    effects,
+    levels,
+    tracks,
+  } = score;
   if (
     !Number.isInteger(bars) ||
     !within(bars, 1, maxBars) ||
@@ -211,6 +224,7 @@ export function validate(value: unknown, previous?: Score): Score {
     !effects.every(validRack) ||
     !isIndex(style, keyNames.length) ||
     !isIndex(synth, synthNames.length) ||
+    !isIndex(finish, finishes.length) ||
     !isMixer(levels) ||
     !levels.every((level) => within(level, 0, maxLevel)) ||
     !isMixer(tracks)
@@ -226,6 +240,7 @@ export function validate(value: unknown, previous?: Score): Score {
     bpm,
     style,
     synth,
+    finish,
     effects,
     levels,
     tracks: tracks as Note[][],

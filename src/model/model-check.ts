@@ -1,5 +1,6 @@
 import { agent, type Provider, type RetryNotice } from "./models.ts";
 import { reuseLanes } from "../audio/schedule.ts";
+import { rawFinish } from "../score/finish.ts";
 import {
   emptyScore,
   noteName,
@@ -40,7 +41,9 @@ export const checks = [
 ] as const;
 export type CheckLane = (typeof checks)[number]["lane"];
 export function reference(lane: CheckLane) {
+  // The model hears the notes alone, without a room around them.
   const p = emptyScore();
+  p.finish = rawFinish;
   p.bpm = 120;
   p.bars = 1;
   if (lane === synthLane)
