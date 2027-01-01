@@ -231,16 +231,14 @@ test("filter and room feedback settle to exact silence after a short hit", () =>
   assert.equal(samples.subarray(-48000).some(Boolean), false);
 });
 
-test("seek, mute, replace and bypass discard old tails before effects are re-enabled", () => {
-  for (const reset of ["seek", "mute", "replace", "bypass"]) {
+test("seek, mute and bypass discard old tails before effects are re-enabled", () => {
+  for (const reset of ["seek", "mute", "bypass"]) {
     const p = hat({ delay: 1, reverb: 1, filter: 0.4 });
     const { e, update, render } = engine(p);
     render(4096);
     if (reset === "seek") e.seek(4);
     else {
       if (reset === "mute") update(applyPatch(p, { levels: { 3: 0 } }));
-      if (reset === "replace")
-        update(applyPatch(p, { tracks: { 3: [[73, 3, 1]] } }));
       if (reset === "bypass") update({ ...p, effects: rawScore().effects });
       update(p);
     }

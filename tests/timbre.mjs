@@ -42,54 +42,15 @@ test("editing a later note leaves the current tone and its effects intact", () =
   }
 });
 
-test("a shared delay remembers simultaneous hits independent of order and count", () => {
-  const hat = [0, 3, 1],
-    rim = [0, 7, 1, 0.01];
-  function kit(notes) {
-    const score = { ...rawScore(), bars: 1, bpm: 120 };
-    score.tracks[3] = notes;
-    score.effects[3].delay = 1;
-    return score;
-  }
-  // A dotted eighth at 120 BPM is 18000 samples.
-  const echo = (from, to, at = 12288) =>
-    afterEdit(kit(from), to && kit(to), at, 8192);
-  const reference = echo([hat, rim]);
-  assert.ok(reference.some(Boolean));
-  assert.equal(
-    echo([hat, rim], [rim, hat]).findIndex((x, i) => x !== reference[i]),
-    -1,
-  );
-  for (const notes of [
-    [hat, rim],
-    [rim, hat],
-    [hat, hat, rim],
-  ]) {
-    const kept = notes.filter((_, i) => i !== notes.indexOf(hat));
-    assert.ok(!echo(notes, kept).some(Boolean));
-  }
-  // The last beat can still be in the delay line after the bar wraps.
-  const late = [15, 3, 1];
-  const silent = echo([rim, late], [rim], 96000 + 8192);
-  assert.ok(!silent.subarray(roomTail()).some(Boolean));
-});
-
-test("switching delay on mid-hit tracks the sounding voice", () => {
-  const dry = rawScore();
-  dry.tracks[3] = [[0, 3, 1]];
-  const wet = { ...dry, effects: rawScore().effects };
-  wet.effects[3].delay = 1;
-  const removed = { ...wet, tracks: rawScore().tracks };
-  removed.tracks[3] = [[8, 1, 1]];
-  const { node, queue } = worklet();
-  const block = new Float32Array(128);
-  queue.submit(dry, true, 0);
-  for (let i = 0; i < 16384; i += 128) {
-    if (i === 512) queue.submit(wet, true);
-    if (i === 8192) queue.submit(removed, true);
-    node.process([], [[block]]);
-    if (i >= 8192) assert.ok(!block.some(Boolean));
-  }
+test("removing a note lets its echo ring out without a click or a second attack", () => {
+  const score = { ...rawScore(), bars: 1, bpm: 120 };
+  score.tracks[3] = [[0, 3, 1]];
+  score.effects[3].delay = 1;
+  const tracks = score.tracks.with(3, [[12, 1, 1]]);
+  // The hat is over by now. Its first echo, a dotted eighth later, is not.
+  const edited = afterEdit(score, { ...score, tracks }, 12288, 16384);
+  assert.ok(edited.some(Boolean));
+  assert.deepEqual(edited, afterEdit(score, null, 12288, 16384));
 });
 
 test("resizing a note held across a loop uses its original attack", () => {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { renderLoop } from "../src/audio/render.ts";
 import { grid, master, mix } from "../src/audio/schedule.ts";
+import { joinBand } from "../src/band/band.ts";
 import { dry, validRack } from "../src/score/effects.ts";
 import { finished, finishes, rawFinish } from "../src/score/finish.ts";
 import { applyPatch, editRules } from "../src/score/patch.ts";
@@ -134,5 +135,21 @@ test("changing the finish mid-loop never clicks", () => {
       steepest(audio.subarray(52800)),
     );
     assert.ok(change < 1.5 * around, `${finishes[finish].name} ${change}`);
+  }
+});
+
+test("a band at its default levels stays clear of full scale in every finish", () => {
+  const hum = { ...emptyScore(), bars: 2, bpm: 100 };
+  hum.tracks[0] = [57, 60, 64, 62, 60, 64, 67, 64].map((pitch, i) => [
+    4 * i,
+    pitch,
+    3.5,
+    0.8,
+  ]);
+  const { score, lanes } = joinBand(hum);
+  assert.equal(lanes.length, 4);
+  for (const [finish, { name }] of finishes.entries()) {
+    const { peak, db } = measure({ ...score, finish });
+    assert.ok(peak < 0.97 && db > -20, `${name}: ${peak}, ${db} dB`);
   }
 });

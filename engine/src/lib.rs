@@ -64,7 +64,6 @@ type Levels = [[[f32; QUANTUM]; 2]; LANES];
 
 pub struct Engine {
     grid: Grid,
-    sounded: Grid,
     voices: [Voice; 64],
     active: u64,
     next: usize,
@@ -98,7 +97,6 @@ impl Engine {
     pub const fn new() -> Self {
         Self {
             grid: [[Event::EMPTY; 128]; LANES],
-            sounded: [[Event::EMPTY; 128]; LANES],
             voices: [Voice::EMPTY; 64],
             active: 0,
             next: 0,
@@ -134,7 +132,6 @@ impl Engine {
 
     fn seek(&mut self, pos: f64) {
         self.active = 0;
-        self.sounded.fill([Event::EMPTY; 128]);
         for effects in &mut self.effects {
             effects.clear();
         }
@@ -185,64 +182,19 @@ impl Engine {
         self.configure(index, level, knobs, replaced);
     }
 
-    // Shared inserts cannot subtract a deleted sound. Match every attack
-    // that has fed the rack, including tails across wraps. The grid is sorted
-    // by start, but simultaneous notes can move or repeat within their chord.
-    fn retain_rack(&mut self, lane: usize) -> bool {
-        let notes = &self.grid[lane];
-        let mut kept = [Event::EMPTY; 128];
-        let mut start = 0;
-        for attack in self.sounded[lane].iter().filter(|e| e.pitch != 0.) {
-            while start < notes.len() && notes[start].time() < attack.time() {
-                start += 1;
-            }
-            let Some(i) = (start..notes.len())
-                .take_while(|&i| notes[i].start == attack.start)
-                .find(|&i| kept[i].pitch == 0. && notes[i].same_attack(*attack))
-            else {
-                self.sounded[lane].fill(Event::EMPTY);
-                return false;
-            };
-            kept[i] = notes[i];
-        }
-        self.sounded[lane] = kept;
-        true
-    }
-
-    // Switching a rack on mid-note also feeds it attacks that began dry.
-    fn start_rack(&mut self, lane: usize) {
-        let sounded = &mut self.sounded[lane];
-        sounded.fill(Event::EMPTY);
-        let mut mask = self.active;
-        while mask != 0 {
-            let voice = &self.voices[mask.trailing_zeros() as usize];
-            mask &= mask - 1;
-            if voice.lane() != lane {
-                continue;
-            }
-            if let Some(i) = (0..sounded.len())
-                .find(|&i| sounded[i].pitch == 0. && self.grid[lane][i].same_attack(voice.note))
-            {
-                sounded[i] = voice.note;
-            }
-        }
-    }
-
     fn configure(&mut self, index: usize, level: f32, knobs: Knobs, replaced: bool) {
-        let mut smooth = self.mix_ready;
         if replaced && self.mix_ready {
             self.edited |= 1 << index;
-            if self.effects[index].active() && !self.retain_rack(index) {
-                self.effects[index].clear();
-                smooth = false;
-            }
         }
         self.targets[index] = level;
         let wet = if level == 0. { DRY } else { knobs };
-        let ramp = if smooth { (0.006 / self.dt) as u32 } else { 0 };
-        if wet != DRY && !self.effects[index].active() {
-            self.start_rack(index);
-        }
+        // A removed note stops, but what it left in the room rings out, so an
+        // edit never cuts the air around a part.
+        let ramp = if self.mix_ready {
+            (0.006 / self.dt) as u32
+        } else {
+            0
+        };
         self.effects[index].set(wet, ramp);
     }
 
@@ -263,9 +215,6 @@ impl Engine {
                 .position(|e| e.same_attack(voice.note))
             {
                 let note = self.grid[lane][i];
-                if self.effects[lane].active() {
-                    self.sounded[lane][i] = note;
-                }
                 if voice.note == note {
                     kept[i] |= voice.held(self.dt);
                     continue;
@@ -323,9 +272,6 @@ impl Engine {
 
     fn trigger(&mut self, lane: usize, index: usize) -> usize {
         let event = self.grid[lane][index];
-        if self.effects[lane].active() {
-            self.sounded[lane][index] = event;
-        }
         self.strike(lane, event)
     }
 
